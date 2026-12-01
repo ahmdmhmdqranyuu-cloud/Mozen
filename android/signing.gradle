@@ -1,4 +1,4 @@
-// Centralized, non-blocking Release & Debug APK/AAB signing configuration for Muslim Plus (:app and :wear).
+// Centralized, non-blocking Release & Debug APK signing configuration for Muslim Plus (:app).
 // Official GitHub Secrets / local environment variables are used when provided:
 //   KEYSTORE_FILE, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
 // If official credentials are not supplied, the build NEVER fails with a missing-password error;

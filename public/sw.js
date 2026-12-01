@@ -1,12 +1,10 @@
 // Service Worker for المؤذن الإسلامي (Android & iOS Offline-First Application)
 // Pre-caches all sections, audio files (including Iqama 1, 2, 3), icons, images, and Quran data for 100% offline operation
 
-const CACHE_NAME = 'moazen-islamic-app-v12';
+const CACHE_NAME = 'moazen-islamic-app-v13';
 const MAP_CACHE_NAME = 'moazen-map-tiles-v1';
 const MAX_CACHED_TILES = 500;
 const OFFLINE_ASSETS = [
-  '/',
-  '/index.html',
   '/manifest.json',
   '/data/quran_uthmani.json',
   // All Iqama audio files integrated in the project
@@ -152,6 +150,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Never intercept Vite dev server modules or API endpoints
+  if (
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.pathname.startsWith('/api/')
+  ) {
+    return;
+  }
+
   // Only handle same-origin requests or font stylesheets
   if (url.origin !== self.location.origin && !url.hostname.includes('fonts.g')) {
     return;
@@ -183,27 +191,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-While-Revalidate / Network-with-Cache-Fallback for app shell, JS, CSS, and fonts
+  // Network-First with cache fallback for HTML navigation and bundled JS/CSS so new builds always load
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      const fetchPromise = fetch(event.request)
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const clone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          }
-          return networkResponse;
-        })
-        .catch(() => {
-          if (cachedResponse) return cachedResponse;
-          if (event.request.mode === 'navigate') {
-            return caches.match('/index.html');
-          }
-          return new Response('Offline', { status: 503 });
-        });
-
-      return cachedResponse || fetchPromise;
-    })
+    fetch(event.request)
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.status === 200) {
+          const clone = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return networkResponse;
+      })
+      .catch(async () => {
+        const cachedResponse = await caches.match(event.request);
+        if (cachedResponse) return cachedResponse;
+        if (event.request.mode === 'navigate') {
+          return (await caches.match('/index.html')) || (await caches.match('/'));
+        }
+        return new Response('Offline', { status: 503 });
+      })
   );
 });
 

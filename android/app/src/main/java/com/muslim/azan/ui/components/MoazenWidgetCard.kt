@@ -25,6 +25,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.muslim.azan.R
+import com.muslim.azan.theme.LocalAlMoazenIsDark
 import com.muslim.azan.theme.MoazenCardBorder
 import com.muslim.azan.theme.MoazenCardEnd
 import com.muslim.azan.theme.MoazenCardStart

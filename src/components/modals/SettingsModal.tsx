@@ -31,9 +31,6 @@ import {
   RefreshCw,
   Eye,
   BookOpen,
-  WifiOff,
-  HardDrive,
-  Trash2,
 } from 'lucide-react';
 import { TimeSliderPicker } from '../common/TimeSliderPicker';
 import {
@@ -104,7 +101,12 @@ import {
   saveExtendedSetupSettings,
   ExtendedSetupSettings,
 } from '../../utils/androidPermissionsManager';
-import { recitationOfflineManager } from '../../utils/recitationOfflineManager';
+import {
+  QIYAM_REMINDER_PRESETS,
+  formatTime24FromDate,
+  getQiyamPresetById,
+  normalizeQiyamTime,
+} from '../../utils/qiyamReminders';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -236,27 +238,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [auditioningFajrVoice, setAuditioningFajrVoice] = useState<string | null>(null);
   const [auditioningIqama, setAuditioningIqama] = useState<string | null>(null);
   const [auditioningSoundSection, setAuditioningSoundSection] = useState<AppSoundSectionKey | null>(null);
-  const [prioritizeOfflineAudio, setPrioritizeOfflineAudio] = useState<boolean>(() =>
-    typeof user.prioritizeOfflineAudio === 'boolean'
-      ? user.prioritizeOfflineAudio
-      : recitationOfflineManager.getPrioritizeOfflinePlayback()
-  );
-  const [, setOfflineStorageRev] = useState<number>(0);
-
-  useEffect(() => {
-    const resolved =
-      typeof user.prioritizeOfflineAudio === 'boolean'
-        ? user.prioritizeOfflineAudio
-        : recitationOfflineManager.getPrioritizeOfflinePlayback();
-    setPrioritizeOfflineAudio(resolved);
-  }, [user.prioritizeOfflineAudio, isOpen]);
-
-  useEffect(() => {
-    return recitationOfflineManager.subscribe(() => {
-      setOfflineStorageRev((r) => r + 1);
-    });
-  }, []);
-
   const [liveCountdownInfo, setLiveCountdownInfo] = useState<{
     prayerName: string;
     countdownStr: string;
@@ -542,17 +523,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     showToast('✓ تم حفظ إعدادات التنبيهات وجدولتها بنجاح');
   };
 
-  const handleTogglePrioritizeOffline = (enabled: boolean) => {
-    setPrioritizeOfflineAudio(enabled);
-    recitationOfflineManager.setPrioritizeOfflinePlayback(enabled);
-    if (onUpdateUser) {
-      onUpdateUser((prev) => ({ ...prev, prioritizeOfflineAudio: enabled }));
+  const handleUpdateQiyamExtended = (
+    updater: (prev: ExtendedSetupSettings) => ExtendedSetupSettings,
+    toastLabel: string = '✓ تم حفظ موعد ونص تنبيه قيام الليل وجدولته'
+  ) => {
+    const updated = saveExtendedSetupSettings(updater);
+    setExtSetup(updated);
+    reminderScheduler.cancelAndRescheduleAll('qiyam_custom_time_updated');
+    showToast(toastLabel);
+  };
+
+  const handlePreviewQiyamNotification = () => {
+    const preset = getQiyamPresetById(extSetup.qiyamReminderPresetId);
+    const bodyText =
+      (extSetup.qiyamReminderText && extSetup.qiyamReminderText.trim()) || preset.textAr;
+    const notifTitle = `تنبيه قيام الليل (${extSetup.qiyamNightTime}) • ${preset.titleAr}`;
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'granted') {
+        try {
+          new Notification(notifTitle, {
+            body: bodyText,
+            icon: '/assets/icons/prayer.png?v=2',
+          });
+          showToast('✓ تم إرسال إشعار معاينة قيام الليل');
+          return;
+        } catch {
+          // fallback toast below
+        }
+      } else if (Notification.permission === 'default') {
+        Notification.requestPermission()
+          .then((perm) => {
+            if (perm === 'granted') {
+              new Notification(notifTitle, {
+                body: bodyText,
+                icon: '/assets/icons/prayer.png?v=2',
+              });
+            }
+          })
+          .catch(() => {});
+      }
     }
-    showToast(
-      enabled
-        ? '✓ تم تفعيل أولوية التشغيل أوفلاين للتلاوات المحفوظة في IndexedDB'
-        : '✓ تم تفعيل البث المباشر أولاً مع استخدام الملفات المحفوظة كبديل'
-    );
+    showToast(`🌙 ${preset.titleAr}: ${bodyText}`);
   };
 
   const resolvedAppSounds: AppSoundPreferences = {
@@ -1025,8 +1036,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       order: 6,
       title: t.settingsAzkar,
       subtitle: isRtl
-        ? `الصباح ${reminderSettings.morningAzkar.startTime} • المساء ${reminderSettings.eveningAzkar.startTime} • قيام الليل والرقية الشرعية`
-        : `Morning ${reminderSettings.morningAzkar.startTime} • Evening ${reminderSettings.eveningAzkar.startTime} • Qiyam & Ruqyah`,
+        ? `الصباح ${reminderSettings.morningAzkar.startTime} • المساء ${reminderSettings.eveningAzkar.startTime} • قيام الليل ${
+            extSetup.qiyamNightAlertEnabled ? extSetup.qiyamNightTime : 'معطل'
+          }`
+        : `Morning ${reminderSettings.morningAzkar.startTime} • Evening ${reminderSettings.eveningAzkar.startTime} • Qiyam ${
+            extSetup.qiyamNightAlertEnabled ? extSetup.qiyamNightTime : 'Off'
+          }`,
       iconImg: '/assets/settings_icons/icon_azkar.jpg',
       badge: isRtl ? 'تنبيهات وأذكار' : 'Azkar & Qiyam',
       color: 'from-emerald-700 to-green-900',
@@ -2482,27 +2497,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     {cfg.volumePercent}%
                                   </span>
                                 </div>
-
-                                {sec.key === 'quran' && (
-                                  <div className="pt-2 mt-1.5 border-t border-[#D6C18D]/40 flex items-center justify-between gap-2">
-                                    <div className="min-w-0">
-                                      <span className="text-[11px] font-black text-[#104B40] flex items-center gap-1">
-                                        <WifiOff className="w-3.5 h-3.5 text-[#104B40] shrink-0" />
-                                        <span>أولوية التشغيل الصوتي أوفلاين</span>
-                                      </span>
-                                      <span className="text-[10px] text-[#5C6E69] block">
-                                        تفضيل تشغيل التلاوات المحفوظة في IndexedDB قبل البث عبر الإنترنت
-                                      </span>
-                                    </div>
-                                    <input
-                                      type="checkbox"
-                                      checked={prioritizeOfflineAudio}
-                                      onChange={(e) => handleTogglePrioritizeOffline(e.target.checked)}
-                                      aria-label="أولوية التشغيل الصوتي أوفلاين"
-                                      className="w-5 h-5 accent-[#104B40] rounded cursor-pointer shrink-0"
-                                    />
-                                  </div>
-                                )}
                               </div>
                             );
                           })}
@@ -2565,86 +2559,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               />
                             </div>
                           )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Group 1.5: Offline Recitation Playback Priority & IndexedDB Storage */}
-                    <div className="moazen-widget rounded-2xl border border-[#D6C18D] overflow-hidden shadow-2xs">
-                      <button
-                        type="button"
-                        onClick={() => toggleGroup('azan_offline_playback')}
-                        className="w-full p-3.5 flex items-center justify-between text-right cursor-pointer hover:bg-gray-50/70"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <WifiOff className="w-4 h-4 text-[#104B40] shrink-0" />
-                          <span className="text-xs font-black text-gray-900 truncate">
-                            التشغيل الصوتي أوفلاين وإدارة التلاوات المحفوظة (IndexedDB)
-                          </span>
-                        </div>
-                        <ChevronDown
-                          className={`w-4 h-4 text-gray-500 transition-transform shrink-0 ${
-                            expandedGroup === 'azan_offline_playback' ? 'rotate-180 text-[#104B40]' : ''
-                          }`}
-                        />
-                      </button>
-                      {expandedGroup === 'azan_offline_playback' && (
-                        <div className="p-3.5 bg-[#FAF4E4]/75 border-t border-[#D6C18D]/50 space-y-2.5">
-                          <div className="moazen-widget flex items-center justify-between p-3 rounded-xl border border-[#D6C18D]/70 gap-3">
-                            <div>
-                              <h4 className="text-xs font-black text-[#104B40]">
-                                {isRtl
-                                  ? 'أولوية التشغيل الصوتي أوفلاين'
-                                  : 'Prioritize Offline Audio Playback'}
-                              </h4>
-                              <p className="text-[10.5px] text-gray-600 mt-0.5 leading-relaxed">
-                                {isRtl
-                                  ? 'عند التفعيل، يتم تشغيل التلاوات المحفوظة في الذاكرة المحلية (IndexedDB) أولاً قبل البث عبر الإنترنت لتوفير البيانات وتسريع التشغيل.'
-                                  : 'When enabled, downloaded recitations stored in IndexedDB are played first before streaming online.'}
-                              </p>
-                            </div>
-                            <input
-                              type="checkbox"
-                              checked={prioritizeOfflineAudio}
-                              onChange={(e) => handleTogglePrioritizeOffline(e.target.checked)}
-                              aria-label="Prioritize Offline Audio Playback"
-                              className="w-5 h-5 accent-[#104B40] rounded cursor-pointer shrink-0"
-                            />
-                          </div>
-
-                          {(() => {
-                            const offlineList = recitationOfflineManager.getDownloadedList();
-                            const totalBytes = recitationOfflineManager.getTotalOfflineBytes();
-                            return (
-                              <div className="moazen-widget p-3 rounded-xl border border-gray-200 flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <HardDrive className="w-4 h-4 text-[#9A7732] shrink-0" />
-                                  <div className="min-w-0">
-                                    <span className="text-xs font-bold text-gray-900 block">
-                                      التلاوات المحفوظة محلياً: {offlineList.length} سورة
-                                    </span>
-                                    <span className="text-[10px] text-gray-500 block">
-                                      المساحة المستخدمة في IndexedDB:{' '}
-                                      {recitationOfflineManager.formatBytes(totalBytes)}
-                                    </span>
-                                  </div>
-                                </div>
-                                {offlineList.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      await recitationOfflineManager.clearAllDownloads();
-                                      showToast('✓ تم مسح جميع التلاوات المحفوظة من IndexedDB');
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    <span>مسح الكل</span>
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })()}
                         </div>
                       )}
                     </div>
@@ -3734,6 +3648,230 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 className="w-4 h-4 accent-amber-700"
                               />
                             </div>
+                          </div>
+
+                          {/* Custom Scheduled Qiyam al-Layl Notification Time + Pre-written Quran/Hadith Text */}
+                          <div className="moazen-widget rounded-2xl border border-[#C5A059] p-3 space-y-3 bg-[#FFFDF8]">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div className="w-7 h-7 rounded-xl bg-[#104B40] text-[#F5D77F] flex items-center justify-center shrink-0">
+                                  <Moon className="w-3.5 h-3.5" />
+                                </div>
+                                <div className="min-w-0">
+                                  <span className="text-xs font-black text-[#104B40] block">
+                                    تنبيه وقت مخصص لقيام الليل
+                                  </span>
+                                  <span className="text-[10px] text-[#4B5B58] block truncate">
+                                    اختر ساعة الإشعار ونص التذكير القرآني أو النبوي
+                                  </span>
+                                </div>
+                              </div>
+                              <input
+                                type="checkbox"
+                                aria-label="تفعيل تنبيه قيام الليل المخصص"
+                                checked={extSetup.qiyamNightAlertEnabled}
+                                onChange={(e) => {
+                                  const enabled = e.target.checked;
+                                  handleUpdateQiyamExtended(
+                                    (prev) => ({
+                                      ...prev,
+                                      qiyamNightAlertEnabled: enabled,
+                                    }),
+                                    enabled
+                                      ? '✓ تم تفعيل تنبيه قيام الليل المخصص'
+                                      : 'تم إيقاف تنبيه قيام الليل المخصص'
+                                  );
+                                }}
+                                className="w-4 h-4 accent-[#104B40] cursor-pointer shrink-0"
+                              />
+                            </div>
+
+                            {extSetup.qiyamNightAlertEnabled && (
+                              <div className="space-y-3 pt-2 border-t border-[#D6C18D]/50">
+                                {/* Specific Time Picker + Quick Night Snap Buttons */}
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <label
+                                    htmlFor="settings-qiyam-time"
+                                    className="text-xs font-bold text-[#172A28]"
+                                  >
+                                    وقت إشعار قيام الليل:
+                                  </label>
+                                  <input
+                                    id="settings-qiyam-time"
+                                    type="time"
+                                    value={normalizeQiyamTime(extSetup.qiyamNightTime)}
+                                    onChange={(e) => {
+                                      const nextTime = normalizeQiyamTime(e.target.value);
+                                      handleUpdateQiyamExtended((prev) => ({
+                                        ...prev,
+                                        qiyamNightTime: nextTime,
+                                      }));
+                                    }}
+                                    className="bg-white border border-[#C5A059] rounded-xl px-3 py-1.5 text-xs font-black text-[#104B40] font-mono cursor-pointer"
+                                  />
+                                </div>
+
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-bold text-[#4B5B58]">
+                                    أوقات سريعة:
+                                  </span>
+                                  {[
+                                    {
+                                      label: `الثلث الأخير (${nightThirds.lastThirdStartFormatted})`,
+                                      time24: formatTime24FromDate(nightThirds.lastThirdStart),
+                                    },
+                                    {
+                                      label: `منتصف الليل (${nightThirds.midnightFormatted})`,
+                                      time24: formatTime24FromDate(nightThirds.midnight),
+                                    },
+                                    { label: '02:30 ص', time24: '02:30' },
+                                    { label: '03:15 ص', time24: '03:15' },
+                                  ].map((slot) => {
+                                    const active =
+                                      normalizeQiyamTime(extSetup.qiyamNightTime) === slot.time24;
+                                    return (
+                                      <button
+                                        key={slot.time24 + slot.label}
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateQiyamExtended((prev) => ({
+                                            ...prev,
+                                            qiyamNightTime: slot.time24,
+                                          }))
+                                        }
+                                        className={`text-[10px] px-2 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                                          active
+                                            ? 'bg-[#104B40] text-white'
+                                            : 'bg-[#F6EEDC] text-[#104B40] border border-[#D6C18D] hover:bg-[#EDE2C8]'
+                                        }`}
+                                      >
+                                        {slot.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Pre-written Quranic & Hadith Reminder Selector */}
+                                <div className="space-y-1.5">
+                                  <span className="text-[11px] font-extrabold text-[#104B40] block">
+                                    اختر نص التذكير (آية قرآنية أو حديث نبوي):
+                                  </span>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                    {QIYAM_REMINDER_PRESETS.map((preset) => {
+                                      const isSelected =
+                                        extSetup.qiyamReminderPresetId === preset.id;
+                                      return (
+                                        <button
+                                          key={preset.id}
+                                          type="button"
+                                          onClick={() =>
+                                            handleUpdateQiyamExtended(
+                                              (prev) => ({
+                                                ...prev,
+                                                qiyamReminderPresetId: preset.id,
+                                                qiyamReminderText: preset.textAr,
+                                              }),
+                                              `✓ تم اختيار تذكير: ${preset.titleAr}`
+                                            )
+                                          }
+                                          className={`text-right p-2 rounded-xl border transition-all cursor-pointer ${
+                                            isSelected
+                                              ? 'bg-[#104B40] text-white border-[#C5A059] shadow-xs'
+                                              : 'bg-white text-[#172A28] border-[#D6C18D]/70 hover:border-[#C5A059]'
+                                          }`}
+                                        >
+                                          <div className="flex items-center justify-between gap-1 mb-0.5">
+                                            <span className="text-[10.5px] font-black truncate">
+                                              {preset.titleAr}
+                                            </span>
+                                            <span
+                                              className={`text-[8.5px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${
+                                                isSelected
+                                                  ? 'bg-[#C5A059] text-[#0E2B22]'
+                                                  : preset.category === 'quran'
+                                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                                  : 'bg-amber-50 text-amber-900 border border-amber-200'
+                                              }`}
+                                            >
+                                              {preset.category === 'quran' ? 'قرآن' : 'حديث'}
+                                            </span>
+                                          </div>
+                                          <p
+                                            className={`text-[9.5px] line-clamp-2 leading-snug ${
+                                              isSelected ? 'text-[#F5F0E1]' : 'text-[#4B5B58]'
+                                            }`}
+                                          >
+                                            {preset.textAr}
+                                          </p>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                {/* Live Preview & Custom Edit of Notification Text */}
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-[10.5px] font-bold text-[#172A28]">
+                                      نص الإشعار المجدول:
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const preset = getQiyamPresetById(
+                                          extSetup.qiyamReminderPresetId
+                                        );
+                                        handleUpdateQiyamExtended(
+                                          (prev) => ({
+                                            ...prev,
+                                            qiyamReminderText: preset.textAr,
+                                          }),
+                                          '✓ تم استعادة النص المعتمد'
+                                        );
+                                      }}
+                                      className="text-[10px] font-bold text-[#9A7732] hover:underline cursor-pointer"
+                                    >
+                                      استعادة النص الأصلي
+                                    </button>
+                                  </div>
+                                  <textarea
+                                    rows={2}
+                                    value={extSetup.qiyamReminderText || ''}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      const updated = saveExtendedSetupSettings((prev) => ({
+                                        ...prev,
+                                        qiyamReminderText: val,
+                                      }));
+                                      setExtSetup(updated);
+                                    }}
+                                    onBlur={() =>
+                                      reminderScheduler.cancelAndRescheduleAll(
+                                        'qiyam_custom_text_updated'
+                                      )
+                                    }
+                                    className="w-full rounded-xl border border-[#D6C18D] bg-white p-2 text-[11px] font-medium text-[#172A28] leading-relaxed focus:outline-none focus:ring-1 focus:ring-[#104B40]"
+                                    placeholder="اكتب أو اختر نص تذكير قيام الليل..."
+                                  />
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[9.5px] text-[#4B5B58]">
+                                      المصدر:{' '}
+                                      {
+                                        getQiyamPresetById(extSetup.qiyamReminderPresetId)
+                                          .sourceAr
+                                      }
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={handlePreviewQiyamNotification}
+                                      className="px-3 py-1.5 rounded-xl bg-[#104B40] hover:bg-[#0B3D35] text-white text-[10.5px] font-bold cursor-pointer transition-colors shrink-0"
+                                    >
+                                      معاينة الإشعار الآن
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
                       )}

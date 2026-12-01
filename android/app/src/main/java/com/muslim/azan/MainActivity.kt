@@ -1,477 +1,448 @@
 package com.muslim.azan
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
-import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
-import androidx.navigation.navArgument
 import com.muslim.azan.data.NativePreferences
 import com.muslim.azan.data.PermissionMonitorNotifier
 import com.muslim.azan.data.SystemPermissionHelper
 import com.muslim.azan.service.VolumeKeyStopPolicy
-import com.muslim.azan.theme.*
-import com.muslim.azan.ui.components.BottomNavBar
-import com.muslim.azan.ui.components.FloatingAudioBar
-import com.muslim.azan.ui.navigation.Screen
-import com.muslim.azan.ui.screens.*
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var prefs: NativePreferences
-    private val pendingRouteState = mutableStateOf<String?>(null)
+    private lateinit var assetHandler: WebViewAssetHandler
+    private lateinit var webBridge: AndroidWebBridge
+    private lateinit var webView: WebView
+    private var splashOverlay: View? = null
 
+    private var pendingRoute: String? = null
+    private var pageLoaded = false
+
+    private var pendingGeoOrigin: String? = null
+    private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+    private var pendingAudioPermissionRequest: PermissionRequest? = null
+
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = (results[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
+            (results[Manifest.permission.ACCESS_COARSE_LOCATION] == true) ||
+            SystemPermissionHelper.checkPermissions(this).locationGranted
+
+        val geoOrigin = pendingGeoOrigin
+        val geoCb = pendingGeoCallback
+        pendingGeoOrigin = null
+        pendingGeoCallback = null
+        if (geoOrigin != null && geoCb != null) {
+            geoCb.invoke(geoOrigin, granted, false)
+        }
+        notifyPermissionsResumedToWeb()
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                PermissionMonitorNotifier.evaluateAndSyncNotifications(applicationContext, prefs.language)
+            }
+        }
+        notifyPermissionsResumedToWeb()
+    }
+
+    private val audioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val req = pendingAudioPermissionRequest
+        pendingAudioPermissionRequest = null
+        if (req != null) {
+            if (granted) {
+                req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            } else {
+                req.deny()
+            }
+        }
+        notifyPermissionsResumedToWeb()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
+                Color.parseColor("#FBF6E8"),
+                Color.parseColor("#FBF6E8")
             ),
             navigationBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
+                Color.parseColor("#FBF6E8"),
+                Color.parseColor("#FBF6E8")
             )
         )
         super.onCreate(savedInstanceState)
-        prefs = NativePreferences(this)
-        pendingRouteState.value = intent?.getStringExtra("open_route")
 
-        // Autonomously reconcile any active silent-prayer window, alarm schedules, and permission monitor notifications
+        prefs = NativePreferences(this)
+        assetHandler = WebViewAssetHandler(this)
+        webBridge = AndroidWebBridge(this, prefs)
+        pendingRoute = intent?.getStringExtra("open_route")
+
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#FBF6E8"))
+        }
+
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#FBF6E8"))
+            overScrollMode = View.OVER_SCROLL_NEVER
+            configureWebSettings(settings)
+
+            addJavascriptInterface(webBridge, "AndroidBridge")
+            addJavascriptInterface(webBridge, "Android")
+            addJavascriptInterface(webBridge, "AndroidPrayerBridge")
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    return assetHandler.shouldInterceptRequest(request)
+                }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val uri = request?.url ?: return false
+                    if ("https".equals(uri.scheme, ignoreCase = true) &&
+                        WebViewAssetHandler.ASSET_HOST.equals(uri.host, ignoreCase = true)
+                    ) {
+                        return false
+                    }
+                    return try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    pageLoaded = true
+                    injectRuntimeBootstrap(view)
+                    dismissSplashOverlay()
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?,
+                    callback: GeolocationPermissions.Callback?
+                ) {
+                    if (callback == null || origin == null) return
+                    if (!origin.startsWith(WebViewAssetHandler.ASSET_ORIGIN)) {
+                        callback.invoke(origin, false, false)
+                        return
+                    }
+                    if (SystemPermissionHelper.checkPermissions(this@MainActivity).locationGranted) {
+                        callback.invoke(origin, true, false)
+                    } else {
+                        pendingGeoOrigin = origin
+                        pendingGeoCallback = callback
+                        locationPermissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    }
+                }
+
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    if (request == null) return
+                    val originStr = request.origin?.toString().orEmpty()
+                    if (!originStr.startsWith(WebViewAssetHandler.ASSET_ORIGIN)) {
+                        request.deny()
+                        return
+                    }
+                    val resources = request.resources ?: emptyArray()
+                    if (resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                        } else {
+                            pendingAudioPermissionRequest = request
+                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    } else {
+                        request.deny()
+                    }
+                }
+            }
+        }
+
+        val splash = createBrandSplashOverlay()
+        splashOverlay = splash
+
+        rootContainer.addView(webView)
+        rootContainer.addView(splash)
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { v, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(sysBars.left, sysBars.top, sysBars.right, sysBars.bottom)
+            insets
+        }
+
+        setContentView(rootContainer)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (pageLoaded) {
+                    webView.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('nativeHardwareBack'));",
+                        null
+                    )
+                } else {
+                    finish()
+                }
+            }
+        })
+
+        // Fail-safe dismissal if WebView renders earlier or slowly
+        rootContainer.postDelayed({ dismissSplashOverlay() }, 2400L)
+
+        webView.loadUrl(WebViewAssetHandler.ENTRY_URL)
+
+        // Proactively request POST_NOTIFICATIONS once on Android 13+ if missing
+        maybeRequestInitialNotificationPermission()
+
+        // Autonomously reconcile ringer restore, monitor notifications, and keep native alarm backup healthy
         lifecycleScope.launch(Dispatchers.IO) {
             RingerRestoreCoordinator.reconcileOrRescheduleOnWake(applicationContext)
-            BootReceiver.recalculateAndScheduleAll(applicationContext)
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - prefs.lastWebScheduleSyncMs > 6L * 3600_000L) {
+                BootReceiver.recalculateAndScheduleAll(applicationContext)
+            }
             if (prefs.onboardingCompleted) {
                 PermissionMonitorNotifier.evaluateAndSyncNotifications(applicationContext, prefs.language)
             }
         }
+    }
 
-        setContent {
-            var appLanguage by remember { mutableStateOf(prefs.language) }
-            var appThemeMode by remember { mutableStateOf(prefs.themeMode) }
-            val isDarkActive = when (appThemeMode) {
-                "dark" -> true
-                "light" -> false
-                else -> isSystemInDarkTheme()
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebSettings(settings: WebSettings) {
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.textZoom = 100
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.setSupportZoom(false)
+        settings.builtInZoomControls = false
+        settings.displayZoomControls = false
+        settings.setGeolocationEnabled(true)
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+    }
+
+    private fun createBrandSplashOverlay(): View {
+        val container = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#FBF4DF"))
+        }
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        }
+
+        val dp = resources.displayMetrics.density
+        val iconView = ImageView(this).apply {
+            setImageResource(R.drawable.ic_rafeeq_app_icon)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams((118 * dp).toInt(), (118 * dp).toInt()).apply {
+                bottomMargin = (14 * dp).toInt()
             }
-            DisposableEffect(isDarkActive) {
-                val barStyle = if (isDarkActive) {
-                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(
-                        android.graphics.Color.TRANSPARENT,
-                        android.graphics.Color.TRANSPARENT
-                    )
-                }
-                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
-                onDispose {}
+        }
+        val titleView = TextView(this).apply {
+            text = if (prefs.language == "en") "Rafeeq Al-Muslim" else "رفيق المسلم"
+            setTextColor(Color.parseColor("#104B40"))
+            textSize = 23f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        val subtitleView = TextView(this).apply {
+            text = if (prefs.language == "en") {
+                "Your Islamic Companion in the Path of Faith"
+            } else {
+                "مؤذنك الإسلامي .. رفيقك في طريق الإيمان"
             }
+            setTextColor(Color.parseColor("#9A7732"))
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, (6 * dp).toInt(), 0, 0)
+        }
 
-            val layoutDirection = if (appLanguage == "en") LayoutDirection.Ltr else LayoutDirection.Rtl
-            val reduceMotion = remember {
-                try {
-                    Settings.Global.getFloat(
-                        contentResolver,
-                        Settings.Global.ANIMATOR_DURATION_SCALE,
-                        1f
-                    ) <= 0f
-                } catch (_: Exception) {
-                    false
-                }
+        col.addView(iconView)
+        col.addView(titleView)
+        col.addView(subtitleView)
+        container.addView(col)
+        return container
+    }
+
+    private fun dismissSplashOverlay() {
+        val overlay = splashOverlay ?: return
+        if (overlay.visibility == View.GONE) return
+        overlay.animate()
+            .alpha(0f)
+            .setDuration(260L)
+            .withEndAction {
+                overlay.visibility = View.GONE
             }
-            var showAnimatedSplash by remember { mutableStateOf(true) }
-            LaunchedEffect(Unit) {
-                delay(if (reduceMotion) 180L else 1300L)
-                showAnimatedSplash = false
+            .start()
+    }
+
+    private fun injectRuntimeBootstrap(view: WebView?) {
+        val targetView = view ?: return
+        val apiBaseQuoted = JSONObject.quote("")
+        val route = pendingRoute
+        pendingRoute = null
+        val routeScript = if (!route.isNullOrBlank()) {
+            val safeRoute = JSONObject.quote(route)
+            "window.dispatchEvent(new CustomEvent('nativeOpenRoute', { detail: { route: $safeRoute } }));"
+        } else {
+            ""
+        }
+        val script = "window.__MOAZEN_API_BASE__ = window.__MOAZEN_API_BASE__ || $apiBaseQuoted; $routeScript"
+        targetView.evaluateJavascript(script, null)
+    }
+
+    private fun maybeRequestInitialNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) return
+
+        val sp = getSharedPreferences("azan_reminders_prefs", MODE_PRIVATE)
+        if (!sp.getBoolean("prompted_post_notifications_once", false)) {
+            sp.edit().putBoolean("prompted_post_notifications_once", true).apply()
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    fun requestLocationPermissionFromBridge() {
+        if (SystemPermissionHelper.checkPermissions(this).locationGranted) {
+            if (!SystemPermissionHelper.isDeviceLocationEnabled(this)) {
+                SystemPermissionHelper.openLocationSourceSettings(this)
             }
+            notifyPermissionsResumedToWeb()
+            return
+        }
+        locationPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
+    }
 
-            AlMoazenTheme(
-                layoutDirection = layoutDirection,
-                themeMode = appThemeMode,
-                darkThemeOverride = isDarkActive
-            ) {
-                var showOnboarding by remember { mutableStateOf(!prefs.onboardingCompleted) }
-
-                Box(modifier = Modifier.fillMaxSize()) {
-                if (showOnboarding) {
-                    OnboardingSetupScreen(
-                        prefs = prefs,
-                        onCompleted = {
-                            prefs.onboardingCompleted = true
-                            showOnboarding = false
-                            lifecycleScope.launch(Dispatchers.IO) {
-                                BootReceiver.recalculateAndScheduleAll(applicationContext)
-                            }
-                        }
-                    )
-                } else {
-                val navController = rememberNavController()
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentRoute = navBackStackEntry?.destination?.route ?: Screen.Home.route
-
-                val pendingRoute = pendingRouteState.value
-                LaunchedEffect(pendingRoute) {
-                    if (pendingRoute == "prayer_times") {
-                        navController.navigate(Screen.PrayerTimes.route) {
-                            popUpTo(Screen.Home.route) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                        pendingRouteState.value = null
-                    }
-                }
-
-                var showExitConfirmDialog by remember { mutableStateOf(false) }
-
-                BackHandler(enabled = currentRoute == Screen.Home.route && !showExitConfirmDialog) {
-                    showExitConfirmDialog = true
-                }
-
-                Scaffold(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MuslimPlusCanvasBrush),
-                    containerColor = Color.Transparent,
-                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    bottomBar = {
-                        Column(
-                            modifier = Modifier
-                                .background(Color.Transparent)
-                                .navigationBarsPadding()
-                        ) {
-                            FloatingAudioBar()
-
-                            BottomNavBar(
-                                currentRoute = currentRoute,
-                                language = appLanguage,
-                                onNavigate = { screen ->
-                                    navController.navigate(screen.route) {
-                                        popUpTo(Screen.Home.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                }
-                            )
-                        }
-                    }
-                ) { innerPadding ->
-                    val isFullBleedTopRoute =
-                        currentRoute == Screen.Home.route || currentRoute == Screen.Settings.route
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(bottom = innerPadding.calculateBottomPadding())
-                            .then(if (isFullBleedTopRoute) Modifier else Modifier.statusBarsPadding())
-                            .background(MuslimPlusCanvasBrush)
-                    ) {
-                    val dirFactor = if (layoutDirection == LayoutDirection.Rtl) -1 else 1
-                    NavHost(
-                        navController = navController,
-                        startDestination = Screen.Home.route,
-                        enterTransition = {
-                            if (reduceMotion) EnterTransition.None else
-                                fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
-                                    slideInHorizontally(
-                                        initialOffsetX = { (it * 0.08f * dirFactor).toInt() },
-                                        animationSpec = tween(240, easing = FastOutSlowInEasing)
-                                    )
-                        },
-                        exitTransition = {
-                            if (reduceMotion) ExitTransition.None else
-                                fadeOut(animationSpec = tween(170, easing = FastOutSlowInEasing)) +
-                                    scaleOut(
-                                        targetScale = 0.985f,
-                                        animationSpec = tween(190, easing = FastOutSlowInEasing)
-                                    )
-                        },
-                        popEnterTransition = {
-                            if (reduceMotion) EnterTransition.None else
-                                fadeIn(animationSpec = tween(210, easing = FastOutSlowInEasing)) +
-                                    scaleIn(
-                                        initialScale = 0.985f,
-                                        animationSpec = tween(220, easing = FastOutSlowInEasing)
-                                    )
-                        },
-                        popExitTransition = {
-                            if (reduceMotion) ExitTransition.None else
-                                fadeOut(animationSpec = tween(180, easing = FastOutSlowInEasing)) +
-                                    slideOutHorizontally(
-                                        targetOffsetX = { (it * 0.08f * dirFactor).toInt() },
-                                        animationSpec = tween(210, easing = FastOutSlowInEasing)
-                                    )
-                        }
-                    ) {
-                            composable(Screen.Home.route) {
-                                HomeScreen(
-                                    prefs = prefs,
-                                    language = appLanguage,
-                                    onNavigate = { screen ->
-                                        navController.navigate(screen.route)
-                                    },
-                                    onOpenPrayerSettings = { prayerKey ->
-                                        navController.navigate(Screen.PrayerSettings.routeFor(prayerKey))
-                                    }
-                                )
-                            }
-                            composable(Screen.PrayerTimes.route) {
-                                PrayerTimesScreen(
-                                    prefs = prefs,
-                                    language = appLanguage,
-                                    onBack = { navController.popBackStack() },
-                                    onOpenPrayerSettings = { prayerKey ->
-                                        navController.navigate(Screen.PrayerSettings.routeFor(prayerKey))
-                                    },
-                                    onOpenMasajid = {
-                                        navController.navigate(Screen.Masajid.route)
-                                    }
-                                )
-                            }
-                            composable(Screen.Quran.route) {
-                                QuranScreen(
-                                    prefs = prefs,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Azkar.route) {
-                                AzkarScreen(
-                                    prefs = prefs,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Tasbih.route) {
-                                TasbihScreen(
-                                    prefs = prefs,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Qibla.route) {
-                                QiblaScreen(
-                                    prefs = prefs,
-                                    language = appLanguage,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Hadith.route) {
-                                HadithScreen(
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Duas.route) {
-                                DuasScreen(
-                                    prefs = prefs,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Ramadan.route) {
-                                RamadanScreen(
-                                    prefs = prefs,
-                                    onBack = { navController.popBackStack() },
-                                    onOpenZakat = {
-                                        navController.navigate(Screen.Zakat.route)
-                                    }
-                                )
-                            }
-                            composable(Screen.Seerah.route) {
-                                SeerahScreen(
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Prophets.route) {
-                                ProphetsScreen(
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Zakat.route) {
-                                ZakatScreen(
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Quiz.route) {
-                                QuizScreen(
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Hajj.route) {
-                                HajjScreen(
-                                    prefs = prefs,
-                                    language = appLanguage,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Wallpapers.route) {
-                                WallpapersScreen(
-                                    prefs = prefs,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.NamesOfAllah.route) {
-                                NamesOfAllahScreen(
-                                    language = appLanguage,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Ruqyah.route) {
-                                RuqyahScreen(
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Masajid.route) {
-                                MasajidScreen(
-                                    prefs = prefs,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Profile.route) {
-                                ProfileScreen(
-                                    prefs = prefs,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                            composable(Screen.Settings.route) {
-                                SettingsScreen(
-                                    prefs = prefs,
-                                    onBack = { navController.popBackStack() },
-                                    onReopenOnboarding = { showOnboarding = true },
-                                    onLanguageChanged = { newLang -> appLanguage = newLang },
-                                    onThemeModeChanged = { newTheme -> appThemeMode = newTheme },
-                                    onOpenProfile = {
-                                        navController.navigate(Screen.Profile.route)
-                                    }
-                                )
-                            }
-                            composable(
-                                route = Screen.PrayerSettings.route,
-                                arguments = listOf(navArgument("prayerKey") { type = NavType.StringType; defaultValue = "fajr" })
-                            ) { backStackEntry ->
-                                val prayerKey = backStackEntry.arguments?.getString("prayerKey") ?: "fajr"
-                                PrayerSettingsScreen(
-                                    prefs = prefs,
-                                    initialPrayerKey = prayerKey,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
-                        }
-
-                        if (showExitConfirmDialog) {
-                            BackHandler(enabled = true) {
-                                showExitConfirmDialog = false
-                            }
-                            AlertDialog(
-                                onDismissRequest = { showExitConfirmDialog = false },
-                                containerColor = MoazenCardEnd,
-                                title = {
-                                    Text(
-                                        text = if (appLanguage == "en") "Exit Rafeeq Al-Muslim" else "الخروج من تطبيق رفيق المسلم",
-                                        color = MoazenInkEmerald,
-                                        fontSize = 17.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                },
-                                text = {
-                                    Text(
-                                        text = if (appLanguage == "en")
-                                            "Exit Rafeeq Al-Muslim? Scheduled Azan and background reminders will continue working as configured."
-                                        else
-                                            "هل تريد الخروج من تطبيق رفيق المسلم؟ سيستمر أي صوت أو أذان مجدول في العمل وفق إعداداتك.",
-                                        color = MoazenInkMuted,
-                                        fontSize = 13.sp,
-                                        lineHeight = 20.sp
-                                    )
-                                },
-                                confirmButton = {
-                                    Button(
-                                        onClick = {
-                                            showExitConfirmDialog = false
-                                            finish()
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MuslimPlusPillEmerald)
-                                    ) {
-                                        Text(
-                                            if (appLanguage == "en") "Yes, Exit" else "نعم، خروج",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = { showExitConfirmDialog = false }) {
-                                        Text(
-                                            if (appLanguage == "en") "Stay in App" else "البقاء في التطبيق",
-                                            color = MoazenInkEmerald,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-                }
-
-                    AnimatedVisibility(
-                        visible = showAnimatedSplash,
-                        enter = EnterTransition.None,
-                        exit = fadeOut(animationSpec = tween(durationMillis = if (reduceMotion) 120 else 480)) +
-                            scaleOut(targetScale = 1.04f, animationSpec = tween(durationMillis = if (reduceMotion) 120 else 480))
-                    ) {
-                        RafeeqSplashIntroOverlay(
-                            isEnglish = appLanguage == "en",
-                            reduceMotion = reduceMotion
-                        )
-                    }
-                }
+    fun requestNotificationPermissionFromBridge() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                notifyPermissionsResumedToWeb()
+            } else {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        } else {
+            SystemPermissionHelper.openNotificationSettings(this)
+        }
+    }
+
+    fun dispatchWebAudioFocusChange(focusChange: Int) {
+        if (!pageLoaded) return
+        runOnUiThread {
+            val state = when (focusChange) {
+                AudioManager.AUDIOFOCUS_GAIN -> "AUDIOFOCUS_GAIN"
+                AudioManager.AUDIOFOCUS_LOSS -> "AUDIOFOCUS_LOSS"
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> "AUDIOFOCUS_LOSS_TRANSIENT"
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> "AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK"
+                else -> return@runOnUiThread
+            }
+            val safe = JSONObject.quote(state)
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('nativeAudioFocusChange', { detail: $safe }));",
+                null
+            )
+        }
+    }
+
+    private fun notifyPermissionsResumedToWeb() {
+        if (!pageLoaded) return
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('androidPermissionsResume'));",
+                null
+            )
         }
     }
 
@@ -480,147 +451,79 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         val targetRoute = intent.getStringExtra("open_route")
         if (!targetRoute.isNullOrBlank()) {
-            pendingRouteState.value = targetRoute
+            if (pageLoaded) {
+                val safeRoute = JSONObject.quote(targetRoute)
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nativeOpenRoute', { detail: { route: $safeRoute } }));",
+                    null
+                )
+            } else {
+                pendingRoute = targetRoute
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
+        if (::webView.isInitialized) {
+            webView.onResume()
+        }
         val status = SystemPermissionHelper.checkPermissions(this)
         prefs.canScheduleExactAlarms = status.exactAlarmsGranted
         prefs.isIgnoringBatteryOptimizations = status.batteryUnrestricted
 
+        notifyPermissionsResumedToWeb()
+
         lifecycleScope.launch(Dispatchers.IO) {
             RingerRestoreCoordinator.reconcileOrRescheduleOnWake(applicationContext)
-            BootReceiver.recalculateAndScheduleAll(applicationContext)
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - prefs.lastWebScheduleSyncMs > 6L * 3600_000L) {
+                BootReceiver.recalculateAndScheduleAll(applicationContext)
+            }
             if (prefs.onboardingCompleted) {
                 PermissionMonitorNotifier.evaluateAndSyncNotifications(applicationContext, prefs.language)
             }
         }
     }
 
+    override fun onPause() {
+        if (::webView.isInitialized) {
+            webView.onPause()
+        }
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        if (::webView.isInitialized) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+        }
+        super.onDestroy()
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
-            VolumeKeyStopPolicy.shouldStopAzanOnVolumeDown(
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && prefs.volumeKeyStopsAzan) {
+            val nativePlaying = VolumeKeyStopPolicy.shouldStopAzanOnVolumeDown(
                 settingEnabled = prefs.volumeKeyStopsAzan,
                 servicePlayingNow = AzkarAudioService.isPlayingNow,
                 activeSection = AzkarAudioService.currentSection
             )
-        ) {
-            val stopIntent = Intent(this, AzkarAudioService::class.java).apply {
-                action = AzkarAudioService.ACTION_MUTE_AUDIO_ONLY
+            if (nativePlaying) {
+                val stopIntent = Intent(this, AzkarAudioService::class.java).apply {
+                    action = AzkarAudioService.ACTION_MUTE_AUDIO_ONLY
+                }
+                startService(stopIntent)
             }
-            startService(stopIntent)
-            return true
+            if (pageLoaded) {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('nativeVolumeDownStopAzan'));",
+                    null
+                )
+            }
+            if (nativePlaying) {
+                return true
+            }
         }
         return super.onKeyDown(keyCode, event)
-    }
-}
-
-@Composable
-private fun RafeeqSplashIntroOverlay(
-    isEnglish: Boolean,
-    reduceMotion: Boolean
-) {
-    var appeared by remember { mutableStateOf(reduceMotion) }
-    LaunchedEffect(Unit) {
-        appeared = true
-    }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "rafeeqSplashPulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.985f,
-        targetValue = 1.03f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseScale"
-    )
-    val glowAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.62f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glowAlpha"
-    )
-    val entryAlpha by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0f,
-        animationSpec = tween(durationMillis = if (reduceMotion) 80 else 420),
-        label = "entryAlpha"
-    )
-    val entryScale by animateFloatAsState(
-        targetValue = if (appeared) 1f else 0.9f,
-        animationSpec = tween(durationMillis = if (reduceMotion) 80 else 460, easing = FastOutSlowInEasing),
-        label = "entryScale"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MuslimPlusCanvasBrush)
-            .alpha(entryAlpha),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(216.dp)
-                .scale(if (reduceMotion) 1f else pulseScale)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFFD8AF52).copy(alpha = if (reduceMotion) 0.35f else glowAlpha),
-                            Color(0xFFD8AF52).copy(alpha = 0.08f),
-                            Color.Transparent
-                        )
-                    ),
-                    shape = RoundedCornerShape(48.dp)
-                )
-        )
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier
-                .padding(24.dp)
-                .scale(entryScale * if (reduceMotion) 1f else pulseScale)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(30.dp),
-                shadowElevation = 14.dp,
-                color = Color(0xFFFAF1D4),
-                modifier = Modifier
-                    .size(134.dp)
-                    .border(2.5.dp, RafeeqGoldBevelBrush, RoundedCornerShape(30.dp))
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_rafeeq_app_icon),
-                    contentDescription = if (isEnglish) "Rafeeq Al-Muslim" else "رفيق المسلم",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(30.dp))
-                )
-            }
-
-            Text(
-                text = if (isEnglish) "Rafeeq Al-Muslim" else "رفيق المسلم",
-                color = MoazenInkEmerald,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
-
-            Text(
-                text = if (isEnglish)
-                    "Your Islamic Companion in the Path of Faith"
-                else
-                    "مؤذنك الإسلامي .. رفيقك في طريق الإيمان",
-                color = MoazenGoldDark,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
     }
 }

@@ -70,9 +70,38 @@ def main() -> int:
             print(f"ERROR: Missing or empty MP3 assets in Release APK: {missing_mp3}", file=sys.stderr)
             return 1
 
+        required_webapp_files = [
+            "assets/webapp/index.html",
+            "assets/webapp/manifest.json",
+            "assets/webapp/assets/icons/prayer.png",
+            "assets/webapp/assets/icons/rafeeq-icon-192.png",
+            "assets/webapp/assets/icons/rafeeq-icon-512.png",
+        ]
+        missing_webapp = [
+            path for path in required_webapp_files if apk_entries.get(path, 0) <= 0
+        ]
+        if missing_webapp:
+            print(f"ERROR: Missing or empty React webapp assets in Release APK: {missing_webapp}", file=sys.stderr)
+            return 1
+
+        webapp_js = [
+            k for k, sz in apk_entries.items()
+            if k.startswith("assets/webapp/assets/") and k.endswith(".js") and sz > 0
+        ]
+        webapp_css = [
+            k for k, sz in apk_entries.items()
+            if k.startswith("assets/webapp/assets/") and k.endswith(".css") and sz > 0
+        ]
+        if not webapp_js or not webapp_css:
+            print(
+                f"ERROR: React Vite JS/CSS bundles missing in Release APK (js={len(webapp_js)}, css={len(webapp_css)})",
+                file=sys.stderr,
+            )
+            return 1
+
     print(
-        f"Release APK verification passed: {len(set(expected_drawables))} drawables "
-        f"and {len(expected_mp3s)} MP3 audio assets confirmed non-empty."
+        f"Release APK verification passed: {len(set(expected_drawables))} drawables, "
+        f"{len(expected_mp3s)} MP3 audio assets, {len(webapp_js)} JS bundles, and {len(webapp_css)} CSS bundles confirmed non-empty."
     )
     return 0
 

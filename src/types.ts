@@ -1,12 +1,61 @@
-/**
- * Types definition for the Azan Islamic Application
- */
+import type { AppLanguage } from './utils/i18n';
 
-export type PrayerKey = 'fajr' | 'sunrise' | 'duha' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
+export type PrayerKey =
+  | 'fajr'
+  | 'sunrise'
+  | 'duha'
+  | 'dhuhr'
+  | 'asr'
+  | 'maghrib'
+  | 'isha';
 
-export type PrayerAlertMode = 'full_azan' | 'short_tone' | 'vibrate_only' | 'silent';
+export type DstMode = 'auto' | 'summer' | 'winter';
 
-export interface PrayerSettingConfig {
+export type HighLatitudeRule =
+  | 'angle_based'
+  | 'one_seventh'
+  | 'middle_of_night'
+  | 'safe_latitude';
+
+export type PrayerAlertMode =
+  | 'full_azan'
+  | 'short_tone'
+  | 'vibrate_only'
+  | 'silent';
+
+export interface CityLocation {
+  id: string;
+  name: string;
+  nameEn?: string;
+  country: string;
+  countryEn?: string;
+  countryCode?: string;
+  state?: string;
+  stateEn?: string;
+  district?: string;
+  neighborhood?: string;
+  street?: string;
+  latitude: number;
+  longitude: number;
+  timezone?: string;
+  recommendedMethod?: string;
+  accuracyMeters?: number;
+  detectedAt?: string;
+  source?: 'offline' | 'gps' | 'saved_gps' | 'osm' | 'manual';
+  isSavedLocation?: boolean;
+}
+
+export interface PrayerTime {
+  key: PrayerKey;
+  name: string;
+  time: string;
+  icon: PrayerKey | string;
+  isPassed: boolean;
+  isActive: boolean;
+  timestamp: Date;
+}
+
+export interface PrayerConfig {
   prayerKey: PrayerKey;
   arabicName: string;
   offsetMinutes: number;
@@ -20,254 +69,17 @@ export interface PrayerSettingConfig {
   alertMode: PrayerAlertMode;
   iqamaVoice: string;
   duaAfterPrayerEnabled: boolean;
-  didYouPrayEnabled?: boolean;
-}
-
-export interface PrayerTime {
-  key: PrayerKey;
-  name: string;
-  time: string; // HH:mm format
-  icon: string;
-  isPassed: boolean;
-  isActive: boolean;
-  timestamp: Date;
-}
-
-export interface CityLocation {
-  id: string;
-  name: string;
-  country: string;
-  latitude: number;
-  longitude: number;
-  timezone: string;
-  nameEn?: string;
-  countryEn?: string;
-  countryCode?: string;
-  state?: string;
-  stateEn?: string;
-  district?: string;
-  neighborhood?: string;
-  street?: string;
-  source?: 'offline' | 'gps' | 'saved_gps' | 'osm' | 'manual';
-  accuracyMeters?: number;
-  detectedAt?: string;
-  isSavedLocation?: boolean;
-  recommendedMethod?: string;
-}
-
-export interface SurahMeta {
-  number: number;
-  name: string;
-  englishName: string;
-  englishNameTranslation: string;
-  numberOfAyahs: number;
-  revelationType: 'Meccan' | 'Medinan';
-}
-
-export interface Ayah {
-  number: number;
-  numberInSurah: number;
-  text: string;
-  translation?: string;
-  audio?: string;
-  tafseer?: string;
-}
-
-export interface SurahDetail extends SurahMeta {
-  ayahs: Ayah[];
-}
-
-export type AzkarCategoryKey =
-  | 'sabah'
-  | 'masaa'
-  | 'sleep'
-  | 'wake'
-  | 'salah'
-  | 'mosque'
-  | 'home'
-  | 'food'
-  | 'travel'
-  | 'distress'
-  | 'nature'
-  | 'general';
-
-export interface AzkarItem {
-  id: string;
-  category: AzkarCategoryKey;
-  text: string;
-  count: number;
-  currentCount: number;
-  fadl?: string;
-  source?: string;
-}
-
-export interface HadithItem {
-  id: number;
-  title: string;
-  hadith: string;
-  narrator: string;
-  source: string;
-  sharh: string;
-  category: string;
-}
-
-export interface DuaItem {
-  id: string;
-  title: string;
-  arabic: string;
-  source: string;
-  category: string;
-  isFavorite?: boolean;
-}
-
-export interface SeerahMilestone {
-  id: string;
-  period: string;
-  yearHijri?: string;
-  yearMiladi?: string;
-  title: string;
-  description: string;
-  lessons: string[];
-}
-
-export interface HajjRitual {
-  id: string;
-  day: string;
-  title: string;
-  description: string;
-  duas: string[];
-  tips: string[];
-}
-
-export interface MosqueItem {
-  id: string;
-  name: string;
-  distanceKm: number;
-  address: string;
-  features: string[];
-  rating: number;
-  hasJumua: boolean;
-  hasWomenSection: boolean;
-}
-
-export interface IslamicEvent {
-  id: string;
-  title: string;
-  hijriDate: string;
-  gregorianDate: string;
-  description: string;
-  daysRemaining?: number;
+  didYouPrayEnabled: boolean;
 }
 
 export interface QuranBookmark {
-  id: string;
-  page: number;
+  id?: string;
+  surah?: number;
+  ayah?: number;
+  page?: number;
   surahName: string;
-  juzNumber: number;
-  date: string;
-  note?: string;
-}
-
-export interface RamadanDayImsakiya {
-  dayNumber: number;
-  hijriDate: string;
-  gregorianDateStr: string;
-  imsak: string;
-  fajr: string;
-  sunrise: string;
-  dhuhr: string;
-  asr: string;
-  maghrib: string;
-  isha: string;
-  fastingDurationStr: string;
-  isToday: boolean;
-  date: Date;
-}
-
-export interface RamadanFastingDayRecord {
-  fasted: boolean;
-  prayedCongregation: boolean;
-  taraweeh: boolean;
-  charity: boolean;
-  quranRead: boolean;
-}
-
-export type DstMode = 'auto' | 'summer' | 'winter';
-export type HighLatitudeRule = 'angle_based' | 'one_seventh' | 'middle_of_night' | 'safe_latitude';
-
-export interface UserProfile {
-  name: string;
-  avatar?: string;
-  language?: 'ar' | 'en' | 'fr' | 'tr' | 'ur' | 'id' | 'es' | 'ru';
-  dstMode?: DstMode;
-  city: CityLocation;
-  calculationMethod: string;
-  calculationMethodManuallySelected?: boolean;
-  highLatitudeRule?: HighLatitudeRule;
-  asrJuristicMethod?: 'standard' | 'hanafi';
-  asrMethod?: 'standard' | 'hanafi';
-  manualPrayerAdjustments?: Partial<Record<PrayerKey, number>>;
-  lastReadSurah: number;
-  lastReadAyah: number;
-  lastReadSurahName: string;
-  lastReadAyahText: string;
-  lastReadPage?: number;
-  totalTasbihCount: number;
-  prayersToday: Partial<Record<PrayerKey, boolean>>;
-  bookmarks: { surah: number; ayah: number; surahName: string }[];
-  pageBookmarks?: QuranBookmark[];
-  favoriteDuas: string[];
-  favoriteItems?: string[];
-  
-  // Azan Settings
-  azanVoice: string;
-  fajrAzanVoice?: string;
-  prayerAzanVoices?: Partial<Record<PrayerKey, string>>;
-  prayerAzanEnabled?: Partial<Record<PrayerKey, boolean>>;
-  prayerConfigs?: Partial<Record<PrayerKey, PrayerSettingConfig>>;
-  autoPlayAzan?: boolean;
-  soundEnabled: boolean;
-  prePrayerReminderEnabled?: boolean;
-  prePrayerReminderMinutes?: number;
-
-  // Iqama Settings
-  iqamaEnabled?: boolean;
-  iqamaIntervals?: Partial<Record<PrayerKey, number>>;
-  iqamaVoice?: string;
-  iqamaSoundEnabled?: boolean;
-  customIqamaAudioUrl?: string;
-
-  // Notifications Settings
-  prayerNotificationsEnabled?: boolean;
-  morningAzkarReminderEnabled?: boolean;
-  morningAzkarTime?: string;
-  eveningAzkarReminderEnabled?: boolean;
-  eveningAzkarTime?: string;
-  quranReminderEnabled?: boolean;
-  quranReminderTime?: string;
-  ramadanSuhoorReminderEnabled?: boolean;
-  ramadanSuhoorMinutesBeforeFajr?: number;
-  ramadanIftarReminderEnabled?: boolean;
-
-  // Quran Settings
-  quranFontSize?: 'normal' | 'large' | 'xlarge';
-  quranNightMode?: boolean;
-  prioritizeOfflineAudio?: boolean;
-  khatmaGoalDays?: number;
-  khatmaCurrentDay?: number;
-  khatmaCompletedPages?: number;
-
-  // Appearance & Theme
-  darkMode?: boolean;
-  themeAccent?: string;
-
-  // Ramadan Progress Tracking (Days 1 to 30)
-  ramadanFastingTracker?: Record<number, RamadanFastingDayRecord>;
-
-  // Comprehensive Audio Reminders & Scheduler Settings
-  audioReminders?: IslamicAudioRemindersSettings;
-  appSounds?: AppSoundPreferences;
-  onboardingCompleted?: boolean;
+  juzNumber?: number;
+  date?: string;
 }
 
 export type AppSoundSectionKey =
@@ -283,51 +95,63 @@ export interface SectionAudioConfig {
   enabled: boolean;
   trackId: string;
   secondaryTrackId?: string;
-  volumePercent: number; // 0..100
+  volumePercent: number;
 }
 
-export interface AppSoundPreferences {
-  fajrAzan: SectionAudioConfig;
-  regularAzan: SectionAudioConfig;
-  prePrayer: SectionAudioConfig;
-  azkar: SectionAudioConfig;
-  tasbihDua: SectionAudioConfig;
-  quran: SectionAudioConfig;
-  otherAlerts: SectionAudioConfig;
+export type AppSoundPreferences = Record<AppSoundSectionKey, SectionAudioConfig>;
+
+export interface RamadanFastingDayRecord {
+  fasted: boolean;
+  prayedCongregation: boolean;
+  taraweeh: boolean;
+  charity: boolean;
+  quranRead: boolean;
 }
 
-export type RepeatUnit = 'minutes' | 'hours';
-
-export interface SectionReminderConfig {
-  enabled: boolean;
-  startTime: string; // HH:mm (24h)
-  audioFileId: string;
-  autoPlayAudio: boolean;
-  repeatType: 'none' | 'custom';
-  repeatInterval: number;
-  repeatUnit: RepeatUnit;
-  endTime?: string; // HH:mm (24h)
-}
-
-export interface MesaharatyReminderConfig {
-  enabled: boolean;
-  time: string; // HH:mm chosen by user
-  audioFileId: string;
-  autoPlayAudio: boolean;
-  ramadanOnly?: boolean;
-}
-
-export interface IftarCannonReminderConfig {
-  enabled: boolean;
-  ramadanOnly: boolean; // strictly in Ramadan
-  audioFileId: string;
-  autoPlayAudio: boolean;
-}
-
-export interface IslamicAudioRemindersSettings {
-  morningAzkar: SectionReminderConfig;
-  eveningAzkar: SectionReminderConfig;
-  salawat: SectionReminderConfig;
-  mesaharaty: MesaharatyReminderConfig;
-  iftarCannon: IftarCannonReminderConfig;
+export interface UserProfile {
+  name: string;
+  city: CityLocation;
+  calculationMethod: string;
+  asrJuristicMethod: 'standard' | 'hanafi';
+  language: AppLanguage;
+  dstMode?: DstMode;
+  highLatitudeRule?: HighLatitudeRule;
+  manualPrayerAdjustments?: Partial<Record<PrayerKey, number>>;
+  lastReadSurah: number;
+  lastReadAyah: number;
+  lastReadPage?: number;
+  lastReadSurahName?: string;
+  lastReadAyahText?: string;
+  totalTasbihCount: number;
+  bookmarks: QuranBookmark[];
+  pageBookmarks?: QuranBookmark[];
+  favoriteDuas: string[];
+  azanVoice: string;
+  fajrAzanVoice?: string;
+  prayerAzanVoices?: Partial<Record<PrayerKey, string>>;
+  prayerAzanEnabled?: Partial<Record<PrayerKey, boolean>>;
+  prayerConfigs?: Partial<Record<PrayerKey, PrayerConfig>>;
+  autoPlayAzan?: boolean;
+  soundEnabled?: boolean;
+  prePrayerReminderEnabled?: boolean;
+  prePrayerReminderMinutes?: number;
+  prayerNotificationsEnabled?: boolean;
+  morningAzkarReminderEnabled?: boolean;
+  eveningAzkarReminderEnabled?: boolean;
+  quranReminderEnabled?: boolean;
+  ramadanSuhoorReminderEnabled?: boolean;
+  ramadanIftarReminderEnabled?: boolean;
+  iqamaEnabled?: boolean;
+  iqamaSoundEnabled?: boolean;
+  iqamaIntervals?: Partial<Record<PrayerKey, number>>;
+  iqamaVoice?: string;
+  quranFontSize?: 'normal' | 'large' | 'xlarge' | string;
+  quranNightMode?: boolean;
+  khatmaGoalDays?: number;
+  darkMode?: boolean;
+  ramadanFastingTracker?: Record<number, RamadanFastingDayRecord>;
+  calculationMethodManuallySelected?: boolean;
+  appSounds?: Partial<AppSoundPreferences>;
+  prayersToday?: Partial<Record<PrayerKey, boolean>>;
+  onboardingCompleted?: boolean;
 }

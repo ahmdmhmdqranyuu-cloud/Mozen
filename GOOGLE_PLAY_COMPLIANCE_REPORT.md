@@ -4,7 +4,7 @@
 **المعرّف الحزمي (`applicationId`):** `com.muslim.azan`  
 **الإصدار (`versionName` / `versionCode`):** `2.2.0` (`12`)  
 **مستويات SDK:** `minSdk = 24` · `compileSdk = 36` · `targetSdk = 36`  
-**الوحدات البرمجية:** `:app` (الهاتف واللوحي Android Native Jetpack Compose + Java Services) و `:wear` (Wear OS) + واجهة الويب (React / Vite / Node API)  
+**الوحدات البرمجية:** `:app` (الهاتف واللوحي Android Native Jetpack Compose + Java Services) + واجهة الويب (React / Vite / Node API)  
 
 > **النتيجة التنفيذية العامة: `يحتاج مراجعة يدوية` (قبل النشر الفعلي على Google Play Store)**  
 > التحليل البرمجي لا يمكنه منح ضمان بقبول التطبيق في Google Play، لأن القبول النهائي يخضع لمراجعة فريق Google Play وإقرارات المطور اليدوية في Play Console. تم إصلاح **المخالفة التقنية المؤكدة في Manifest** (إزالة `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) ومحاذاة سياسة الخصوصية مع السلوك الشبكي الفعلي، وتبقى إقرارات Play Console ومراجعة تراخيص الصوتيات/الصور والرابط الخلفي الدائم خطوات يدوية واجبة على الناشر.
@@ -21,7 +21,7 @@
    - تسجيل خدمة تشغيل القرآن `QuranPlaybackService` بـ `foregroundServiceType="mediaPlayback"` للعمل المستقر عند قفل الشاشة.
 3. **الحفاظ على الموارد والتصميم في APK Release:**
    - ضبط `shrinkResources false` مؤقتًا مع `res/raw/keep.xml` لحفظ جميع صور `drawable-nodpi` وملفات الصوت في Release دون حذف.
-   - توحيد توقيع الإصدار في `android/signing.gradle` و`android/app/build.gradle` و`android/wear/build.gradle` مع تفعيل V1/V2/V3 وإبقاء مهام CI لبناء **Release APK فقط (بدون AAB)** طبقًا لطلبك.
+   - توحيد توقيع الإصدار في `android/signing.gradle` و`android/app/build.gradle` مع تفعيل V1/V2/V3 وإبقاء مهام CI لبناء **Release APK فقط (بدون AAB)** طبقًا لطلبك.
 
 ### 1.2 إصلاح Google Play المؤكد: صلاحية تحسين البطارية (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`)
 - **المشكلة (`مخالفة مؤكدة` سابقًا):** وجود `<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />` في `AndroidManifest.xml` يسبب رفضًا تلقائيًا من Google Play لتطبيقات الأذان والمواقيت لأنها لا تندرج ضمن الفئات المستثناة لهذه الصلاحية المباشرة.
@@ -98,7 +98,7 @@
 ### 4.1 المكتبات الاعتمادية (Dependencies)
 - **Android (`android/app/build.gradle`):** Compose BOM `2024.06.00`، AndroidX Core/AppCompat/Lifecycle/Navigation، `androidx.media:media:1.7.0`، `androidx.work:work-runtime-ktx:2.9.1`، `com.google.android.gms:play-services-location:21.3.0`، `com.google.code.gson:gson:2.10.1`.
   - **لا توجد أي مكتبة إعلانات (AdMob / AppLovin / Unity Ads) أو تتبع تحليلي (Firebase Analytics / Facebook SDK / AppsFlyer) أو فوترة.** (`متوافق`).
-- **الأجهزة القابلة للارتداء (`android/wear/build.gradle`):** Wear Compose + Horologist/Tiles القياسية بدون SDKs تتبعية. (`متوافق`).
+- **لا توجد أي تبعيات Wear OS:** أُزيلت وحدة الساعة الذكية وتبعياتها نهائيًا مع الاكتفاء بتطبيق الهاتف `:app`.
 
 ### 4.2 نقاط الاتصال الشبكي الفعلية
 | الجهة المستهدفة | الغرض والبيانات المرسلة | الملفات المرجعية | التصنيف والتوصية |
@@ -142,7 +142,7 @@
 | النسخ الاحتياطي (`allowBackup`) | `allowBackup="true"` مقترن بملفّي `backup_rules.xml` و`data_extraction_rules.xml` اللذين يستبعدان `sheikh_recordings/` و`azan_runtime_state_prefs.xml` | `متوافق` |
 | المكونات المُصدّرة (`exported`) | فقط `MainActivity` (LAUNCHER) و`BootReceiver` (أحداث النظام `BOOT_COMPLETED`, `TIMEZONE_CHANGED`...) مضبوطان `exported="true"`؛ أما `AzanAlertActivity` و`AzkarAlarmReceiver` و`AzkarAudioService` و`QuranPlaybackService` و`FileProvider` فكلها `exported="false"` | `متوافق` |
 | `PendingIntent` Mutability | جميع `PendingIntent` في `AlarmScheduler.java` و`BootReceiver.java` و`AzkarAudioService.java` و`AzanAlertActivity.kt` تستخدم `FLAG_IMMUTABLE` (تحقق مطلوب على Android 14+/16) | `متوافق` |
-| محاذاة 16 كيلوبايت (`16 KB Page Size`) | التطبيق ووحدة `:wear` مكتوبان بـ Kotlin/Java الصرف دون أي مكتبات أصلية (`.so` / NDK)، لذا يلتزم آليًا بمتطلب Google Play للـ 16 KB page size | `متوافق` |
+| محاذاة 16 كيلوبايت (`16 KB Page Size`) | التطبيق مكتوب بـ Kotlin/Java الصرف دون أي مكتبات أصلية (`.so` / NDK)، لذا يلتزم آليًا بمتطلب Google Play للـ 16 KB page size | `متوافق` |
 | تقليص الكود (R8 / ProGuard) | `minifyEnabled true` مع حفظ فئات Location وMedia وBroadcast/Service الحيوية وعدم استخدام قواعد `-keep` شاملة تعطل التحسين | `متوافق` |
 | تخزين مفاتيح التوقيع | `signing.gradle` يقرأ المفاتيح من متغيرات البيئة (`KEYSTORE_FILE`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) دون إيداع أي كلمات سر داخل الكود | `متوافق` |
 | صيغة الحزمة (APK مقابل AAB) | مسارات CI تبني **Release APK فقط** بناءً على طلب المستخدم الصريح؛ عند الرفع الفعلي إلى Google Play Store يجب توليد `.aab` موقع بمفتاح الإطلاق الرسمي الدائم | `خطر محتمل` (تشغيلي عند النشر في المتجر) |
@@ -175,4 +175,4 @@
 | `npx tsx src/tests/azanSchedulingAndAudioIntegration.test.ts` | نجح (3/3 مجموعات تكامل) | بيئة Node محلية (عدم إلغاء المنبهات، AudioFocus، إزالة `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`، حذف المكررات، دعم RTL/LTR، شفافية الخصوصية، حظر AAB في CI) |
 | فحص بنية ملفات CI وصحة `public/sw.js` (`node --check`) | نجح (`SW_JS_SYNTAX_OK`) | بيئة محلية (التأكد من خلو `.github/workflows/*.yml` من AAB وإصلاح مرجع `url`) |
 | بناء واجهة الويب + فحص TypeScript (`compile_applet` + `lint_applet`) | نجح (`tsc --noEmit` + `vite build`) | أدوات البناء المحلية |
-| `:app:testDebugUnitTest :wear:testDebugUnitTest lint :app:assembleRelease :wear:assembleRelease` + `zipalign` + `apksigner` + `verify_release_apk.py` | **لم يُنفّذ محليًا** (بانتظار GitHub Actions CI لعدم توفر Android SDK/Gradle في هذه البيئة) | يشتغل تلقائيًا عبر `.github/workflows/build.yml` و`.github/workflows/build-apk.yml` عند الدفع إلى المستودع (Release APK فقط) |
+| `:app:testDebugUnitTest :app:lint :app:assembleRelease` + `zipalign` + `apksigner` + `verify_release_apk.py` | **لم يُنفّذ محليًا** (بانتظار GitHub Actions CI لعدم توفر Android SDK/Gradle في هذه البيئة) | يشتغل تلقائيًا عبر `.github/workflows/build.yml` و`.github/workflows/build-apk.yml` عند الدفع إلى المستودع (Release APK فقط) |

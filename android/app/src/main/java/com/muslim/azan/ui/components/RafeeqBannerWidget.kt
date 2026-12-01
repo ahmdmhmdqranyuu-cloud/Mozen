@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -35,11 +36,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.muslim.azan.R
 import com.muslim.azan.theme.MoazenInkEmerald
-import com.muslim.azan.theme.RafeeqGoldBevelBrush
 
 /**
- * Prominent 3D Gold-Framed "Rafeeq Al-Muslim" Banner Widget placed directly above PrayerCard.
- * Features exact attached artwork plus real clickable Settings & Notifications circular buttons (44dp+ targets).
+ * Prominent "Rafeeq Al-Muslim" Banner Widget placed directly above PrayerCard.
+ * Leaves only the artwork's inner gold frame with no outer border or white corners,
+ * plus real clickable Settings & Notifications circular buttons (44dp+ targets).
  */
 @Composable
 fun RafeeqBannerWidget(
@@ -50,34 +51,29 @@ fun RafeeqBannerWidget(
     modifier: Modifier = Modifier
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        val outerShape = RoundedCornerShape(22.dp)
-        val innerShape = RoundedCornerShape(19.dp)
+        val bannerShape = RoundedCornerShape(26.dp)
 
         Surface(
             modifier = modifier.fillMaxWidth(),
-            shape = outerShape,
-            shadowElevation = 8.dp,
+            shape = bannerShape,
+            shadowElevation = 6.dp,
             color = Color.Transparent
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(RafeeqGoldBevelBrush, outerShape)
-                    .padding(3.dp)
+                    .aspectRatio(720f / 300f)
+                    .clip(bannerShape)
+                    .background(Color.Transparent)
             ) {
-                Box(
+                Image(
+                    painter = painterResource(id = R.drawable.bg_rafeeq_banner_widget),
+                    contentDescription = if (isEnglish) "Rafeeq Al-Muslim" else "رفيق المسلم",
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(720f / 300f)
-                        .clip(innerShape)
-                        .background(Color(0xFFD9B14A))
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.bg_rafeeq_banner_widget),
-                        contentDescription = if (isEnglish) "Rafeeq Al-Muslim" else "رفيق المسلم",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                        .fillMaxSize()
+                        .graphicsLayer(scaleX = 1.022f, scaleY = 1.022f)
+                )
 
                     Row(
                         modifier = Modifier
@@ -157,7 +153,6 @@ fun RafeeqBannerWidget(
                             }
                         }
                     }
-                }
             }
         }
     }

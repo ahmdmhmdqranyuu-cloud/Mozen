@@ -87,6 +87,7 @@ fun SheikhTutorSection(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val isEnglish = prefs.language.equals("en", ignoreCase = true)
     val scope = rememberCoroutineScope()
 
     var unitType by remember { mutableStateOf(prefs.sheikhUnitType) } // "ayah" | "page"

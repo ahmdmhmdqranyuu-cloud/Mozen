@@ -1,88 +1,74 @@
-/**
- * Global Persistent Quran Recitation Player Service
- * - Keeps recitation playing seamlessly when navigating across all app sections and modals
- * - Multi-CDN failover (CacheStorage offline -> mp3quran -> quranicaudio -> islamic.network)
- * - MediaSession API integration for background & lock-screen controls
- */
-
 import {
   RECITERS_LIST,
   SURAH_LIST,
-  Reciter,
-  SurahAudioItem,
-  getSurahAudioCandidateUrls,
+  ReciterInfo,
+  SurahAudioInfo,
+  buildRecitationCandidateUrls,
 } from '../data/recitersData';
-import { recitationOfflineManager } from './recitationOfflineManager';
-import { userStatsTracker } from './userStatsTracker';
+import { recitationDownloadManager } from './recitationDownloadManager';
 import { audioPriorityCoordinator } from './audioPriorityCoordinator';
+import { userStatsTracker } from './userStatsTracker';
 
 export interface RecitationPlayerState {
-  currentSurah: SurahAudioItem | null;
-  currentReciter: Reciter;
+  currentSurah: SurahAudioInfo | null;
+  currentReciter: ReciterInfo;
   isPlaying: boolean;
   isLoading: boolean;
-  isPlayingOffline: boolean;
   currentTime: number;
   duration: number;
   playbackSpeed: number;
-  isExpanded: boolean; // false = floating circular vinyl button; true = expanded control bar
+  isExpanded: boolean;
   errorMessage: string | null;
-}
-
-type Listener = (state: RecitationPlayerState) => void;
-
-interface CandidateSource {
-  url: string;
-  isOffline: boolean;
 }
 
 class RecitationPlayerService {
   private audio: HTMLAudioElement | null = null;
-  private candidateSources: CandidateSource[] = [];
+  private candidateUrls: string[] = [];
   private candidateIndex: number = 0;
-  private activeObjectUrl: string | null = null;
-  private listeners: Set<Listener> = new Set();
+  private listeners = new Set<(state: RecitationPlayerState) => void>();
   private lastTrackedPlaybackTime: number = 0;
   private activeToken: string | null = null;
-
   private state: RecitationPlayerState = {
     currentSurah: null,
     currentReciter: RECITERS_LIST[0],
     isPlaying: false,
     isLoading: false,
-    isPlayingOffline: false,
     currentTime: 0,
     duration: 0,
-    playbackSpeed: 1.0,
+    playbackSpeed: 1,
     isExpanded: false,
     errorMessage: null,
   };
 
   constructor() {
     if (typeof window !== 'undefined') {
-      window.addEventListener('AUDIO_PLAYBACK_START', (e: Event) => {
-        const custom = e as CustomEvent<{ source?: string }>;
-        if (custom.detail?.source === 'soundService' || custom.detail?.source === 'disk') {
-          if (this.audio && !this.audio.paused) {
-            this.audio.pause();
-            this.updateState({ isPlaying: false });
-          }
+      window.addEventListener('AUDIO_PLAYBACK_START', (ev: Event) => {
+        const customEv = ev as CustomEvent<{ source?: string }>;
+        if (
+          (customEv.detail?.source === 'soundService' ||
+            customEv.detail?.source === 'disk') &&
+          this.audio &&
+          !this.audio.paused
+        ) {
+          this.audio.pause();
+          this.updateState({ isPlaying: false });
         }
       });
     }
-    audioPriorityCoordinator.onPreempt((_prio, source) => {
-      if (source !== 'recitation' && this.audio && !this.audio.paused) {
+
+    audioPriorityCoordinator.onPreempt((_tokenId, incomingCategory) => {
+      if (incomingCategory !== 'recitation' && this.audio && !this.audio.paused) {
         this.audio.pause();
         this.updateState({ isPlaying: false });
       }
     });
   }
 
-  public getState(): RecitationPlayerState {
+  getState(): RecitationPlayerState {
     return { ...this.state };
   }
 
-  public subscribe(listener: Listener): () => void {
+  subscribe(listener: (state: RecitationPlayerState) => void): () => void {
     this.listeners.add(listener);
     listener(this.getState());
     return () => {
@@ -90,49 +76,48 @@ class RecitationPlayerService {
     };
   }
 
-  private updateState(partial: Partial<RecitationPlayerState>) {
+  private updateState(partial: Partial<RecitationPlayerState>): void {
     this.state = { ...this.state, ...partial };
     const snapshot = this.getState();
-    this.listeners.forEach((l) => l(snapshot));
+    this.listeners.forEach((cb) => cb(snapshot));
   }
 
-  public setReciter(reciter: Reciter) {
+  setReciter(reciter: ReciterInfo): void {
     const wasPlaying = this.state.isPlaying;
-    const activeSurah = this.state.currentSurah;
+    const currentSurah = this.state.currentSurah;
     this.updateState({ currentReciter: reciter });
-    if (activeSurah && wasPlaying) {
-      this.playSurah(activeSurah, reciter, true);
+    if (currentSurah && wasPlaying) {
+      this.playSurah(currentSurah, reciter, true);
     }
   }
 
-  public setExpanded(expanded: boolean) {
+  setExpanded(expanded: boolean): void {
     this.updateState({ isExpanded: expanded });
   }
 
-  public toggleExpanded() {
+  toggleExpanded(): void {
     this.updateState({ isExpanded: !this.state.isExpanded });
   }
 
-  public async playBySurahNumber(surahNumber: number, reciterIdOrEdition?: string) {
+  async playBySurahNumber(surahNumber: number, reciterKey?: string): Promise<void> {
     const surah = SURAH_LIST.find((s) => s.number === surahNumber) || SURAH_LIST[0];
     let reciter = this.state.currentReciter;
-    if (reciterIdOrEdition) {
-      const found = RECITERS_LIST.find(
-        (r) => r.id === reciterIdOrEdition || r.islamicNetworkEdition === reciterIdOrEdition
+    if (reciterKey) {
+      const matched = RECITERS_LIST.find(
+        (r) => r.id === reciterKey || r.islamicNetworkEdition === reciterKey
       );
-      if (found) reciter = found;
+      if (matched) reciter = matched;
     }
     await this.playSurah(surah, reciter);
   }
 
-  public async playSurah(
-    surah: SurahAudioItem,
-    reciter: Reciter = this.state.currentReciter,
-    forceReload: boolean = false
-  ) {
-    // If clicking the exact same surah and reciter without forceReload, toggle play/pause
+  async playSurah(
+    surah: SurahAudioInfo,
+    reciter: ReciterInfo = this.state.currentReciter,
+    forceRestart: boolean = false
+  ): Promise<void> {
     if (
-      !forceReload &&
+      !forceRestart &&
       this.state.currentSurah?.number === surah.number &&
       this.state.currentReciter.id === reciter.id &&
       this.audio
@@ -142,10 +127,11 @@ class RecitationPlayerService {
     }
 
     const token = `recitation_${surah.number}_${Date.now()}`;
-    const outcome = audioPriorityCoordinator.requestStart(token, 'recitation', 'recitation', {
-      forceUserAction: true,
-    });
-    if (outcome !== 'started') {
+    if (
+      audioPriorityCoordinator.requestStart(token, 'recitation', 'recitation', {
+        forceUserAction: true,
+      }) !== 'started'
+    ) {
       return;
     }
 
@@ -163,72 +149,57 @@ class RecitationPlayerService {
       currentReciter: reciter,
       isLoading: true,
       isPlaying: false,
-      isPlayingOffline: false,
       currentTime: 0,
       duration: 0,
       errorMessage: null,
     });
 
-    const rawCandidates = getSurahAudioCandidateUrls(reciter, surah.number).map((url) => ({
-      url,
-      isOffline: false,
-    }));
-    const offlineBlobUrl = await recitationOfflineManager.getOfflineBlobUrl(
+    const candidates = buildRecitationCandidateUrls(reciter, surah.number);
+    const playablePrimary = await recitationDownloadManager.getPlayableUrl(
       reciter.id,
-      surah.number
+      surah.number,
+      candidates[0]
     );
-    this.activeObjectUrl = offlineBlobUrl;
-
-    const prioritizeOffline = recitationOfflineManager.getPrioritizeOfflinePlayback();
-    const isNavigatorOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-
-    if (offlineBlobUrl && (prioritizeOffline || isNavigatorOffline)) {
-      this.candidateSources = [{ url: offlineBlobUrl, isOffline: true }, ...rawCandidates];
-    } else if (offlineBlobUrl) {
-      this.candidateSources = [...rawCandidates, { url: offlineBlobUrl, isOffline: true }];
-    } else {
-      this.candidateSources = rawCandidates;
-    }
-
+    this.candidateUrls = [playablePrimary, ...candidates.slice(1)];
     this.candidateIndex = 0;
-
     this.loadAndPlayCurrentCandidate();
   }
 
-  private loadAndPlayCurrentCandidate() {
+  private loadAndPlayCurrentCandidate(): void {
     const surah = this.state.currentSurah;
     const reciter = this.state.currentReciter;
-    if (!surah || this.candidateIndex >= this.candidateSources.length) {
+    if (!surah || this.candidateIndex >= this.candidateUrls.length) {
       this.updateState({
         isLoading: false,
         isPlaying: false,
-        isPlayingOffline: false,
         errorMessage: 'تعذر تحميل التلاوة، يرجى التحقق من الاتصال بالإنترنت',
       });
       return;
     }
 
-    const quranPrefs = this.getSavedQuranSoundPrefs();
-    const candidate = this.candidateSources[this.candidateIndex];
+    const prefs = this.getSavedQuranSoundPrefs();
+    const url = this.candidateUrls[this.candidateIndex];
     const audio = new Audio();
     audio.preload = 'auto';
-    audio.src = candidate.url;
+    audio.src = url;
     audio.playbackRate = this.state.playbackSpeed;
-    audio.volume = quranPrefs.enabled ? Math.max(0, Math.min(1, quranPrefs.volumePercent / 100)) : 0;
+    audio.volume = prefs.enabled ? Math.max(0, Math.min(1, prefs.volumePercent / 100)) : 0;
+
     this.audio = audio;
-    this.updateState({ isPlayingOffline: candidate.isOffline });
 
     audio.onloadedmetadata = () => {
-      if (this.audio !== audio) return;
-      this.updateState({
-        duration: isFinite(audio.duration) ? audio.duration : 0,
-        isLoading: false,
-      });
+      if (this.audio === audio) {
+        this.updateState({
+          duration: isFinite(audio.duration) ? audio.duration : 0,
+          isLoading: false,
+        });
+      }
     };
 
     audio.oncanplay = () => {
-      if (this.audio !== audio) return;
-      this.updateState({ isLoading: false });
+      if (this.audio === audio) {
+        this.updateState({ isLoading: false });
+      }
     };
 
     audio.ontimeupdate = () => {
@@ -248,16 +219,16 @@ class RecitationPlayerService {
     };
 
     audio.onplay = () => {
-      if (this.audio !== audio) return;
-      this.lastTrackedPlaybackTime = audio.currentTime || 0;
-      userStatsTracker.recordRecitationStarted(reciter.id, surah.number);
-      this.updateState({ isPlaying: true, isLoading: false, errorMessage: null });
-      this.setupMediaSession(surah, reciter);
+      if (this.audio === audio) {
+        this.lastTrackedPlaybackTime = audio.currentTime || 0;
+        userStatsTracker.recordRecitationStarted(reciter.id, surah.number);
+        this.updateState({ isPlaying: true, isLoading: false, errorMessage: null });
+        this.setupMediaSession(surah, reciter);
+      }
     };
 
     audio.onpause = () => {
-      if (this.audio !== audio) return;
-      if (!audio.ended) {
+      if (this.audio === audio && !audio.ended) {
         this.updateState({ isPlaying: false });
       }
     };
@@ -272,21 +243,20 @@ class RecitationPlayerService {
     };
 
     audio.onerror = () => {
-      if (this.audio !== audio) return;
-      // Try next CDN candidate seamlessly
-      this.candidateIndex += 1;
-      if (this.candidateIndex < this.candidateSources.length) {
-        this.loadAndPlayCurrentCandidate();
-      } else {
-        const tok = this.activeToken;
-        this.activeToken = null;
-        if (tok) audioPriorityCoordinator.notifyFinished(tok);
-        this.updateState({
-          isLoading: false,
-          isPlaying: false,
-          isPlayingOffline: false,
-          errorMessage: 'تعذر تشغيل الملف الصوتي من الخادم حالياً',
-        });
+      if (this.audio === audio) {
+        this.candidateIndex += 1;
+        if (this.candidateIndex < this.candidateUrls.length) {
+          this.loadAndPlayCurrentCandidate();
+        } else {
+          const tok = this.activeToken;
+          this.activeToken = null;
+          if (tok) audioPriorityCoordinator.notifyFinished(tok);
+          this.updateState({
+            isLoading: false,
+            isPlaying: false,
+            errorMessage: 'تعذر تشغيل الملف الصوتي من الخادم حالياً',
+          });
+        }
       }
     };
 
@@ -299,21 +269,19 @@ class RecitationPlayerService {
           }
         })
         .catch(() => {
-          if (this.audio !== audio) return;
-          // Try next candidate if source failed
-          if (audio.error) {
-            this.candidateIndex += 1;
-            if (this.candidateIndex < this.candidateSources.length) {
+          if (this.audio === audio) {
+            if (audio.error && this.candidateIndex + 1 < this.candidateUrls.length) {
+              this.candidateIndex += 1;
               this.loadAndPlayCurrentCandidate();
-              return;
+            } else {
+              this.updateState({ isPlaying: false, isLoading: false });
             }
           }
-          this.updateState({ isPlaying: false, isLoading: false });
         });
     }
   }
 
-  public togglePlayPause() {
+  togglePlayPause(): void {
     if (!this.audio) {
       if (this.state.currentSurah) {
         this.playSurah(this.state.currentSurah, this.state.currentReciter, true);
@@ -329,10 +297,11 @@ class RecitationPlayerService {
       if (tok) audioPriorityCoordinator.notifyFinished(tok);
     } else {
       const token = `recitation_resume_${Date.now()}`;
-      const outcome = audioPriorityCoordinator.requestStart(token, 'recitation', 'recitation', {
-        forceUserAction: true,
-      });
-      if (outcome !== 'started') {
+      if (
+        audioPriorityCoordinator.requestStart(token, 'recitation', 'recitation', {
+          forceUserAction: true,
+        }) !== 'started'
+      ) {
         return;
       }
       this.activeToken = token;
@@ -345,7 +314,6 @@ class RecitationPlayerService {
         .play()
         .then(() => this.updateState({ isPlaying: true, errorMessage: null }))
         .catch(() => {
-          // Reload if stream expired
           if (this.state.currentSurah) {
             this.playSurah(this.state.currentSurah, this.state.currentReciter, true);
           }
@@ -353,43 +321,41 @@ class RecitationPlayerService {
     }
   }
 
-  public playNextSurah() {
-    const currentNumber = this.state.currentSurah?.number || 1;
-    const nextNumber = currentNumber < 114 ? currentNumber + 1 : 1;
-    const nextSurah = SURAH_LIST.find((s) => s.number === nextNumber) || SURAH_LIST[0];
+  playNextSurah(): void {
+    const currentNum = this.state.currentSurah?.number || 1;
+    const nextNum = currentNum < 114 ? currentNum + 1 : 1;
+    const nextSurah = SURAH_LIST.find((s) => s.number === nextNum) || SURAH_LIST[0];
     this.playSurah(nextSurah, this.state.currentReciter, true);
   }
 
-  public playPreviousSurah() {
-    const currentNumber = this.state.currentSurah?.number || 1;
-    // If more than 5 seconds into the surah, restart current surah
+  playPreviousSurah(): void {
+    const currentNum = this.state.currentSurah?.number || 1;
     if (this.audio && this.audio.currentTime > 5) {
       this.seekTo(0);
       return;
     }
-    const prevNumber = currentNumber > 1 ? currentNumber - 1 : 114;
-    const prevSurah = SURAH_LIST.find((s) => s.number === prevNumber) || SURAH_LIST[0];
+    const prevNum = currentNum > 1 ? currentNum - 1 : 114;
+    const prevSurah = SURAH_LIST.find((s) => s.number === prevNum) || SURAH_LIST[0];
     this.playSurah(prevSurah, this.state.currentReciter, true);
   }
 
-  public seekTo(seconds: number) {
+  seekTo(seconds: number): void {
     if (!this.audio) return;
-    const validTime = Math.max(0, Math.min(seconds, this.state.duration || seconds));
-    this.audio.currentTime = validTime;
-    this.updateState({ currentTime: validTime });
+    const target = Math.max(0, Math.min(seconds, this.state.duration || seconds));
+    this.audio.currentTime = target;
+    this.updateState({ currentTime: target });
   }
 
-  public cycleSpeed() {
-    const speeds = [1.0, 1.25, 1.5, 0.85];
-    const nextIdx = (speeds.indexOf(this.state.playbackSpeed) + 1) % speeds.length;
-    const nextSpeed = speeds[nextIdx];
+  cycleSpeed(): void {
+    const speeds = [1, 1.25, 1.5, 0.85];
+    const nextSpeed = speeds[(speeds.indexOf(this.state.playbackSpeed) + 1) % speeds.length];
     if (this.audio) {
       this.audio.playbackRate = nextSpeed;
     }
     this.updateState({ playbackSpeed: nextSpeed });
   }
 
-  public stopAndClose() {
+  stopAndClose(): void {
     this.cleanupCurrentAudio();
     const tok = this.activeToken;
     this.activeToken = null;
@@ -398,7 +364,6 @@ class RecitationPlayerService {
       currentSurah: null,
       isPlaying: false,
       isLoading: false,
-      isPlayingOffline: false,
       currentTime: 0,
       duration: 0,
       isExpanded: false,
@@ -406,7 +371,7 @@ class RecitationPlayerService {
     });
   }
 
-  private cleanupCurrentAudio() {
+  private cleanupCurrentAudio(): void {
     if (this.audio) {
       try {
         this.audio.onended = null;
@@ -417,17 +382,9 @@ class RecitationPlayerService {
         this.audio.pause();
         this.audio.src = '';
       } catch {
-        // ignore
+        // ignore cleanup errors
       }
       this.audio = null;
-    }
-    if (this.activeObjectUrl) {
-      try {
-        URL.revokeObjectURL(this.activeObjectUrl);
-      } catch {
-        // ignore
-      }
-      this.activeObjectUrl = null;
     }
   }
 
@@ -436,10 +393,7 @@ class RecitationPlayerService {
       if (typeof localStorage !== 'undefined') {
         const raw = localStorage.getItem('azan_user_profile');
         if (raw) {
-          const parsed = JSON.parse(raw) as {
-            soundEnabled?: boolean;
-            appSounds?: { quran?: { enabled?: boolean; volumePercent?: number } };
-          };
+          const parsed = JSON.parse(raw);
           const masterEnabled = parsed?.soundEnabled !== false;
           const quranCfg = parsed?.appSounds?.quran;
           return {
@@ -449,34 +403,32 @@ class RecitationPlayerService {
         }
       }
     } catch {
-      // ignore
+      // ignore storage errors
     }
     return { enabled: true, volumePercent: 100 };
   }
 
-  private setupMediaSession(surah: SurahAudioItem, reciter: Reciter) {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: `سورة ${surah.name}`,
-        artist: reciter.name,
-        album: 'رفيق المسلم - التلاوات القرآنية',
-        artwork: [
-          { src: reciter.photoUrl, sizes: '256x256', type: 'image/jpeg' },
-        ],
-      });
-
-      navigator.mediaSession.setActionHandler('play', () => this.togglePlayPause());
-      navigator.mediaSession.setActionHandler('pause', () => this.togglePlayPause());
-      navigator.mediaSession.setActionHandler('nexttrack', () => this.playNextSurah());
-      navigator.mediaSession.setActionHandler('previoustrack', () => this.playPreviousSurah());
-      navigator.mediaSession.setActionHandler('seekto', (details) => {
-        if (typeof details.seekTime === 'number') {
-          this.seekTo(details.seekTime);
-        }
-      });
-    } catch {
-      // ignore if browser restricts mediaSession
+  private setupMediaSession(surah: SurahAudioInfo, reciter: ReciterInfo): void {
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: `سورة ${surah.name}`,
+          artist: reciter.name,
+          album: 'رفيق المسلم - التلاوات القرآنية',
+          artwork: [{ src: reciter.photoUrl, sizes: '256x256', type: 'image/jpeg' }],
+        });
+        navigator.mediaSession.setActionHandler('play', () => this.togglePlayPause());
+        navigator.mediaSession.setActionHandler('pause', () => this.togglePlayPause());
+        navigator.mediaSession.setActionHandler('nexttrack', () => this.playNextSurah());
+        navigator.mediaSession.setActionHandler('previoustrack', () => this.playPreviousSurah());
+        navigator.mediaSession.setActionHandler('seekto', (details) => {
+          if (typeof details.seekTime === 'number') {
+            this.seekTo(details.seekTime);
+          }
+        });
+      } catch {
+        // ignore mediaSession errors
+      }
     }
   }
 }

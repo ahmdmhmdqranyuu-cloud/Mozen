@@ -71,8 +71,41 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
         boolean autoPlay = intent.getBooleanExtra("autoPlay", true);
         boolean isTestAlarm = intent.getBooleanExtra("isTestAlarm", false);
 
+        long triggerEpochMs = intent.getLongExtra("triggerEpochMs", 0L);
         long nowMs = System.currentTimeMillis();
         Log.d(TAG, "Alarm triggered for section: " + section + ", prayer: " + prayerName + ", isTest: " + isTestAlarm);
+
+        AlarmScheduleTracker.recordPipelineEvent(
+                context,
+                AlarmScheduleTracker.STAGE_RECEIVER_ARRIVED,
+                section != null ? section : "unknown",
+                prayerKey != null ? prayerKey : "",
+                (isTestAlarm ? "testAlarm " : "") + "delayMs=" + (triggerEpochMs > 0L ? (nowMs - triggerEpochMs) : 0L),
+                nowMs
+        );
+
+        // Guard against firing an expired Azan/Iqama/Pre-prayer audio long after its scheduled time
+        if (!isTestAlarm && triggerEpochMs > 0L) {
+            long delayMs = nowMs - triggerEpochMs;
+            long maxAllowedDelayMs = -1L;
+            if ("prayer_azan".equals(section)) {
+                maxAllowedDelayMs = 15L * 60_000L;
+            } else if ("iqama".equals(section) || "prePrayerAlert".equals(section)) {
+                maxAllowedDelayMs = 10L * 60_000L;
+            }
+            if (maxAllowedDelayMs > 0L && delayMs > maxAllowedDelayMs) {
+                Log.w(TAG, "Skipping expired/stale alarm (" + section + ", " + prayerKey + ") delayed by " + delayMs + "ms");
+                AlarmScheduleTracker.recordPipelineEvent(
+                        context,
+                        AlarmScheduleTracker.STAGE_FAILED,
+                        section,
+                        prayerKey != null ? prayerKey : "",
+                        "EXPIRED_STALE: delayMs=" + delayMs,
+                        nowMs
+                );
+                return;
+            }
+        }
 
         if (isTestAlarm) {
             AlarmScheduleTracker.BackgroundTestStatus prevTest = AlarmScheduleTracker.loadBackgroundTestStatus(context);
@@ -107,10 +140,9 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             return;
         }
 
-        // Cooldown deduplication check (skip for explicit user background tests so repeated tests always fire)
-        // Persist timestamp only after startForegroundService/startService succeeds.
-        String dedupKey = null;
+        // Cooldown deduplication (skip for explicit user background tests so repeated tests always fire)
         if (!isTestAlarm) {
+            String dedupKey;
             long cooldownMs;
             if ("prayer_azan".equals(section) && prayerName != null) {
                 dedupKey = "last_trigger_azan_" + prayerName;
@@ -131,6 +163,7 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
                 Log.d(TAG, "Duplicate rapid trigger skipped for " + dedupKey);
                 return;
             }
+            prefs.edit().putLong(dedupKey, nowMs).apply();
         }
 
         PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
@@ -165,18 +198,23 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             } else {
                 context.startService(serviceIntent);
             }
-            if (!isTestAlarm && dedupKey != null) {
-                prefs.edit().putLong(dedupKey, nowMs).apply();
-            }
         } catch (Exception e) {
             Log.e(TAG, "Failed to start foreground service from receiver, posting fallback alarm notification", e);
+            AlarmScheduleTracker.recordPipelineEvent(
+                    context,
+                    AlarmScheduleTracker.STAGE_FAILED,
+                    section != null ? section : "unknown",
+                    prayerKey != null ? prayerKey : "",
+                    "startForegroundService failed: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()),
+                    nowMs
+            );
             if (isTestAlarm) {
                 AlarmScheduleTracker.BackgroundTestStatus prevTest = AlarmScheduleTracker.loadBackgroundTestStatus(context);
                 AlarmScheduleTracker.saveBackgroundTestStatus(
                         context,
                         new AlarmScheduleTracker.BackgroundTestStatus(
                                 "failed",
-                                AlarmScheduleTracker.ScheduleMode.FAILED,
+                                prevTest != null ? prevTest.scheduleMode : AlarmScheduleTracker.ScheduleMode.INEXACT_WHILE_IDLE,
                                 prevTest != null && prevTest.exactPermissionGranted,
                                 prevTest != null ? prevTest.scheduledAtMs : nowMs,
                                 prevTest != null ? prevTest.triggerAtMs : nowMs,

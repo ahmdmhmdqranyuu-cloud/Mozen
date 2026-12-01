@@ -83,7 +83,7 @@ import {
   requestOrOpenSpecificPermission,
   ManagedPermissionKey,
 } from './utils/androidPermissionsManager';
-import { recitationOfflineManager } from './utils/recitationOfflineManager';
+import { getQiyamPresetById } from './utils/qiyamReminders';
 
 const DEFAULT_PROFILE: UserProfile = {
   name: 'أحمد محمد',
@@ -138,7 +138,6 @@ const DEFAULT_PROFILE: UserProfile = {
   iqamaVoice: 'iqama_1',
   quranFontSize: 'normal',
   quranNightMode: false,
-  prioritizeOfflineAudio: true,
   khatmaGoalDays: 30,
   darkMode: false,
   ramadanFastingTracker: {},
@@ -166,20 +165,60 @@ const DEFAULT_PROFILE: UserProfile = {
 export default function App() {
   const [user, setUser] = useState<UserProfile>(() => {
     const savedCity = getPersistentSavedLocation();
+    const isValidCity = (c: unknown): c is CityLocation =>
+      Boolean(
+        c &&
+          typeof c === 'object' &&
+          typeof (c as CityLocation).name === 'string' &&
+          typeof (c as CityLocation).latitude === 'number' &&
+          Number.isFinite((c as CityLocation).latitude) &&
+          typeof (c as CityLocation).longitude === 'number' &&
+          Number.isFinite((c as CityLocation).longitude)
+      );
+
     try {
       const saved = localStorage.getItem('azan_user_profile');
       if (saved) {
         const parsed = JSON.parse(saved);
-        return {
-          ...DEFAULT_PROFILE,
-          ...parsed,
-          city: savedCity || parsed.city || DEFAULT_PROFILE.city,
-        };
+        if (parsed && typeof parsed === 'object') {
+          const resolvedCity = isValidCity(savedCity)
+            ? savedCity
+            : isValidCity(parsed.city)
+            ? parsed.city
+            : DEFAULT_PROFILE.city;
+          return {
+            ...DEFAULT_PROFILE,
+            ...parsed,
+            city: resolvedCity,
+            manualPrayerAdjustments: {
+              ...DEFAULT_PROFILE.manualPrayerAdjustments,
+              ...(parsed.manualPrayerAdjustments || {}),
+            },
+            iqamaIntervals: {
+              ...DEFAULT_PROFILE.iqamaIntervals,
+              ...(parsed.iqamaIntervals || {}),
+            },
+            prayerAzanEnabled: {
+              ...DEFAULT_PROFILE.prayerAzanEnabled,
+              ...(parsed.prayerAzanEnabled || {}),
+            },
+            prayersToday: {
+              ...DEFAULT_PROFILE.prayersToday,
+              ...(parsed.prayersToday || {}),
+            },
+            appSounds: {
+              ...DEFAULT_PROFILE.appSounds,
+              ...(parsed.appSounds || {}),
+            },
+          };
+        }
       }
     } catch {
       // fallback
     }
-    return savedCity ? { ...DEFAULT_PROFILE, city: savedCity } : DEFAULT_PROFILE;
+    return isValidCity(savedCity)
+      ? { ...DEFAULT_PROFILE, city: savedCity }
+      : DEFAULT_PROFILE;
   });
 
   const [activeTab, setActiveTab] = useState<TabKey>('home');
@@ -214,12 +253,7 @@ export default function App() {
   const [focusedPermissionKey, setFocusedPermissionKey] = useState<ManagedPermissionKey | null>(null);
   const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
   const [showSplashIntro, setShowSplashIntro] = useState<boolean>(true);
-  const [firstTimeSetupOpen, setFirstTimeSetupOpen] = useState<boolean>(() => {
-    return (
-      !reminderScheduler.getSettings().hasCompletedFirstTimeSetup ||
-      !hasSeenFirstRunPermissions()
-    );
-  });
+  const [firstTimeSetupOpen, setFirstTimeSetupOpen] = useState<boolean>(false);
 
   useEffect(() => {
     const prefersReduced =
@@ -288,12 +322,25 @@ export default function App() {
     return () => window.removeEventListener('appLanguageChanged', handleLangChange);
   }, [user.language]);
 
-  // Register Service Worker for offline capability & background notifications + listen for direct permission clicks
+  // Register Service Worker for offline capability in production/native, and clear stale SW in Vite dev preview
   useEffect(() => {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch((err) => {
-        console.warn('Service worker registration failed:', err);
-      });
+      if (import.meta.env.DEV) {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+          .catch(() => {});
+        if ('caches' in window) {
+          caches
+            .keys()
+            .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+            .catch(() => {});
+        }
+      } else {
+        navigator.serviceWorker.register('/sw.js').catch((err) => {
+          console.warn('Service worker registration failed:', err);
+        });
+      }
 
       const handleSwMessage = (event: MessageEvent) => {
         const data = event.data;
@@ -389,11 +436,33 @@ export default function App() {
         setQiblaOpen(true);
       }
     };
+    const handleNativeVolumeDownStopAzan = () => {
+      const ext = getExtendedSetupSettings();
+      if (!ext.volumeDownStopsAzan) return;
+      if (soundService.isPlaying('azan')) {
+        soundService.stopAudio();
+        setSmartAzanAudioPlaying(false);
+        setActiveAzanBanner(null);
+      }
+    };
+    const handleNativeOpenRoute = (e: Event) => {
+      const customEv = e as CustomEvent<{ route?: string }>;
+      const route = customEv.detail?.route;
+      if (route === 'prayer_times') {
+        setPrayerOpen(true);
+      } else if (route === 'settings') {
+        setSettingsOpen(true);
+      }
+    };
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('nativeFloatingAzanAction', handleNativeOverlayAction);
+    window.addEventListener('nativeVolumeDownStopAzan', handleNativeVolumeDownStopAzan);
+    window.addEventListener('nativeOpenRoute', handleNativeOpenRoute);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('nativeFloatingAzanAction', handleNativeOverlayAction);
+      window.removeEventListener('nativeVolumeDownStopAzan', handleNativeVolumeDownStopAzan);
+      window.removeEventListener('nativeOpenRoute', handleNativeOpenRoute);
     };
   }, []);
 
@@ -477,6 +546,7 @@ export default function App() {
   const lastTriggeredIqamaRef = useRef<string>('');
   const lastTriggeredCannonRef = useRef<string>('');
   const lastTriggeredDuhaQiyamRef = useRef<string>('');
+  const lastTriggeredQiyamCustomRef = useRef<string>('');
   const lastPersistentSyncMinuteRef = useRef<number>(-1);
   const didYouPrayFiredRef = useRef<Set<string>>(new Set());
 
@@ -484,9 +554,6 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem('azan_user_profile', JSON.stringify(user));
-      recitationOfflineManager.setPrioritizeOfflinePlayback(
-        user.prioritizeOfflineAudio !== false
-      );
     } catch {
       // ignore
     }
@@ -541,6 +608,17 @@ export default function App() {
       );
 
       const extSetup = getExtendedSetupSettings();
+      const nativeBridgeObj =
+        typeof window !== 'undefined'
+          ? (window as unknown as {
+              AndroidBridge?: { isNativeAndroid?: () => boolean };
+              AndroidPrayerBridge?: { isNativeAndroid?: () => boolean };
+            })
+          : {};
+      const isNativeAndroid = Boolean(
+        nativeBridgeObj.AndroidBridge?.isNativeAndroid?.() ||
+          nativeBridgeObj.AndroidPrayerBridge?.isNativeAndroid?.()
+      );
 
       if (prayerMatch) {
         const triggerKey = `${currentDateKey}_${prayerMatch.key}_${currentTimeStr}`;
@@ -602,6 +680,7 @@ export default function App() {
               const effectiveAzanVol = secAzanCfg?.volumePercent ?? pCfg.volumePercent ?? 100;
 
               if (
+                !isNativeAndroid &&
                 currentUser.autoPlayAzan !== false &&
                 extSetup.azanSoundEnabled !== false &&
                 currentUser.soundEnabled &&
@@ -646,7 +725,7 @@ export default function App() {
               }
             }
 
-            if (isPrayerAzanAllowed && 'Notification' in window && Notification.permission === 'granted') {
+            if (!isNativeAndroid && isPrayerAzanAllowed && 'Notification' in window && Notification.permission === 'granted') {
               try {
                 new Notification(`حان الآن موعد ${prayerMatch.key === 'sunrise' ? 'الشروق' : `صلاة ${prayerMatch.name}`}`, {
                   body: `حسب التوقيت المحلي لمدينة ${currentUser.city.name} • وضع التنبيه: ${pCfg.alertMode === 'silent' ? 'صامت' : 'مفعّل'}`,
@@ -689,6 +768,7 @@ export default function App() {
             const otherCfg = currentUser.appSounds?.otherAlerts;
             const iqamaVol = otherCfg?.volumePercent ?? pCfg.volumePercent ?? 85;
             if (
+              !isNativeAndroid &&
               currentUser.soundEnabled &&
               currentUser.iqamaSoundEnabled !== false &&
               currentUser.iqamaEnabled !== false &&
@@ -702,7 +782,7 @@ export default function App() {
               );
             }
 
-            if ('Notification' in window && Notification.permission === 'granted') {
+            if (!isNativeAndroid && 'Notification' in window && Notification.permission === 'granted') {
               try {
                 new Notification(`حان الآن موعد إقامة صلاة ${iqamaMatch.name}`, {
                   body: `أقيموا صفوفكم وتراصّوا، حان الآن وقت إقامة صلاة ${iqamaMatch.name}`,
@@ -726,7 +806,7 @@ export default function App() {
           const duhaKey = `${currentDateKey}_duha_${duhaTimeStr}`;
           if (lastTriggeredDuhaQiyamRef.current !== duhaKey) {
             lastTriggeredDuhaQiyamRef.current = duhaKey;
-            if (currentUser.soundEnabled && duhaCfg.alertMode !== 'silent') {
+            if (!isNativeAndroid && currentUser.soundEnabled && duhaCfg.alertMode !== 'silent') {
               if (duhaCfg.alertMode === 'vibrate_only' && navigator.vibrate) {
                 navigator.vibrate([200, 100, 200]);
               } else if (!duhaCfg.azanVoice || duhaCfg.azanVoice === 'duha_surah') {
@@ -741,7 +821,7 @@ export default function App() {
                 );
               }
             }
-            if ('Notification' in window && Notification.permission === 'granted') {
+            if (!isNativeAndroid && 'Notification' in window && Notification.permission === 'granted') {
               try {
                 new Notification('حان الآن وقت صلاة الضحى (صلاة الأوابين)', {
                   body: '«يُصْبِحُ عَلَى كُلِّ سُلَامَى مِنْ أَحَدِكُمْ صَدَقَةٌ... وَيُجْزِئُ مِنْ ذَلِكَ رَكْعَتَانِ يَرْكَعُهُمَا مِنَ الضُّحَى»',
@@ -757,13 +837,18 @@ export default function App() {
 
       if (extSetup.qiyamNightAlertEnabled && currentTimeStr === extSetup.qiyamNightTime) {
         const qiyamKey = `${currentDateKey}_qiyam_${extSetup.qiyamNightTime}`;
-        if (lastTriggeredDuhaQiyamRef.current !== qiyamKey) {
-          lastTriggeredDuhaQiyamRef.current = qiyamKey;
-          if ('Notification' in window && Notification.permission === 'granted') {
+        if (lastTriggeredQiyamCustomRef.current !== qiyamKey) {
+          lastTriggeredQiyamCustomRef.current = qiyamKey;
+          const qiyamPreset = getQiyamPresetById(extSetup.qiyamReminderPresetId);
+          const qiyamBody =
+            (extSetup.qiyamReminderText && extSetup.qiyamReminderText.trim()) ||
+            qiyamPreset.textAr;
+          if (!isNativeAndroid && 'Notification' in window && Notification.permission === 'granted') {
             try {
-              new Notification('تنبيه قيام الليل • الثلث الأخير من الليل', {
-                body: '«عَلَيْكُمْ بِقِيَامِ اللَّيْلِ فَإِنَّهُ دَأْبُ الصَّالِحِينَ قَبْلَكُمْ، وَقُرْبَةٌ إِلَى رَبِّكُمْ»',
+              new Notification(`تنبيه قيام الليل • ${qiyamPreset.titleAr}`, {
+                body: qiyamBody,
                 icon: '/assets/icons/prayer.png?v=2',
+                tag: `qiyam_custom_${currentDateKey}`,
               });
             } catch {
               // ignore
@@ -1069,11 +1154,16 @@ export default function App() {
         handleBackNavigationStep();
       }
     };
+    const onNativeHardwareBack = () => {
+      handleBackNavigationStep();
+    };
     window.addEventListener('popstate', onPopState);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('nativeHardwareBack', onNativeHardwareBack);
     return () => {
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('nativeHardwareBack', onNativeHardwareBack);
     };
   }, [handleBackNavigationStep]);
 
@@ -1170,7 +1260,7 @@ export default function App() {
       ...prev,
       prayersToday: {
         ...prev.prayersToday,
-        [prayerKey]: !prev.prayersToday[prayerKey],
+        [prayerKey]: !prev.prayersToday?.[prayerKey],
       },
     }));
   }, []);
@@ -1194,7 +1284,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="h-[100dvh] bg-[#0E2B22] text-[#172A28] flex flex-col w-full relative overflow-hidden">
+    <div className="h-screen h-[100dvh] bg-[#0E2B22] text-[#172A28] flex flex-col w-full relative overflow-hidden">
       {/* Real-Time Live Azan Notification Banner */}
       {activeAzanBanner && (
         <div className="fixed top-3 inset-x-3 max-w-xl mx-auto z-50 moazen-widget text-[#172A28] p-3 rounded-2xl shadow-2xl border border-[#C5A059]/70 flex items-center justify-between animate-bounce">

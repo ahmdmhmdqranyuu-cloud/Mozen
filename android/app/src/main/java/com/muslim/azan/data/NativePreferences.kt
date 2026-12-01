@@ -103,6 +103,125 @@ class NativePreferences(context: Context) {
         get() = prefs.getBoolean("volume_key_stops_azan", true)
         set(value) = prefs.edit().putBoolean("volume_key_stops_azan", value).apply()
 
+    var respectSilentAndDnd: Boolean
+        get() = prefs.getBoolean("respect_silent_dnd", true)
+        set(value) = prefs.edit().putBoolean("respect_silent_dnd", value).apply()
+
+    var lastWebScheduleSyncMs: Long
+        get() = prefs.getLong("last_web_schedule_sync_ms", 0L)
+        set(value) = prefs.edit().putLong("last_web_schedule_sync_ms", value).apply()
+
+    var floatingAzanWindowEnabled: Boolean
+        get() = prefs.getBoolean("floating_azan_window_enabled", true)
+        set(value) = prefs.edit().putBoolean("floating_azan_window_enabled", value).apply()
+
+    var lockScreenAzanEnabled: Boolean
+        get() = prefs.getBoolean("lock_screen_azan_enabled", true)
+        set(value) = prefs.edit().putBoolean("lock_screen_azan_enabled", value).apply()
+
+    var wakeScreenOnAzanEnabled: Boolean
+        get() = prefs.getBoolean("wake_screen_on_azan_enabled", true)
+        set(value) = prefs.edit().putBoolean("wake_screen_on_azan_enabled", value).apply()
+
+    fun getIqamaDelayMinutes(prayerKey: String): Int {
+        val defVal = if (prayerKey == "maghrib") 7 else 15
+        val raw = prefs.getString("iqama_intervals_json", null) ?: return defVal
+        return try {
+            val o = JSONObject(raw)
+            if (o.has(prayerKey)) o.optInt(prayerKey, defVal).coerceIn(1, 60) else defVal
+        } catch (_: Exception) {
+            defVal
+        }
+    }
+
+    fun applyWebSyncConfigJson(jsonString: String) {
+        try {
+            val o = JSONObject(jsonString)
+            val editor = prefs.edit()
+            if (o.has("city_latitude")) editor.putString("city_latitude", o.optString("city_latitude", "21.4225"))
+            if (o.has("city_longitude")) editor.putString("city_longitude", o.optString("city_longitude", "39.8262"))
+            if (o.has("city_name")) editor.putString("city_name", o.optString("city_name", "مكة المكرمة"))
+            if (o.has("city_timezone_id")) editor.putString("city_timezone_id", o.optString("city_timezone_id", "Asia/Riyadh"))
+            if (o.has("app_language")) editor.putString("app_language", o.optString("app_language", "ar"))
+            if (o.has("onboarding_completed")) editor.putBoolean("onboarding_completed", o.optBoolean("onboarding_completed", true))
+            if (o.has("calc_method")) editor.putString("calc_method", o.optString("calc_method", "umm_al_qura"))
+            if (o.has("asr_method")) editor.putString("asr_method", o.optString("asr_method", "standard"))
+            if (o.has("high_latitude_rule")) editor.putString("high_latitude_rule", o.optString("high_latitude_rule", "angle_based"))
+            if (o.has("azan_voice")) editor.putString("azan_voice", o.optString("azan_voice", "makkah"))
+            if (o.has("fajr_voice")) editor.putString("fajr_voice", o.optString("fajr_voice", "abdulbasit_fajr"))
+            if (o.has("azanSoundEnabled")) editor.putBoolean("azanSoundEnabled", o.optBoolean("azanSoundEnabled", true))
+            if (o.has("fajr_sound_enabled")) editor.putBoolean("fajr_sound_enabled", o.optBoolean("fajr_sound_enabled", true))
+            if (o.has("fajr_volume_percent")) editor.putInt("fajr_volume_percent", o.optInt("fajr_volume_percent", 100).coerceIn(0, 100))
+            if (o.has("regular_azan_volume_percent")) editor.putInt("regular_azan_volume_percent", o.optInt("regular_azan_volume_percent", 100).coerceIn(0, 100))
+            if (o.has("pre_prayer_voice")) editor.putString("pre_prayer_voice", o.optString("pre_prayer_voice", "pre_prayer_15m"))
+            if (o.has("pre_prayer_minutes")) editor.putInt("pre_prayer_minutes", o.optInt("pre_prayer_minutes", 15).coerceIn(1, 60))
+            if (o.has("pre_prayer_volume_percent")) editor.putInt("pre_prayer_volume_percent", o.optInt("pre_prayer_volume_percent", 90).coerceIn(0, 100))
+            if (o.has("azkar_sound_enabled")) editor.putBoolean("azkar_sound_enabled", o.optBoolean("azkar_sound_enabled", true))
+            if (o.has("iqama_enabled")) editor.putBoolean("iqama_enabled", o.optBoolean("iqama_enabled", true))
+            if (o.has("iqama_voice")) editor.putString("iqama_voice", o.optString("iqama_voice", "iqama_1"))
+            if (o.has("other_alerts_volume_percent")) editor.putInt("other_alerts_volume_percent", o.optInt("other_alerts_volume_percent", 85).coerceIn(0, 100))
+            ALL_PRAYER_KEYS.forEach { key ->
+                val offsetKey = "offset_$key"
+                if (o.has(offsetKey)) {
+                    editor.putInt(offsetKey, o.optInt(offsetKey, 0).coerceIn(-60, 60))
+                }
+            }
+            if (o.has("pre_prayer_alert_enabled")) editor.putBoolean("pre_prayer_alert_enabled", o.optBoolean("pre_prayer_alert_enabled", true))
+            if (o.has("salawat_enabled")) editor.putBoolean("salawat_enabled", o.optBoolean("salawat_enabled", true))
+            if (o.has("salawat_auto_after_fajr_iqama")) editor.putBoolean("salawat_auto_after_fajr_iqama", o.optBoolean("salawat_auto_after_fajr_iqama", true))
+            if (o.has("salawat_time")) editor.putString("salawat_time", o.optString("salawat_time", "06:00"))
+            if (o.has("salawat_end_time")) editor.putString("salawat_end_time", o.optString("salawat_end_time", "23:59"))
+            if (o.has("salawat_repeat_type")) editor.putString("salawat_repeat_type", o.optString("salawat_repeat_type", "repeat"))
+            if (o.has("salawat_repeat_interval")) editor.putInt("salawat_repeat_interval", o.optInt("salawat_repeat_interval", 15).coerceIn(1, 240))
+            if (o.has("salawat_repeat_unit")) editor.putString("salawat_repeat_unit", o.optString("salawat_repeat_unit", "minutes"))
+            if (o.has("salawat_audio")) editor.putString("salawat_audio", o.optString("salawat_audio", "salawat_1"))
+            if (o.has("salawat_volume_percent")) editor.putInt("salawat_volume_percent", o.optInt("salawat_volume_percent", 85).coerceIn(0, 100))
+            if (o.has("azkar_volume_percent")) editor.putInt("azkar_volume_percent", o.optInt("azkar_volume_percent", 100).coerceIn(0, 100))
+            if (o.has("morning_azkar_enabled")) editor.putBoolean("morning_azkar_enabled", o.optBoolean("morning_azkar_enabled", true))
+            if (o.has("morning_azkar_time")) editor.putString("morning_azkar_time", o.optString("morning_azkar_time", "08:00"))
+            if (o.has("morning_azkar_audio")) editor.putString("morning_azkar_audio", o.optString("morning_azkar_audio", "azkar_sabah"))
+            if (o.has("evening_azkar_enabled")) editor.putBoolean("evening_azkar_enabled", o.optBoolean("evening_azkar_enabled", true))
+            if (o.has("evening_azkar_time")) editor.putString("evening_azkar_time", o.optString("evening_azkar_time", "21:00"))
+            if (o.has("evening_azkar_audio")) editor.putString("evening_azkar_audio", o.optString("evening_azkar_audio", "azkar_massa"))
+            if (o.has("musaharati_enabled")) editor.putBoolean("musaharati_enabled", o.optBoolean("musaharati_enabled", false))
+            if (o.has("musaharati_time")) editor.putString("musaharati_time", o.optString("musaharati_time", "03:30"))
+            if (o.has("musaharati_audio")) editor.putString("musaharati_audio", o.optString("musaharati_audio", "musaharati_1"))
+            if (o.has("volume_key_stops_azan")) editor.putBoolean("volume_key_stops_azan", o.optBoolean("volume_key_stops_azan", true))
+            if (o.has("respect_silent_dnd")) editor.putBoolean("respect_silent_dnd", o.optBoolean("respect_silent_dnd", true))
+            o.optJSONObject("iqama_intervals")?.let { iqObj ->
+                editor.putString("iqama_intervals_json", iqObj.toString())
+            }
+            editor.putLong("last_web_schedule_sync_ms", System.currentTimeMillis())
+            editor.apply()
+
+            o.optJSONObject("prayer_configs")?.let { mapObj ->
+                ALL_PRAYER_KEYS.forEach { key ->
+                    mapObj.optJSONObject(key)?.let { cfg ->
+                        savePrayerConfig(
+                            com.muslim.azan.model.PrayerSettingConfig(
+                                prayerKey = key,
+                                arabicName = prayerArabicName(key),
+                                offsetMinutes = cfg.optInt("offsetMinutes", getOffsetForPrayer(key)).coerceIn(-60, 60),
+                                soundEnabled = cfg.optBoolean("soundEnabled", true),
+                                volumePercent = cfg.optInt("volumePercent", 100).coerceIn(0, 100),
+                                preAlertEnabled = cfg.optBoolean("preAlertEnabled", true),
+                                preAlertMinutes = cfg.optInt("preAlertMinutes", 15).coerceIn(1, 60),
+                                preAlertVoice = cfg.optString("preAlertVoice", "pre_prayer_15m"),
+                                silentDuringPrayer = cfg.optBoolean("silentDuringPrayer", false),
+                                azanVoice = cfg.optString("azanVoice", if (key == "fajr") fajrVoice else azanVoice),
+                                alertMode = cfg.optString("alertMode", "full_azan"),
+                                iqamaVoice = cfg.optString("iqamaVoice", "iqama_1"),
+                                duaAfterPrayerEnabled = cfg.optBoolean("duaAfterPrayerEnabled", true),
+                                didYouPrayEnabled = cfg.optBoolean("didYouPrayEnabled", true)
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     // =========================================================================
     // 7-Section Independent App Sound & Volume Controls (Rafeeq Al-Muslim)
     // =========================================================================
@@ -236,16 +355,6 @@ class NativePreferences(context: Context) {
     var language: String
         get() = prefs.getString("app_language", "ar") ?: "ar"
         set(value) = prefs.edit().putString("app_language", value).apply()
-
-    var themeMode: String
-        get() {
-            val saved = prefs.getString("app_theme_mode", "system") ?: "system"
-            return if (saved in listOf("system", "light", "dark")) saved else "system"
-        }
-        set(value) {
-            val normalized = if (value in listOf("system", "light", "dark")) value else "system"
-            prefs.edit().putString("app_theme_mode", normalized).apply()
-        }
 
     var onboardingCompleted: Boolean
         get() = prefs.getBoolean("onboarding_completed", false)

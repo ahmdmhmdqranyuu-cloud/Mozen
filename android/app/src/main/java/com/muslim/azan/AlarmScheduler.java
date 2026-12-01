@@ -103,6 +103,7 @@ public class AlarmScheduler {
         intent.putExtra("autoPlay", true);
         intent.putExtra("isTestAlarm", true);
         intent.putExtra("testTriggerAtMs", triggerEpochMs);
+        intent.putExtra("triggerEpochMs", triggerEpochMs);
 
         PendingIntent pendingIntent = PendingIntent.getBroadcast(
                 context,
@@ -158,8 +159,24 @@ public class AlarmScheduler {
                     fallbackOrFailureNote
             );
             AlarmScheduleTracker.saveBackgroundTestStatus(context, status);
+            AlarmScheduleTracker.recordPipelineEvent(
+                    context,
+                    AlarmScheduleTracker.STAGE_ALARM_MANAGER_DISPATCHED,
+                    "prayer_azan",
+                    "test",
+                    "جدولة اختبار الخلفية: " + usedMode.code + " (" + resolvedTrack + ")",
+                    nowMs
+            );
             return status;
         } catch (Exception e) {
+            AlarmScheduleTracker.recordPipelineEvent(
+                    context,
+                    AlarmScheduleTracker.STAGE_FAILED,
+                    "prayer_azan",
+                    "test",
+                    "فشل جدولة اختبار الخلفية: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()),
+                    nowMs
+            );
             Log.e(TAG, "Failed scheduling background test alarm", e);
             AlarmScheduleTracker.BackgroundTestStatus failed = new AlarmScheduleTracker.BackgroundTestStatus(
                     "failed",
@@ -314,6 +331,7 @@ public class AlarmScheduler {
 
                             intent.putExtra("section", section);
                             intent.putExtra("prayerKey", obj.optString("prayerKey", ""));
+                            intent.putExtra("triggerEpochMs", triggerEpochMs);
                             intent.putExtra("title", obj.optString("title", ""));
                             intent.putExtra("body", obj.optString("body", ""));
                             intent.putExtra("audioTrackId", obj.optString("audioTrackId", ""));
@@ -402,6 +420,18 @@ public class AlarmScheduler {
                     .putString(SCHEDULE_KEY, reconcileResult.persistedScheduleArray.toString())
                     .apply();
             AlarmScheduleTracker.saveOutcome(context, result.outcome);
+            AlarmScheduleTracker.recordPipelineEvent(
+                    context,
+                    result.outcome.scheduledCount > 0
+                            ? AlarmScheduleTracker.STAGE_PRAYER_SCHEDULED
+                            : AlarmScheduleTracker.STAGE_FAILED,
+                    "batch",
+                    "",
+                    "scheduled=" + result.outcome.scheduledCount
+                            + ", failed=" + result.outcome.failedCount
+                            + ", mode=" + result.outcome.getPrimaryMode().code,
+                    now
+            );
 
             Log.d(TAG, "Schedule updated. Confirmed alarms=" + result.outcome.scheduledCount
                     + ", preservedOld=" + reconcileResult.preservedOldCount

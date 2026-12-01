@@ -264,8 +264,10 @@ public class BootReceiver extends BroadcastReceiver {
 
                     boolean shouldScheduleMain = isObligatory || soundEnabledArr[pIdx] || silentDuringArr[pIdx];
                     if (shouldScheduleMain && prayerEpochMs > nowMs) {
+                        boolean isDuha = "duha".equals(pKey);
+                        String mainSection = isObligatory ? "prayer_azan" : (isDuha ? "duha_prayer" : "prePrayerAlert");
                         JSONObject azanObj = new JSONObject();
-                        azanObj.put("section", isObligatory ? "prayer_azan" : "prePrayerAlert");
+                        azanObj.put("section", mainSection);
                         azanObj.put("prayerKey", pKey);
                         azanObj.put("prayerName", pName);
                         azanObj.put("cityName", cityName);
@@ -288,6 +290,15 @@ public class BootReceiver extends BroadcastReceiver {
                             && !iqamaVoiceArr[pIdx].isEmpty() && !"none".equals(iqamaVoiceArr[pIdx])
                             && !"silent".equals(alertModeArr[pIdx]) && !"vibrate_only".equals(alertModeArr[pIdx]);
                     int iqamaDelayMins = "maghrib".equals(pKey) ? 7 : 15;
+                    String iqamaMapRaw = prefs.getString("iqama_intervals_json", null);
+                    if (iqamaMapRaw != null && !iqamaMapRaw.isEmpty()) {
+                        try {
+                            JSONObject iqObj = new JSONObject(iqamaMapRaw);
+                            if (iqObj.has(pKey)) {
+                                iqamaDelayMins = Math.max(1, Math.min(60, iqObj.optInt(pKey, iqamaDelayMins)));
+                            }
+                        } catch (Exception ignored) {}
+                    }
                     if (hasIqamaSlot) {
                         long iqamaEpochMs = prayerEpochMs + iqamaDelayMins * 60 * 1000L;
                         if (iqamaEpochMs > nowMs) {
@@ -437,23 +448,7 @@ public class BootReceiver extends BroadcastReceiver {
             Log.d(TAG, "Recalculation complete for " + cityName + " (" + cityTimezoneId + "). Priority slots: "
                     + priorityArray.length() + ", Salawat slots: " + salawatArray.length());
 
-            AlarmScheduleTracker.ScheduleOutcome scheduleOutcome =
-                    AlarmScheduler.rescheduleFromJson(context, mergedSchedule.toString());
-
-            if (scheduleOutcome == null) {
-                throw new IllegalStateException("AlarmScheduler returned null ScheduleOutcome");
-            }
-            if (scheduleOutcome.failedCount > 0) {
-                String failMsg = (scheduleOutcome.lastFailureReason != null && !scheduleOutcome.lastFailureReason.isEmpty())
-                        ? scheduleOutcome.lastFailureReason
-                        : "فشل جدولة " + scheduleOutcome.failedCount + " منبهات";
-                prefs.edit()
-                        .putString("last_recalc_error", failMsg)
-                        .apply();
-                Log.w(TAG, "Autonomous recalculation had scheduling failures: failedCount="
-                        + scheduleOutcome.failedCount + ", reason=" + failMsg);
-                return;
-            }
+            AlarmScheduler.rescheduleFromJson(context, mergedSchedule.toString());
 
             prefs.edit()
                     .putLong("last_recalculated_epoch_ms", nowMs)

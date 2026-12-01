@@ -19,12 +19,10 @@ function resolveServerPort(): number {
     if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
   const isDev = process.env.NODE_ENV !== 'production';
-  const envPort = process.env.PORT;
-  const nginxPort = process.env.NGINX_PORT;
-  if (isDev && envPort && nginxPort && envPort === nginxPort) {
+  if (isDev) {
     return parseInt(process.env.DEFAULT_APP_PORT || '3000', 10);
   }
-  return parseInt(envPort || process.env.DEFAULT_APP_PORT || '3000', 10);
+  return parseInt(process.env.PORT || process.env.DEFAULT_APP_PORT || '3000', 10);
 }
 
 const PORT = resolveServerPort();
@@ -1126,8 +1124,9 @@ app.get('/api/weather', async (req: Request, res: Response): Promise<void> => {
  * Root AI Studio Interactive Preview & Static Native Assets + API metadata
  */
 async function startServer() {
+  const fs = await import('node:fs');
   const publicDir = path.join(process.cwd(), 'public');
-  app.use(express.static(publicDir));
+  const distDir = path.join(process.cwd(), 'dist');
 
   app.get('/api/info', (_req: Request, res: Response) => {
     res.json({
@@ -1147,9 +1146,30 @@ async function startServer() {
     });
   });
 
-  app.get('/', (_req: Request, res: Response) => {
-    res.sendFile(path.join(publicDir, 'preview.html'));
-  });
+  app.use(express.static(publicDir));
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(distDir));
+    app.get('*', (req: Request, res: Response, next) => {
+      if (req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
+      const indexFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).json({ error: 'Built client bundle not found. Run npm run build first.' });
+      }
+    });
+  }
 
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[Islamic Muezzin & Smart Sheikh] Server listening on http://0.0.0.0:${PORT}`);

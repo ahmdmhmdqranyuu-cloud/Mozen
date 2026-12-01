@@ -1,8 +1,14 @@
 # Application classes & native services/receivers/workers
 -keep class com.muslim.azan.** { *; }
+-keep class com.muslim.azan.AndroidWebBridge { *; }
+-keep class com.muslim.azan.WebViewAssetHandler { *; }
 -keep class com.muslim.azan.service.QuranPlaybackService { *; }
 -keep class com.muslim.azan.service.RecitationUploadWorker { *; }
 -keep class com.muslim.azan.service.VolumeKeyStopPolicy { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepattributes JavascriptInterface
 -keepclassmembers class * extends android.content.BroadcastReceiver { *; }
 -keepclassmembers class * extends android.app.Service { *; }
 -keepclassmembers class * extends android.app.Activity { *; }
