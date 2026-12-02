@@ -47,6 +47,14 @@ class AzanAudioPolicyAndAssetsTest {
         val ibrahimMadaniAlias = AzanAudioPolicy.resolveAudioCandidate("ibrahim_madani", "prayer_azan", packagedAudioAssets)
         assertEquals("madinah.mp3", ibrahimMadaniAlias.resolvedFileName)
         assertTrue(ibrahimMadaniAlias.usedFallback)
+
+        assertEquals("azkar_sabah.mp3", AzanAudioPolicy.resolveAudioCandidate("azkar_sabah_1", "morningAzkar", packagedAudioAssets).resolvedFileName)
+        assertEquals("azkar_massa.mp3", AzanAudioPolicy.resolveAudioCandidate("azkar_massa_1", "eveningAzkar", packagedAudioAssets).resolvedFileName)
+        assertEquals("iftar_cannon.mp3", AzanAudioPolicy.resolveAudioCandidate("iftar_cannon_1", "iftar", packagedAudioAssets).resolvedFileName)
+
+        val qiyamLastThirdFallback = AzanAudioPolicy.resolveAudioCandidate("qiyam_last_third", "qiyamCustom", packagedAudioAssets)
+        assertEquals("qiyam_first_third.mp3", qiyamLastThirdFallback.resolvedFileName)
+        assertTrue(qiyamLastThirdFallback.usedFallback)
     }
 
     @Test

@@ -21,7 +21,7 @@ import java.util.Set;
  *   wakes the device accurately in Deep Doze and grants full Foreground Service exemption.
  * - Uses setExactAndAllowWhileIdle() for pre-prayer alerts, Azkar, Salawat, and Musaharati,
  *   with graceful fallback to setAndAllowWhileIdle() if exact alarm permission is denied.
- * - Supports genuine delayed background audio + overlay verification tests via scheduleBackgroundTestAlarm().
+ * - Supports genuine delayed background audio verification tests via scheduleBackgroundTestAlarm().
  */
 public class AlarmScheduler {
     private static final String TAG = "AlarmScheduler";
@@ -32,7 +32,7 @@ public class AlarmScheduler {
 
     /**
      * Schedules a genuine one-shot background test alarm after [delaySeconds] seconds
-     * through AlarmManager -> AzkarAlarmReceiver -> AzkarAudioService (with Floating Overlay).
+     * through AlarmManager -> AzkarAlarmReceiver -> AzkarAudioService.
      * Persists and returns real diagnostic status (schedule mode, exact alarm state, failure reason).
      */
     public static AlarmScheduleTracker.BackgroundTestStatus scheduleBackgroundTestAlarmDetailed(
@@ -96,9 +96,9 @@ public class AlarmScheduler {
         intent.setData(Uri.parse("almoazen://alarm/test/" + triggerEpochMs));
         intent.putExtra("section", "prayer_azan");
         intent.putExtra("prayerName", "الاختبار في الخلفية");
-        intent.putExtra("cityName", (cityName != null && !cityName.isEmpty()) ? cityName : "مكة المكرمة");
+        intent.putExtra("cityName", (cityName != null && !cityName.isEmpty()) ? cityName : "القاهرة");
         intent.putExtra("title", "اختبار الأذان في الخلفية");
-        intent.putExtra("body", "تم تفعيل منبه الخلفية وتشغيل الصوت والنافذة العائمة بنجاح");
+        intent.putExtra("body", "تم تفعيل منبه الخلفية وتشغيل صوت الأذان بنجاح");
         intent.putExtra("audioTrackId", resolvedTrack);
         intent.putExtra("autoPlay", true);
         intent.putExtra("isTestAlarm", true);

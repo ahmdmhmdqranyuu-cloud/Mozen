@@ -13,7 +13,7 @@
 -keepclassmembers class * extends android.app.Service { *; }
 -keepclassmembers class * extends android.app.Activity { *; }
 
-# Keep Kotlin metadata & Coroutines (essential for Compose & reflection)
+# Keep Kotlin metadata & Coroutines
 -keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod,Exceptions
 -keep class kotlin.Metadata { *; }
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
@@ -63,7 +63,6 @@
 
 # Google Play Services Location & optional compile-only annotations under R8 fullMode
 -dontwarn com.google.android.gms.**
--dontwarn androidx.compose.**
 -dontwarn androidx.work.**
 -dontwarn androidx.media.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**

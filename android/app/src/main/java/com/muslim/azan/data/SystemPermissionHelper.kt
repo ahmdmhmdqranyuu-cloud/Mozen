@@ -38,9 +38,7 @@ import kotlin.math.roundToInt
 data class SpecialPermissionsStatus(
     val notificationsGranted: Boolean,
     val exactAlarmsGranted: Boolean,
-    val overlayGranted: Boolean,
     val batteryUnrestricted: Boolean,
-    val fullScreenIntentGranted: Boolean,
     val locationGranted: Boolean,
     val microphoneGranted: Boolean = false,
     val fineLocationGranted: Boolean = locationGranted,
@@ -50,9 +48,7 @@ data class SpecialPermissionsStatus(
         get() = listOf(
             notificationsGranted,
             exactAlarmsGranted,
-            overlayGranted,
-            batteryUnrestricted,
-            fullScreenIntentGranted
+            batteryUnrestricted
         ).count { !it }
 }
 
@@ -95,21 +91,9 @@ object SystemPermissionHelper {
             true
         }
 
-        val overlayGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Settings.canDrawOverlays(context)
-        } else {
-            true
-        }
-
         val batteryUnrestricted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             context.getSystemService(PowerManager::class.java)
                 ?.isIgnoringBatteryOptimizations(context.packageName) ?: true
-        } else {
-            true
-        }
-
-        val fullScreenIntentGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: true
         } else {
             true
         }
@@ -134,9 +118,7 @@ object SystemPermissionHelper {
         return SpecialPermissionsStatus(
             notificationsGranted = notificationsGranted,
             exactAlarmsGranted = exactAlarmsGranted,
-            overlayGranted = overlayGranted,
             batteryUnrestricted = batteryUnrestricted,
-            fullScreenIntentGranted = fullScreenIntentGranted,
             locationGranted = locationGranted,
             microphoneGranted = microphoneGranted,
             fineLocationGranted = fineLocationGranted,
@@ -194,20 +176,6 @@ object SystemPermissionHelper {
         openAppDetailsSettings(context)
     }
 
-    fun openOverlaySettings(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + context.packageName)
-                )
-                startActivitySafely(context, intent)
-                return
-            } catch (_: Exception) {}
-        }
-        openAppDetailsSettings(context)
-    }
-
     fun openBatteryOptimizationSettings(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             try {
@@ -216,19 +184,6 @@ object SystemPermissionHelper {
             } catch (_: Exception) {}
         }
         openAppDetailsSettings(context)
-    }
-
-    fun openFullScreenIntentSettings(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            try {
-                val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
-                    data = Uri.parse("package:" + context.packageName)
-                }
-                startActivitySafely(context, intent)
-                return
-            } catch (_: Exception) {}
-        }
-        openNotificationSettings(context)
     }
 
     fun isNotificationPolicyAccessGranted(context: Context): Boolean {

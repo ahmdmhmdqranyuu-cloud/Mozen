@@ -1382,10 +1382,10 @@ class ReminderScheduler {
             });
           }
           const configPayload = {
-            city_latitude: this.currentCity?.latitude || 21.4225,
-            city_longitude: this.currentCity?.longitude || 39.8262,
-            city_name: this.currentCity?.name || 'مكة المكرمة',
-            city_timezone_id: this.currentCity?.timezone || 'Asia/Riyadh',
+            city_latitude: this.currentCity?.latitude || 30.0444,
+            city_longitude: this.currentCity?.longitude || 31.2357,
+            city_name: this.currentCity?.name || 'القاهرة',
+            city_timezone_id: this.currentCity?.timezone || 'Africa/Cairo',
             app_language: resolvedProf?.language || 'ar',
             onboarding_completed: true,
             calc_method: userCalcMethod,

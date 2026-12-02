@@ -1709,19 +1709,6 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
                   />
                 </label>
               </div>
-
-              {renderPermissionCard({
-                permKey: 'overlay',
-                title:
-                  selectedLanguage === 'ar'
-                    ? 'طلب إذن الظهور فوق التطبيقات الأخرى'
-                    : 'Display Over Other Apps Permission',
-                benefitExplanation: t.permOverlayBenefitText,
-                grantButtonText:
-                  selectedLanguage === 'ar'
-                    ? 'منح إذن الظهور فوق التطبيقات'
-                    : 'Grant Overlay Permission',
-              })}
             </div>
           )}
 
@@ -1783,8 +1770,8 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
                     : '✓ Next & Final Step:'}
                 </strong>
                 {selectedLanguage === 'ar'
-                  ? 'إعداد نافذة الأذان العائمة فوق التطبيقات والظهور على شاشة القفل وإضاءة الشاشة.'
-                  : 'Configure floating prayer alerts, lock screen appearance, and exact alarms.'}
+                  ? 'إعداد نافذة الأذان الذكية داخل التطبيق وتنبيهات الخلفية والمنبهات الدقيقة.'
+                  : 'Configure in-app smart Azan widget, wake screen, and exact alarms.'}
               </div>
             </div>
           )}
@@ -1798,61 +1785,19 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
                   </div>
                   <div>
                     <h3 className="text-xs sm:text-sm font-black text-[#172A28]">
-                      {t.setupFloatingAzanHeading}
+                      {selectedLanguage === 'ar'
+                        ? 'نافذة الأذان الذكية داخل التطبيق وتنبيهات الخلفية'
+                        : 'In-App Smart Azan & Background Alerts'}
                     </h3>
                     <p className="text-[11px] text-gray-600 mt-1 leading-relaxed">
-                      {t.setupFloatingAzanDesc}
+                      {selectedLanguage === 'ar'
+                        ? 'تعمل نافذة الأذان والإقامة داخل التطبيق بسلاسة بالتزامن مع إشعارات الخلفية عالية الأولوية.'
+                        : 'Runs smoothly inside the app alongside high-priority background notifications.'}
                     </p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <label className="moazen-widget p-3 rounded-xl border border-gray-200 flex items-center justify-between gap-2 cursor-pointer">
-                    <div>
-                      <span className="text-xs font-black text-[#172A28] block">
-                        {t.setupFloatingAzanHeading}
-                      </span>
-                      <span className="text-[10px] text-gray-500">
-                        {t.setupFloatingAzanDesc.slice(0, 40)}...
-                      </span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={settings.floatingAzanWindowEnabled}
-                      onChange={(e) => {
-                        const val = e.target.checked;
-                        setSmartAzanWidgetEnabled(val);
-                        updateSettings((prev) => ({
-                          ...prev,
-                          floatingAzanWindowEnabled: val,
-                        }));
-                      }}
-                      className="w-5 h-5 accent-[#104B40] rounded cursor-pointer shrink-0"
-                    />
-                  </label>
-
-                  <label className="moazen-widget p-3 rounded-xl border border-gray-200 flex items-center justify-between gap-2 cursor-pointer">
-                    <div>
-                      <span className="text-xs font-black text-[#172A28] block">
-                        {t.setupLockScreenHeading}
-                      </span>
-                      <span className="text-[10px] text-gray-500">
-                        {t.setupLockScreenDesc}
-                      </span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={settings.lockScreenAzanEnabled}
-                      onChange={(e) => {
-                        const val = e.target.checked;
-                        updateSettings((prev) => ({
-                          ...prev,
-                          lockScreenAzanEnabled: val,
-                        }));
-                      }}
-                      className="w-5 h-5 accent-[#104B40] rounded cursor-pointer shrink-0"
-                    />
-                  </label>
 
                   <label className="moazen-widget p-3 rounded-xl border border-gray-200 flex items-center justify-between gap-2 cursor-pointer">
                     <div>
@@ -1909,24 +1854,11 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
               </div>
 
               {renderPermissionCard({
-                permKey: 'overlay',
-                title:
-                  selectedLanguage === 'ar'
-                    ? '1. إذن الظهور فوق التطبيقات الأخرى (SYSTEM_ALERT_WINDOW)'
-                    : '1. Display Over Other Apps Permission (SYSTEM_ALERT_WINDOW)',
-                benefitExplanation: t.permOverlayBenefitText,
-                grantButtonText:
-                  selectedLanguage === 'ar'
-                    ? 'فتح إعدادات الظهور فوق التطبيقات ومنح الإذن'
-                    : 'Open Overlay Settings',
-              })}
-
-              {renderPermissionCard({
                 permKey: 'notifications',
                 title:
                   selectedLanguage === 'ar'
-                    ? '2. إذن الإشعارات الرسمية (POST_NOTIFICATIONS)'
-                    : '2. Notifications Permission (POST_NOTIFICATIONS)',
+                    ? '1. إذن الإشعارات الرسمية (POST_NOTIFICATIONS)'
+                    : '1. Notifications Permission (POST_NOTIFICATIONS)',
                 benefitExplanation: t.permNotificationBenefitText,
                 grantButtonText:
                   selectedLanguage === 'ar'
@@ -1938,26 +1870,13 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
                 permKey: 'exact_alarm',
                 title:
                   selectedLanguage === 'ar'
-                    ? '3. إذن المنبهات الدقيقة (SCHEDULE_EXACT_ALARM)'
-                    : '3. Exact Alarms Permission (SCHEDULE_EXACT_ALARM)',
+                    ? '2. إذن المنبهات الدقيقة (SCHEDULE_EXACT_ALARM)'
+                    : '2. Exact Alarms Permission (SCHEDULE_EXACT_ALARM)',
                 benefitExplanation: t.permExactAlarmBenefitText,
                 grantButtonText:
                   selectedLanguage === 'ar'
                     ? 'فتح إعدادات المنبهات الدقيقة ومنح الإذن'
                     : 'Open Exact Alarms Settings',
-              })}
-
-              {renderPermissionCard({
-                permKey: 'lock_screen',
-                title:
-                  selectedLanguage === 'ar'
-                    ? '4. إذن الظهور على شاشة القفل وإضاءة الشاشة (Full Screen Intent)'
-                    : '4. Lock Screen Display Permission (Full Screen Intent)',
-                benefitExplanation: t.permLockScreenBenefitText,
-                grantButtonText:
-                  selectedLanguage === 'ar'
-                    ? 'فتح إعدادات شاشة القفل ومنح الإذن'
-                    : 'Open Lock Screen Settings',
               })}
 
               <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 text-xs text-emerald-950 leading-relaxed">

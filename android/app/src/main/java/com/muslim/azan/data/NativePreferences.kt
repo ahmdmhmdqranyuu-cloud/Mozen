@@ -12,20 +12,20 @@ class NativePreferences(context: Context) {
         context.getSharedPreferences("azan_reminders_prefs", Context.MODE_PRIVATE)
 
     var cityName: String
-        get() = prefs.getString("city_name", "مكة المكرمة") ?: "مكة المكرمة"
+        get() = prefs.getString("city_name", "القاهرة") ?: "القاهرة"
         set(value) = prefs.edit().putString("city_name", value).apply()
 
     var latitude: Double
         get() {
-            val s = prefs.getString("city_latitude", "21.4225")
-            return s?.toDoubleOrNull() ?: 21.4225
+            val s = prefs.getString("city_latitude", "30.0444")
+            return s?.toDoubleOrNull() ?: 30.0444
         }
         set(value) = prefs.edit().putString("city_latitude", value.toString()).apply()
 
     var longitude: Double
         get() {
-            val s = prefs.getString("city_longitude", "39.8262")
-            return s?.toDoubleOrNull() ?: 39.8262
+            val s = prefs.getString("city_longitude", "31.2357")
+            return s?.toDoubleOrNull() ?: 31.2357
         }
         set(value) = prefs.edit().putString("city_longitude", value.toString()).apply()
 
@@ -57,7 +57,7 @@ class NativePreferences(context: Context) {
     }
 
     var calculationMethod: String
-        get() = prefs.getString("calc_method", "umm_al_qura") ?: "umm_al_qura"
+        get() = prefs.getString("calc_method", "egypt") ?: "egypt"
         set(value) = prefs.edit().putString("calc_method", value).apply()
 
     var calculationMethodManuallySet: Boolean
@@ -111,14 +111,6 @@ class NativePreferences(context: Context) {
         get() = prefs.getLong("last_web_schedule_sync_ms", 0L)
         set(value) = prefs.edit().putLong("last_web_schedule_sync_ms", value).apply()
 
-    var floatingAzanWindowEnabled: Boolean
-        get() = prefs.getBoolean("floating_azan_window_enabled", true)
-        set(value) = prefs.edit().putBoolean("floating_azan_window_enabled", value).apply()
-
-    var lockScreenAzanEnabled: Boolean
-        get() = prefs.getBoolean("lock_screen_azan_enabled", true)
-        set(value) = prefs.edit().putBoolean("lock_screen_azan_enabled", value).apply()
-
     var wakeScreenOnAzanEnabled: Boolean
         get() = prefs.getBoolean("wake_screen_on_azan_enabled", true)
         set(value) = prefs.edit().putBoolean("wake_screen_on_azan_enabled", value).apply()
@@ -147,13 +139,13 @@ class NativePreferences(context: Context) {
         try {
             val o = JSONObject(jsonString)
             val editor = prefs.edit()
-            if (o.has("city_latitude")) editor.putString("city_latitude", o.optString("city_latitude", "21.4225"))
-            if (o.has("city_longitude")) editor.putString("city_longitude", o.optString("city_longitude", "39.8262"))
-            if (o.has("city_name")) editor.putString("city_name", o.optString("city_name", "مكة المكرمة"))
-            if (o.has("city_timezone_id")) editor.putString("city_timezone_id", o.optString("city_timezone_id", "Asia/Riyadh"))
+            if (o.has("city_latitude")) editor.putString("city_latitude", o.optString("city_latitude", "30.0444"))
+            if (o.has("city_longitude")) editor.putString("city_longitude", o.optString("city_longitude", "31.2357"))
+            if (o.has("city_name")) editor.putString("city_name", o.optString("city_name", "القاهرة"))
+            if (o.has("city_timezone_id")) editor.putString("city_timezone_id", o.optString("city_timezone_id", "Africa/Cairo"))
             if (o.has("app_language")) editor.putString("app_language", o.optString("app_language", "ar"))
             if (o.has("onboarding_completed")) editor.putBoolean("onboarding_completed", o.optBoolean("onboarding_completed", true))
-            if (o.has("calc_method")) editor.putString("calc_method", o.optString("calc_method", "umm_al_qura"))
+            if (o.has("calc_method")) editor.putString("calc_method", o.optString("calc_method", "egypt"))
             if (o.has("asr_method")) editor.putString("asr_method", o.optString("asr_method", "standard"))
             if (o.has("high_latitude_rule")) editor.putString("high_latitude_rule", o.optString("high_latitude_rule", "angle_based"))
             if (o.has("azan_voice")) editor.putString("azan_voice", o.optString("azan_voice", "makkah"))
@@ -501,7 +493,7 @@ class NativePreferences(context: Context) {
     }
 
     var cityTimezoneId: String
-        get() = prefs.getString("city_timezone_id", "Asia/Riyadh") ?: "Asia/Riyadh"
+        get() = prefs.getString("city_timezone_id", "Africa/Cairo") ?: "Africa/Cairo"
         set(value) = prefs.edit().putString("city_timezone_id", value).apply()
 
     var fajrOffsetMinutes: Int
@@ -860,8 +852,8 @@ class NativePreferences(context: Context) {
                 latitude = lat,
                 longitude = lng,
                 accuracyMeters = o.optInt("accuracyMeters", 0),
-                timezoneId = o.optString("timezoneId", "Asia/Riyadh"),
-                calcMethod = o.optString("calcMethod", "umm_al_qura"),
+                timezoneId = o.optString("timezoneId", "Africa/Cairo"),
+                calcMethod = o.optString("calcMethod", "egypt"),
                 country = o.optString("country", ""),
                 countryCode = o.optString("countryCode", ""),
                 governorate = o.optString("governorate", ""),

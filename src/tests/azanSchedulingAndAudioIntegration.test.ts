@@ -241,14 +241,19 @@ function runIntegrationTests() {
       assert.match(workflowAndroid, /org\.gradle\.internal\.repository\.max\.retries=6/);
       assert.match(workflowApk, /org\.gradle\.internal\.repository\.max\.retries=6/);
       assert.match(workflowBuild, /org\.gradle\.internal\.repository\.max\.retries=6/);
-      assert.match(workflowBuild, /:app:assembleRelease\s+:wear:assembleRelease/, 'build.yml must assemble Release APKs');
+      assert.match(workflowBuild, /:app:assembleRelease/, 'build.yml must assemble :app Release APK');
+      assert.equal(workflowBuild.includes(':wear'), false, 'build.yml must not reference removed :wear module');
+      assert.equal(workflowApk.includes(':wear'), false, 'build-apk.yml must not reference removed :wear module');
+      assert.equal(workflowAndroid.includes(':wear'), false, 'android.yml must not reference removed :wear module');
       assert.equal(workflowBuild.includes(':app:bundleRelease'), false, 'build.yml must build Release APKs ONLY (no AAB)');
       assert.equal(workflowBuild.includes('MuslimPlus-Release-AAB'), false, 'build.yml must not upload AAB artifacts');
       assert.equal(workflowApk.includes(':app:bundleRelease'), false, 'build-apk.yml must build Release APKs ONLY (no AAB)');
       assert.equal(workflowApk.includes('MuslimPlus-Release-AAB'), false, 'build-apk.yml must not upload AAB artifacts');
       assert.match(workflowBuild, /verify_release_apk\.py/, 'build.yml must verify images and MP3 assets in Release APK');
       assert.match(workflowApk, /verify_release_apk\.py/, 'build-apk.yml must verify images and MP3 assets in Release APK');
-      assert.match(workflowBuild, /keytool -genkeypair/, 'build.yml must auto-generate a release keystore when secrets are not set');
+      assert.equal(workflowBuild.includes('keytool -genkeypair'), false, 'build.yml must NOT generate ephemeral keystores for Release');
+      assert.equal(workflowApk.includes('keytool -genkeypair'), false, 'build-apk.yml must NOT generate ephemeral keystores for Release');
+      assert.match(signingGradle, /UNSIGNED_RELEASE_REQUIRES_KEYSTORE_SECRETS/, 'signing.gradle must not silently fall back to debug signing on Release');
 
       const readmeMd = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
       assert.match(readmeMd, /actions\/workflows\/build\.yml\/badge\.svg/, 'README.md must include build.yml workflow status badge');
@@ -264,8 +269,18 @@ function runIntegrationTests() {
       );
       assert.match(
         receiverJava,
-        /autoStartAzanAudio/,
-        'AzkarAlarmReceiver fallback notification must pass autoStartAzanAudio to AzanAlertActivity'
+        /MainActivity\.class/,
+        'AzkarAlarmReceiver fallback notification must route directly to MainActivity'
+      );
+      assert.match(
+        receiverJava,
+        /open_route/,
+        'AzkarAlarmReceiver fallback notification must attach open_route deep link'
+      );
+      assert.equal(
+        receiverJava.includes('AzanAlertActivity'),
+        false,
+        'AzkarAlarmReceiver must not reference removed AzanAlertActivity'
       );
 
       const ringerKt = fs.readFileSync(
@@ -300,13 +315,14 @@ function runIntegrationTests() {
         /\.service\.QuranPlaybackService/,
         'AndroidManifest.xml must register QuranPlaybackService with mediaPlayback foregroundServiceType'
       );
+      assert.equal(manifestXml.includes('SYSTEM_ALERT_WINDOW'), false, 'AndroidManifest.xml must not request SYSTEM_ALERT_WINDOW');
+      assert.equal(manifestXml.includes('USE_FULL_SCREEN_INTENT'), false, 'AndroidManifest.xml must not request USE_FULL_SCREEN_INTENT');
+      assert.equal(manifestXml.includes('AzanAlertActivity'), false, 'AndroidManifest.xml must not declare AzanAlertActivity');
 
       const appGradle = fs.readFileSync(path.join(rootDir, 'android/app/build.gradle'), 'utf8');
-      const wearGradle = fs.readFileSync(path.join(rootDir, 'android/wear/build.gradle'), 'utf8');
       assert.match(appGradle, /apply from:\s*rootProject\.file\('signing\.gradle'\)/, 'app/build.gradle must apply signing.gradle');
-      assert.match(wearGradle, /apply from:\s*rootProject\.file\('signing\.gradle'\)/, 'wear/build.gradle must apply signing.gradle');
       assert.match(appGradle, /shrinkResources\s+false/, 'app/build.gradle must set shrinkResources false temporarily in Release');
-      assert.match(wearGradle, /shrinkResources\s+false/, 'wear/build.gradle must set shrinkResources false temporarily in Release');
+      assert.equal(appGradle.includes('compose true'), false, 'app/build.gradle must not enable Jetpack Compose');
       const keepXml = fs.readFileSync(path.join(rootDir, 'android/app/src/main/res/raw/keep.xml'), 'utf8');
       assert.match(keepXml, /tools:keep="@drawable\/\*"/, 'res/raw/keep.xml must keep all @drawable/* resources');
       assert.equal(
@@ -324,9 +340,9 @@ function runIntegrationTests() {
         'proguard-rules.pro must not force-keep internal androidx.work classes under R8 fullMode'
       );
       assert.equal(
-        proguardRules.includes('-keep class androidx.compose.**'),
+        proguardRules.includes('androidx.compose'),
         false,
-        'proguard-rules.pro must not force-keep internal androidx.compose classes under R8 fullMode'
+        'proguard-rules.pro must not reference removed androidx.compose classes'
       );
       assert.match(proguardRules, /-keep class com\.google\.android\.gms\.location\.\*\*/, 'proguard-rules.pro must keep Play Services Location classes');
       assert.match(proguardRules, /-keep class androidx\.media\.\*\*/, 'proguard-rules.pro must keep androidx.media classes');
@@ -336,66 +352,41 @@ function runIntegrationTests() {
       assert.match(workflowApk, /build-and-verify-release:/, 'build-apk.yml must separate Release job');
       assert.match(workflowApk, /secrets\.KEYSTORE_FILE/, 'build-apk.yml must support KEYSTORE_FILE secret');
       assert.match(workflowApk, /secrets\.KEYSTORE_BASE64/, 'build-apk.yml must support KEYSTORE_BASE64 secret');
-      assert.match(workflowApk, /keytool -genkeypair/, 'build-apk.yml must support automatic Release keystore generation when secrets are unset');
-      assert.match(workflowApk, /:app:testDebugUnitTest\s+:wear:testDebugUnitTest\s+lint\s+:app:assembleDebug\s+:wear:assembleDebug/, 'build-apk.yml Debug job must test, lint, and assemble both :app and :wear');
-      assert.match(workflowApk, /:app:assembleRelease\s+:wear:assembleRelease/, 'build-apk.yml Release job must build Release APKs for :app and :wear');
+      assert.match(workflowApk, /:app:testDebugUnitTest\s+:app:lintDebug\s+:app:assembleDebug/, 'build-apk.yml Debug job must test, lint, and assemble :app');
+      assert.match(workflowApk, /:app:assembleRelease/, 'build-apk.yml Release job must build Release APK for :app');
       assert.match(workflowApk, /keytool -list/, 'build-apk.yml must validate release keystore when provided');
       assert.match(workflowApk, /zipalign"\s+-c\s+-v\s+4/, 'build-apk.yml must verify 4-byte APK alignment');
       assert.match(workflowApk, /apksigner"\s+verify\s+--verbose\s+--print-certs/, 'build-apk.yml must verify APK certificates');
       assert.match(workflowApk, /Verified using v2 scheme/, 'build-apk.yml must assert V2 scheme on Release APK');
       assert.match(workflowApk, /Verified using v3 scheme/, 'build-apk.yml must assert V3 scheme on Release APK');
-      assert.match(workflowAndroid, /:app:testDebugUnitTest\s+:wear:testDebugUnitTest\s+lint\s+:app:assembleDebug\s+:wear:assembleDebug/, 'android.yml must run tests, strict lint, and debug APKs for :app and :wear');
+      assert.match(workflowAndroid, /:app:testDebugUnitTest\s+:app:lintDebug\s+:app:assembleDebug/, 'android.yml must run tests, strict lint, and debug APK for :app');
       assert.match(workflowAndroid, /zipalign"\s+-c\s+-v\s+4/, 'android.yml must verify Debug APK alignment');
 
       const settingsGradle = fs.readFileSync(path.join(rootDir, 'android/settings.gradle'), 'utf8');
-      assert.match(settingsGradle, /include\s+':app',\s*':wear'/, 'settings.gradle must include both :app and :wear');
+      assert.match(settingsGradle, /include\s+':app'/, 'settings.gradle must include :app');
+      assert.equal(settingsGradle.includes(':wear'), false, 'settings.gradle must not include removed :wear module');
 
-      const wearManifest = fs.readFileSync(
-        path.join(rootDir, 'android/wear/src/main/AndroidManifest.xml'),
-        'utf8'
+      assert.equal(
+        fs.existsSync(path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/AzanAlertActivity.kt')),
+        false,
+        'AzanAlertActivity.kt must remain removed'
       );
-      assert.match(wearManifest, /android\.hardware\.type\.watch/, 'Wear manifest must declare watch hardware feature');
-      assert.match(wearManifest, /com\.google\.android\.wearable\.standalone/, 'Wear manifest must mark app standalone');
-
-      const wearCalc = fs.readFileSync(
-        path.join(rootDir, 'android/wear/src/main/java/com/muslim/azan/wear/calc/WearPrayerTimesCalculator.kt'),
-        'utf8'
+      assert.equal(
+        fs.existsSync(path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/ui')),
+        false,
+        'Obsolete Compose ui package must remain removed'
       );
-      assert.match(wearCalc, /computeSolarEphemeris\(/, 'WearPrayerTimesCalculator must port computeSolarEphemeris');
-      assert.match(wearCalc, /357\.529 \+ 0\.98560028/, 'WearPrayerTimesCalculator must match prayerTimes.ts Jean Meeus constants');
-      assert.match(wearCalc, /ishaInterval = 90/, 'WearPrayerTimesCalculator must match makkah 90m Isha interval');
-      assert.match(wearCalc, /calculateQiblaDirection\(/, 'WearPrayerTimesCalculator must port calculateQiblaDirection');
-      assert.match(wearCalc, /calculateNightThirds\(/, 'WearPrayerTimesCalculator must port calculateNightThirds');
-
-      const onboardingKt = fs.readFileSync(
-        path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/ui/screens/OnboardingSetupScreen.kt'),
-        'utf8'
-      );
-      assert.match(onboardingKt, /fun OnboardingSetupScreen/, 'Native Android OnboardingSetupScreen composable must exist');
-      assert.match(onboardingKt, /openExactAlarmSettings/, 'OnboardingSetupScreen must guide users to Exact Alarm permission');
 
       const mainActivityKt = fs.readFileSync(
         path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/MainActivity.kt'),
         'utf8'
       );
-      assert.match(mainActivityKt, /WebViewAssetHandler/, 'MainActivity must wire offline WebViewAssetHandler');
+      assert.match(mainActivityKt, /WebViewAssetHandler\.ENTRY_URL/, 'MainActivity must load offline WebViewAssetHandler.ENTRY_URL');
       assert.match(mainActivityKt, /AndroidWebBridge/, 'MainActivity must wire unified AndroidWebBridge');
       assert.match(mainActivityKt, /addJavascriptInterface\(webBridge,\s*"AndroidBridge"\)/, 'MainActivity must expose AndroidBridge');
       assert.match(mainActivityKt, /addJavascriptInterface\(webBridge,\s*"AndroidPrayerBridge"\)/, 'MainActivity must expose AndroidPrayerBridge');
       assert.match(mainActivityKt, /nativeHardwareBack/, 'MainActivity must dispatch nativeHardwareBack to React WebView');
       assert.match(mainActivityKt, /nativeVolumeDownStopAzan/, 'MainActivity must dispatch nativeVolumeDownStopAzan');
-      assert.ok(
-        fs.existsSync(path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/ui/screens/NamesOfAllahScreen.kt')),
-        'NamesOfAllahScreen.kt must remain preserved on disk'
-      );
-      assert.ok(
-        fs.existsSync(path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/ui/screens/RuqyahScreen.kt')),
-        'RuqyahScreen.kt must remain preserved on disk'
-      );
-      assert.ok(
-        fs.existsSync(path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/ui/screens/MasajidScreen.kt')),
-        'MasajidScreen.kt must remain preserved on disk'
-      );
 
       const azanServiceJava = fs.readFileSync(
         path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/AzkarAudioService.java'),
@@ -405,11 +396,6 @@ function runIntegrationTests() {
         azanServiceJava,
         /shortToneStopRunnable\s*=\s*this::handleShortToneTimeout/,
         'AzkarAudioService must use method reference for shortToneStopRunnable to avoid forward reference'
-      );
-      assert.match(
-        azanServiceJava,
-        /autoDismissOverlayTestRunnable\s*=\s*this::handleAutoDismissOverlayTest/,
-        'AzkarAudioService must use method reference for autoDismissOverlayTestRunnable to avoid forward reference'
       );
       assert.match(
         azanServiceJava,
@@ -438,9 +424,32 @@ function runIntegrationTests() {
       );
       assert.match(
         azanServiceJava,
-        /hasExplicitEnabledPerPrayer/,
-        'AzkarAudioService must respect global azanSoundEnabled when no explicit per-prayer override enables sound'
+        /perPrayerSoundOverride/,
+        'AzkarAudioService must honor explicit per-prayer soundEnabled=false as well as true'
       );
+      assert.match(
+        azanServiceJava,
+        /webapp\/audio\//,
+        'AzkarAudioService must support webapp/audio/ asset fallback lookup'
+      );
+      assert.match(
+        azanServiceJava,
+        /إيقاف الأذان/,
+        'AzkarAudioService notification must expose إيقاف الأذان stop action'
+      );
+      assert.match(
+        azanServiceJava,
+        /SERVICE_STARTED:/,
+        'AzkarAudioService must emit SERVICE_STARTED lifecycle diagnostic logs'
+      );
+      assert.match(
+        azanServiceJava,
+        /PLAYBACK_STARTED:/,
+        'AzkarAudioService must emit PLAYBACK_STARTED lifecycle diagnostic logs'
+      );
+      assert.equal(azanServiceJava.includes('AzanAlertActivity'), false, 'AzkarAudioService must not reference AzanAlertActivity');
+      assert.equal(azanServiceJava.includes('setFullScreenIntent'), false, 'AzkarAudioService must not call setFullScreenIntent');
+      assert.equal(azanServiceJava.includes('WindowManager'), false, 'AzkarAudioService must not use WindowManager overlays');
       assert.match(
         azanServiceJava,
         /setAcceptsDelayedFocusGain\(true\)/,
@@ -519,24 +528,13 @@ function runIntegrationTests() {
       );
       assert.match(azanPolicyKt, /normalized\s*==\s*"ibrahim_madani\.mp3"\s*&&\s*"madinah\.mp3"/, 'AzanAudioPolicy must alias ibrahim_madani to madinah.mp3');
 
-      const themeKt = fs.readFileSync(
-        path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/theme/Theme.kt'),
-        'utf8'
-      );
-      assert.match(themeKt, /LocalLayoutDirection\s+provides\s+layoutDirection/, 'AlMoazenTheme must provide LocalLayoutDirection for RTL/LTR');
-
-      const settingsKt = fs.readFileSync(
-        path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/ui/screens/SettingsScreen.kt'),
-        'utf8'
-      );
-      assert.match(settingsKt, /onLanguageChanged/, 'SettingsScreen must expose reactive onLanguageChanged switcher');
-      assert.match(settingsKt, /OpenStreetMap Nominatim/, 'Android Privacy Policy must disclose optional Nominatim lookup');
-
       const settingsModalTsx = fs.readFileSync(
         path.join(rootDir, 'src/components/modals/SettingsModal.tsx'),
         'utf8'
       );
       assert.match(settingsModalTsx, /OpenStreetMap Nominatim/, 'Web Privacy Policy must disclose optional Nominatim lookup');
+      assert.match(settingsModalTsx, /prayer_configs:\s*prayerConfigsMap/, 'SettingsModal native sync must include full prayer_configs');
+      assert.match(settingsModalTsx, /city_name:\s*user\.city\?\.name\s*\|\|\s*'القاهرة'/, 'SettingsModal fallback city must default to القاهرة');
 
       const alarmSchedulerJava = fs.readFileSync(
         path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/AlarmScheduler.java'),
@@ -587,6 +585,9 @@ function runIntegrationTests() {
         /computeSalawatWindowForDay\(/,
         'BootReceiver must align Salawat auto start/end in matching timezone calendar'
       );
+      assert.match(bootReceiverJava, /"القاهرة"/, 'BootReceiver must fall back to القاهرة default city');
+      assert.match(bootReceiverJava, /"egypt"/, 'BootReceiver must fall back to egypt calculation method');
+      assert.match(bootReceiverJava, /iqamaMinutesArr\[0\]/, 'BootReceiver must pass dynamic Fajr Iqama delay into computeSalawatWindowForDay');
 
       const appTsx = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf8');
       assert.match(appTsx, /soundService\.isPlaying\('azan'\)/, 'Web VolumeDown handler must stop Azan only');
@@ -600,7 +601,6 @@ function runIntegrationTests() {
         'fun isNativeAndroid',
         'fun scheduleAlarm',
         'fun syncNativePrayerConfig',
-        'fun showFloatingAzanOverlay',
         'fun showOngoingIqamaNotification',
         'fun getPermissionsStatusJson',
         'fun saveImageToGallery',
@@ -608,6 +608,8 @@ function runIntegrationTests() {
       ]) {
         assert.ok(bridgeKt.includes(methodName), `AndroidWebBridge must implement ${methodName}`);
       }
+      assert.equal(bridgeKt.includes('openOverlaySettings'), false, 'AndroidWebBridge must not expose overlay settings');
+      assert.equal(bridgeKt.includes('openLockScreenDisplaySettings'), false, 'AndroidWebBridge must not expose lock screen display settings');
 
       const assetHandlerKt = fs.readFileSync(
         path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/WebViewAssetHandler.kt'),
@@ -624,7 +626,7 @@ function runIntegrationTests() {
       assert.match(alarmReceiverJava, /STAGE_RECEIVER_ARRIVED/, 'AzkarAlarmReceiver must record STAGE_RECEIVER_ARRIVED');
       assert.match(alarmReceiverJava, /EXPIRED_STALE/, 'AzkarAlarmReceiver must guard against expired prayer triggers');
 
-      assert.match(azanServiceJava, /ACTION_UPDATE_OVERLAY_ONLY/, 'AzkarAudioService must separate overlay updates from Azan playback');
+      assert.match(azanServiceJava, /FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK/, 'AzkarAudioService must run with mediaPlayback foreground service type');
       assert.match(azanServiceJava, /shouldSuppressAudioForDeviceSilentOrDnd/, 'AzkarAudioService must respect device Silent and DND modes');
       assert.match(azanServiceJava, /onTaskRemoved\(/, 'AzkarAudioService must survive Recents swipe when active');
       assert.match(azanServiceJava, /STAGE_PLAYBACK_STARTED/, 'AzkarAudioService must record STAGE_PLAYBACK_STARTED');

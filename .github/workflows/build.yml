@@ -1,4 +1,4 @@
-name: Android & Wear OS Release Build
+name: Android APK Build & Verification
 
 on:
   push:
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   verify-and-debug:
-    name: Unit Tests, Lint & Debug APKs (App + Wear OS)
+    name: Unit Tests, Lint & Debug APK (:app)
     runs-on: ubuntu-latest
 
     steps:
@@ -83,7 +83,7 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew android/gradlew
 
-      - name: Run Unit Tests, Lint & Debug APKs (with HTTP 429 Retry)
+      - name: Run Unit Tests, Lint & Debug APK (with HTTP 429 Retry)
         working-directory: android
         run: |
           MAX_ATTEMPTS=4
@@ -96,7 +96,7 @@ jobs:
             if [ "$ATTEMPT" -gt 1 ]; then
               EXTRA_FLAGS="--refresh-dependencies"
             fi
-            if ./gradlew :app:testDebugUnitTest :wear:testDebugUnitTest lint :app:assembleDebug :wear:assembleDebug --stacktrace $EXTRA_FLAGS \
+            if ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace $EXTRA_FLAGS \
               -Dorg.gradle.internal.repository.max.retries=6 \
               -Dorg.gradle.internal.repository.initial.backoff=2000; then
               SUCCESS=true
@@ -115,18 +115,17 @@ jobs:
             exit 1
           fi
 
-      - name: Upload Debug APKs
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: MuslimPlus-Debug-APKs
-          path: |
-            android/app/build/outputs/apk/debug/*.apk
-            android/wear/build/outputs/apk/debug/*.apk
+          name: MuslimPlus-Debug-APK
+          path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
   build-release:
-    name: Build & Verify Release APKs (App + Wear OS)
+    name: Build & Verify Official Release APK (:app)
     needs: verify-and-debug
+    if: ${{ (secrets.KEYSTORE_FILE != '' || secrets.KEYSTORE_BASE64 != '') && secrets.KEYSTORE_PASSWORD != '' && secrets.KEY_ALIAS != '' && secrets.KEY_PASSWORD != '' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -187,7 +186,7 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew android/gradlew
 
-      - name: Prepare Release Signing Keystore (Official Secrets or Auto-Generated Release Key)
+      - name: Prepare Official Release Signing Keystore
         env:
           SECRET_KEYSTORE_FILE: ${{ secrets.KEYSTORE_FILE }}
           SECRET_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -198,53 +197,40 @@ jobs:
           mkdir -p "$HOME/.android"
           KEYSTORE_OUT="$HOME/.android/release.keystore"
 
-          if [ \( -n "${SECRET_KEYSTORE_FILE:-}" -o -n "${SECRET_KEYSTORE_BASE64:-}" \) \
-            -a -n "${KEYSTORE_PASSWORD:-}" \
-            -a -n "${KEY_ALIAS:-}" \
-            -a -n "${KEY_PASSWORD:-}" ]; then
-            echo "Detected official Release keystore secrets — decoding and validating..."
-            if [ -n "${SECRET_KEYSTORE_FILE:-}" ] && [ -f "$SECRET_KEYSTORE_FILE" ]; then
-              cp "$SECRET_KEYSTORE_FILE" "$KEYSTORE_OUT"
-            else
-              export RAW_KS_PAYLOAD="${SECRET_KEYSTORE_FILE:-${SECRET_KEYSTORE_BASE64:-}}"
-              export KEYSTORE_OUT
-              python3 -c 'import base64, os, re; raw = os.environ["RAW_KS_PAYLOAD"].strip(); raw = raw.split(";base64,", 1)[1] if raw.startswith("data:") and ";base64," in raw else raw; cleaned = re.sub(r"\s+", "", raw); cleaned += "=" * ((-len(cleaned)) % 4); open(os.environ["KEYSTORE_OUT"], "wb").write(base64.urlsafe_b64decode(cleaned) if ("-" in cleaned or "_" in cleaned) else base64.b64decode(cleaned, validate=False))'
-            fi
-
-            keytool -list -v -keystore "$KEYSTORE_OUT" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
-            echo "KEYSTORE_FILE=$KEYSTORE_OUT" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "SIGNING_MODE_LABEL=Official Keystore" >> "$GITHUB_ENV"
-          else
-            echo "::notice::No repository keystore secrets configured — generating ephemeral per-run Release PKCS12 keystore (no credentials stored in repository)."
-            CI_KS="$HOME/.android/ci-release.keystore"
-            CI_PASS="$(openssl rand -hex 24)"
-            echo "::add-mask::$CI_PASS"
-            CI_ALIAS="muslimplus_ci"
-            rm -f "$CI_KS"
-            keytool -genkeypair -v -noprompt \
-              -keystore "$CI_KS" \
-              -storetype PKCS12 \
-              -storepass "$CI_PASS" \
-              -alias "$CI_ALIAS" \
-              -keypass "$CI_PASS" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Muslim Plus, OU=Mobile, O=Muslim Plus, L=Makkah, C=SA"
-            echo "KEYSTORE_FILE=$CI_KS" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PASSWORD=$CI_PASS" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=$CI_ALIAS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$CI_PASS" >> "$GITHUB_ENV"
-            echo "SIGNING_MODE_LABEL=Auto-Generated CI Release Keystore" >> "$GITHUB_ENV"
+          if [ -z "${SECRET_KEYSTORE_FILE:-}" -a -z "${SECRET_KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::error::Official Release APK requires KEYSTORE_FILE/KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD secrets."
+            exit 1
           fi
 
-      - name: Print Build Diagnostics & Build Release APKs (with HTTP 429 Retry)
+          echo "Detected official Release keystore secrets — decoding and validating..."
+          if [ -n "${SECRET_KEYSTORE_FILE:-}" ] && [ -f "$SECRET_KEYSTORE_FILE" ]; then
+            cp "$SECRET_KEYSTORE_FILE" "$KEYSTORE_OUT"
+          else
+            export RAW_KS_PAYLOAD="${SECRET_KEYSTORE_FILE:-${SECRET_KEYSTORE_BASE64:-}}"
+            export KEYSTORE_OUT
+            python3 -c 'import base64, os, re; raw = os.environ["RAW_KS_PAYLOAD"].strip(); raw = raw.split(";base64,", 1)[1] if raw.startswith("data:") and ";base64," in raw else raw; cleaned = re.sub(r"\s+", "", raw); cleaned += "=" * ((-len(cleaned)) % 4); open(os.environ["KEYSTORE_OUT"], "wb").write(base64.urlsafe_b64decode(cleaned) if ("-" in cleaned or "_" in cleaned) else base64.b64decode(cleaned, validate=False))'
+          fi
+
+          if ! KEYTOOL_INFO=$(keytool -list -v -keystore "$KEYSTORE_OUT" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" 2>&1); then
+            echo "::error::keytool failed to validate keystore credentials/alias."
+            printf '%s\n' "$KEYTOOL_INFO" | head -n 20
+            exit 1
+          fi
+          if printf '%s' "$KEYTOOL_INFO" | grep -qi "CN=Android Debug"; then
+            echo "::error::Android Debug keystore is forbidden for Release builds."
+            exit 1
+          fi
+
+          echo "KEYSTORE_FILE=$KEYSTORE_OUT" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "SIGNING_MODE_LABEL=Official Keystore" >> "$GITHUB_ENV"
+
+      - name: Print Build Diagnostics & Build Release APK (with HTTP 429 Retry)
         working-directory: android
         run: |
-          GRADLE_TASKS=":printBuildEnvironment :app:printSigningEnv :wear:printSigningEnv :app:assembleRelease :wear:assembleRelease"
+          GRADLE_TASKS=":printBuildEnvironment :app:printSigningEnv :app:assembleRelease"
 
           MAX_ATTEMPTS=4
           BACKOFF_SEC=15
@@ -275,41 +261,41 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Signed Release APKs, Required Images & MP3 Assets
+      - name: Verify Signed Release APK, Required Images & MP3 Assets
         run: |
           APP_RELEASE_APK=$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
-          WEAR_RELEASE_APK=$(find android/wear/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
+          if [ -z "$APP_RELEASE_APK" ] || [ ! -s "$APP_RELEASE_APK" ]; then
+            echo "::error::Release APK was not generated."
+            exit 1
+          fi
 
-          for APK in "$APP_RELEASE_APK" "$WEAR_RELEASE_APK"; do
-            if [ -z "$APK" ] || [ ! -s "$APK" ]; then
-              echo "::error::Release APK was not generated."
-              exit 1
-            fi
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APP_RELEASE_APK" >/tmp/badging-rel.log || {
+            cat /tmp/badging-rel.log
+            exit 1
+          }
+          head -n 5 /tmp/badging-rel.log
 
-            "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK" >/tmp/badging-rel.log || {
-              cat /tmp/badging-rel.log
-              exit 1
-            }
-            head -n 5 /tmp/badging-rel.log
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$APP_RELEASE_APK" >/tmp/zipalign-rel.log || {
+            tail -n 25 /tmp/zipalign-rel.log
+            exit 1
+          }
+          tail -n 5 /tmp/zipalign-rel.log
 
-            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$APK" >/tmp/zipalign-rel.log || {
-              tail -n 25 /tmp/zipalign-rel.log
-              exit 1
-            }
-            tail -n 5 /tmp/zipalign-rel.log
+          APKSIGNER_OUT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APP_RELEASE_APK")
+          printf '%s\n' "$APKSIGNER_OUT"
 
-            APKSIGNER_OUT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK")
-            printf '%s\n' "$APKSIGNER_OUT"
-
-            printf '%s\n' "$APKSIGNER_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || {
-              echo "::error::Release APK ($APK) missing V2 scheme."
-              exit 1
-            }
-            printf '%s\n' "$APKSIGNER_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" || {
-              echo "::error::Release APK ($APK) missing V3 scheme."
-              exit 1
-            }
-          done
+          printf '%s\n' "$APKSIGNER_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || {
+            echo "::error::Release APK ($APP_RELEASE_APK) missing V2 scheme."
+            exit 1
+          }
+          printf '%s\n' "$APKSIGNER_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" || {
+            echo "::error::Release APK ($APP_RELEASE_APK) missing V3 scheme."
+            exit 1
+          }
+          if printf '%s' "$APKSIGNER_OUT" | grep -qi "CN=Android Debug"; then
+            echo "::error::Release APK ($APP_RELEASE_APK) must NEVER be signed with Android Debug certificate."
+            exit 1
+          fi
 
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump resources "$APP_RELEASE_APK" >/tmp/app-resources.log
           python3 android/scripts/verify_release_apk.py "$APP_RELEASE_APK" /tmp/app-resources.log
@@ -317,7 +303,6 @@ jobs:
           {
             echo "### Release Build Summary (${SIGNING_MODE_LABEL})"
             echo "- Mobile Release APK: \`$(basename "$APP_RELEASE_APK")\` ($(du -h "$APP_RELEASE_APK" | cut -f1))"
-            echo "- Wear OS Release APK: \`$(basename "$WEAR_RELEASE_APK")\` ($(du -h "$WEAR_RELEASE_APK" | cut -f1))"
             echo "- Verified R8 minification, \`zipalign -c -v 4\`, \`apksigner\` V2+V3, all drawable images, and all MP3 audio assets."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -326,11 +311,4 @@ jobs:
         with:
           name: MuslimPlus-Release-APK
           path: android/app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-
-      - name: Upload Wear OS Release APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MuslimPlus-Wear-Release-APK
-          path: android/wear/build/outputs/apk/release/*.apk
           if-no-files-found: error

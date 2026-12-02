@@ -70,6 +70,7 @@ import {
   SectionAudioConfig,
   UserProfile,
 } from '../../types';
+import { getPrayerConfig } from '../../utils/prayerSettings';
 import {
   AZAN_VOICES,
   FAJR_AZAN_VOICES,
@@ -435,16 +436,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         : null;
 
       if (winBridge && typeof winBridge.syncNativePrayerConfig === 'function') {
+        const adj = user.manualPrayerAdjustments || {};
+        const prayerConfigsMap: Record<string, unknown> = {};
+        (['fajr', 'sunrise', 'duha', 'dhuhr', 'asr', 'maghrib', 'isha'] as const).forEach((k) => {
+          prayerConfigsMap[k] = getPrayerConfig(user, k);
+        });
+        const azanSoundEnabled = user.autoPlayAzan !== false && user.soundEnabled !== false;
         const payload = {
-          city_latitude: user.city?.latitude || 21.4225,
-          city_longitude: user.city?.longitude || 39.8262,
-          city_name: user.city?.name || 'مكة المكرمة',
-          calc_method: user.calculationMethod || 'makkah',
+          city_latitude: user.city?.latitude || 30.0444,
+          city_longitude: user.city?.longitude || 31.2357,
+          city_name: user.city?.name || 'القاهرة',
+          city_timezone_id: user.city?.timezone || 'Africa/Cairo',
+          app_language: user.language || 'ar',
+          calc_method: user.calculationMethod || 'egypt',
           asr_method: user.asrJuristicMethod || 'standard',
           high_latitude_rule: user.highLatitudeRule || 'angle_based',
           azan_voice: user.azanVoice || 'makkah',
           fajr_voice: user.fajrAzanVoice || 'abdulbasit_fajr',
-          azanSoundEnabled: user.autoPlayAzan !== false,
+          azanSoundEnabled,
+          fajr_sound_enabled: user.appSounds?.fajrAzan?.enabled !== false && azanSoundEnabled,
+          iqama_enabled: user.iqamaEnabled !== false && user.iqamaSoundEnabled !== false,
+          iqama_voice: user.iqamaVoice || 'iqama_1',
+          pre_prayer_minutes: user.prePrayerReminderMinutes || 15,
+          offset_fajr: adj.fajr ?? 0,
+          offset_sunrise: adj.sunrise ?? 0,
+          offset_duha: adj.duha ?? 0,
+          offset_dhuhr: adj.dhuhr ?? 0,
+          offset_asr: adj.asr ?? 0,
+          offset_maghrib: adj.maghrib ?? 0,
+          offset_isha: adj.isha ?? 0,
+          iqama_intervals: user.iqamaIntervals || { fajr: 15, dhuhr: 15, asr: 15, maghrib: 7, isha: 15 },
+          prayer_configs: prayerConfigsMap,
           pre_prayer_alert_enabled: reminderSettings.prePrayerAlert?.enabled !== false,
           salawat_enabled: reminderSettings.salawat.enabled,
           salawat_auto_after_fajr_iqama: reminderSettings.salawat.autoAfterFajrIqama !== false,

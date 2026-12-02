@@ -9,7 +9,7 @@ on:
 
 jobs:
   verify:
-    name: Verify Android & Wear OS Unit Tests, Lint & Debug APKs
+    name: Verify Android Unit Tests, Lint & Debug APK
     runs-on: ubuntu-latest
 
     steps:
@@ -71,7 +71,7 @@ jobs:
         run: |
           chmod +x gradlew android/gradlew
 
-      - name: Run Unit Tests, Strict Lint & Build Debug APKs (:app + :wear with HTTP 429 Retry)
+      - name: Run Unit Tests, Strict Lint & Build Debug APK (:app with HTTP 429 Retry)
         working-directory: android
         run: |
           MAX_ATTEMPTS=4
@@ -84,7 +84,7 @@ jobs:
             if [ "$ATTEMPT" -gt 1 ]; then
               EXTRA_FLAGS="--refresh-dependencies"
             fi
-            if ./gradlew :app:testDebugUnitTest :wear:testDebugUnitTest lint :app:assembleDebug :wear:assembleDebug --stacktrace $EXTRA_FLAGS \
+            if ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace $EXTRA_FLAGS \
               -Dorg.gradle.internal.repository.max.retries=6 \
               -Dorg.gradle.internal.repository.initial.backoff=2000; then
               SUCCESS=true
@@ -103,35 +103,30 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Debug APKs Alignment & Signature
+      - name: Verify Debug APK Alignment & Signature
         run: |
           APP_DEBUG_APK=$(find android/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
-          WEAR_DEBUG_APK=$(find android/wear/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
-          for APK in "$APP_DEBUG_APK" "$WEAR_DEBUG_APK"; do
-            if [ -z "$APK" ] || [ ! -s "$APK" ]; then
-              echo "Error: Debug APK was not generated."
-              exit 1
-            fi
-            ls -lh "$APK"
-            "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APK" >/tmp/badging-ci.log || {
-              cat /tmp/badging-ci.log
-              exit 1
-            }
-            head -n 5 /tmp/badging-ci.log
-            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$APK" >/tmp/zipalign-ci.log || {
-              tail -n 25 /tmp/zipalign-ci.log
-              exit 1
-            }
-            tail -n 5 /tmp/zipalign-ci.log
-            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
-          done
+          if [ -z "$APP_DEBUG_APK" ] || [ ! -s "$APP_DEBUG_APK" ]; then
+            echo "Error: Debug APK was not generated."
+            exit 1
+          fi
+          ls -lh "$APP_DEBUG_APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APP_DEBUG_APK" >/tmp/badging-ci.log || {
+            cat /tmp/badging-ci.log
+            exit 1
+          }
+          head -n 5 /tmp/badging-ci.log
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$APP_DEBUG_APK" >/tmp/zipalign-ci.log || {
+            tail -n 25 /tmp/zipalign-ci.log
+            exit 1
+          }
+          tail -n 5 /tmp/zipalign-ci.log
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APP_DEBUG_APK"
 
-      - name: Upload CI Debug APKs
+      - name: Upload CI Debug APK
         uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: AlMoazen-CI-Debug-APKs
-          path: |
-            android/app/build/outputs/apk/debug/*.apk
-            android/wear/build/outputs/apk/debug/*.apk
+          name: AlMoazen-CI-Debug-APK
+          path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

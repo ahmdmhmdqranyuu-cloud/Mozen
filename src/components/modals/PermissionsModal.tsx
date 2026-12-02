@@ -10,7 +10,6 @@ import {
   Settings,
   MapPin,
   Bell,
-  Layers,
   Activity,
   BatteryCharging,
 } from 'lucide-react';
@@ -69,12 +68,10 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   focusedPermissionKey = null,
 }) => {
   const [locationGranted, setLocationGranted] = useState(false);
-  const [overlayGranted, setOverlayGranted] = useState(false);
   const [backgroundGranted, setBackgroundGranted] = useState(false);
   const [batteryGranted, setBatteryGranted] = useState(false);
   const [notificationsGranted, setNotificationsGranted] = useState(false);
   const [exactAlarmGranted, setExactAlarmGranted] = useState(false);
-  const [lockScreenGranted, setLockScreenGranted] = useState(false);
 
   const [locationResultMsg, setLocationResultMsg] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
@@ -88,12 +85,10 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   const refreshStates = useCallback(async () => {
     const status = await verifyAllPermissionsStatus();
     setLocationGranted(status.location);
-    setOverlayGranted(status.overlay);
     setBackgroundGranted(status.background);
     setBatteryGranted(status.battery);
     setNotificationsGranted(status.notifications);
     setExactAlarmGranted(status.exact_alarm);
-    setLockScreenGranted(status.lock_screen);
     setLastCheckTime(
       new Date().toLocaleTimeString('ar-EG', {
         hour: '2-digit',
@@ -204,25 +199,11 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
       onExecute: () => executePermissionRequest('notifications'),
     },
     {
-      id: 'overlay',
-      title: 'إذن الظهور فوق التطبيقات الأخرى (SYSTEM_ALERT_WINDOW)',
-      subtitle: 'عرض نافذة الأذان العائمة وعداد الإقامة فوق أي تطبيق عند حلول الوقت',
-      whyNeeded:
-        'يتيح هذا الإذن للتطبيق إظهار نافذة الأذان العائمة وتنبيه الإقامة على الشاشة حتى أثناء استخدامك لتطبيقات أخرى على الهاتف مع إمكانية تحريكها وتصغيرها.',
-      isEssential: false,
-      enabled: overlayGranted,
-      icon: Layers,
-      actionLabel: overlayGranted
-        ? 'تم التفعيل ✓ • فتح إعدادات الظهور فوق التطبيقات'
-        : 'فتح صفحة «الظهور فوق التطبيقات» مباشرة',
-      onExecute: () => executePermissionRequest('overlay'),
-    },
-    {
       id: 'exact_alarm',
       title: 'إذن المنبهات الدقيقة (SCHEDULE_EXACT_ALARM)',
-      subtitle: 'جدولة الأذان والنافذة العائمة في الدقيقة والثانية الصحيحة لمواقيت الصلاة',
+      subtitle: 'جدولة الأذان والعداد التنازلي في الدقيقة والثانية الصحيحة لمواقيت الصلاة',
       whyNeeded:
-        'مطلوب في أنظمة أندرويد 12 فما فوق لضمان انطلاق الأذان والنافذة العائمة في وقت الصلاة الدقيق دون تأخير حتى عند إغلاق التطبيق.',
+        'مطلوب في أنظمة أندرويد 12 فما فوق لضمان انطلاق الأذان والإشعار في وقت الصلاة الدقيق دون تأخير حتى عند إغلاق التطبيق.',
       isEssential: true,
       enabled: exactAlarmGranted,
       icon: Activity,
@@ -230,20 +211,6 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
         ? 'تم التفعيل ✓ • فتح إعدادات المنبهات الدقيقة'
         : 'فتح صفحة «المنبهات الدقيقة» مباشرة',
       onExecute: () => executePermissionRequest('exact_alarm'),
-    },
-    {
-      id: 'lock_screen',
-      title: 'إذن الظهور على شاشة القفل وإضاءة الشاشة (Full Screen Intent)',
-      subtitle: 'عرض واجهة الأذان وعداد الإقامة وإضاءة الشاشة عند قفل الهاتف',
-      whyNeeded:
-        'يسمح بعرض واجهة الأذان التفاعلية وأزرار أذكار الصلاة والقرآن والقبلة وإضاءة الشاشة تلقائيًا عند دخول وقت الصلاة حتى لو كانت الشاشة مغلقة.',
-      isEssential: false,
-      enabled: lockScreenGranted,
-      icon: Sparkles,
-      actionLabel: lockScreenGranted
-        ? 'تم التفعيل ✓ • فتح إعدادات الظهور على شاشة القفل'
-        : 'فتح إعدادات «الظهور على شاشة القفل» مباشرة',
-      onExecute: () => executePermissionRequest('lock_screen'),
     },
     {
       id: 'battery',

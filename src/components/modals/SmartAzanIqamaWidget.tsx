@@ -21,7 +21,6 @@ import { soundService } from '../../utils/audioPlayer';
 import {
   getExtendedSetupSettings,
   saveExtendedSetupSettings,
-  getNativeAndroidBridge,
 } from '../../utils/androidPermissionsManager';
 
 export interface SmartAzanIqamaSession {
@@ -54,22 +53,12 @@ interface AndroidBridgeOngoingNotification {
     remainingSeconds: number
   ) => void;
   cancelOngoingIqamaNotification?: () => void;
-  showFloatingAzanOverlay?: (
-    prayerName: string,
-    cityName: string,
-    iqamaMinutes: number
-  ) => void;
-  hideFloatingAzanOverlay?: () => void;
 }
 
 export const SMART_WIDGET_ENABLED_KEY = 'moazen_smart_azan_iqama_widget_enabled_v1';
 
 export function isSmartAzanWidgetEnabled(): boolean {
   try {
-    const ext = getExtendedSetupSettings();
-    if (ext.floatingAzanWindowEnabled === false && ext.lockScreenAzanEnabled === false) {
-      return false;
-    }
     const val = localStorage.getItem(SMART_WIDGET_ENABLED_KEY);
     if (val === null) return true; // Enabled by default
     return val === 'true';
@@ -81,9 +70,6 @@ export function isSmartAzanWidgetEnabled(): boolean {
 export function setSmartAzanWidgetEnabled(enabled: boolean): void {
   try {
     localStorage.setItem(SMART_WIDGET_ENABLED_KEY, enabled ? 'true' : 'false');
-    saveExtendedSetupSettings({
-      floatingAzanWindowEnabled: enabled,
-    });
   } catch {
     // ignore
   }
@@ -107,11 +93,8 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
     return getExtendedSetupSettings().landscapeAzanScreenEnabled;
   });
 
-  // Floating Window Mode vs Full-Screen/Lock-Screen Mode
-  const [displayMode, setDisplayMode] = useState<'floating' | 'fullscreen'>(() => {
-    const ext = getExtendedSetupSettings();
-    return ext.floatingAzanWindowEnabled ? 'floating' : 'fullscreen';
-  });
+  // In-app Floating Card Mode vs In-app Fullscreen Mode
+  const [displayMode, setDisplayMode] = useState<'floating' | 'fullscreen'>('floating');
 
   // Draggable Floating Window Position
   const [dragPos, setDragPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -141,7 +124,7 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
       const ext = getExtendedSetupSettings();
       setAudioMutedByButton(false);
       setIsLandscapeLayout(ext.landscapeAzanScreenEnabled);
-      setDisplayMode(ext.floatingAzanWindowEnabled ? 'floating' : 'fullscreen');
+      setDisplayMode('floating');
       setDragPos({ x: 0, y: 0 });
       lastNotificationMinuteRef.current = -1;
 
@@ -168,20 +151,6 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
         }
       }
 
-      // Notify native Android SYSTEM_ALERT_WINDOW service if running inside APK
-      const bridge = getNativeAndroidBridge();
-      if (ext.floatingAzanWindowEnabled && bridge?.showFloatingAzanOverlay) {
-        try {
-          bridge.showFloatingAzanOverlay(
-            session.prayerName,
-            session.cityName,
-            session.iqamaDurationMinutes
-          );
-        } catch {
-          // ignore
-        }
-      }
-
       return () => {
         if (wakeGlowTimer) clearTimeout(wakeGlowTimer);
         if (wakeLockSentinel?.release) {
@@ -191,7 +160,6 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
     } else {
       const bridge = getAndroidBridge();
       bridge?.cancelOngoingIqamaNotification?.();
-      bridge?.hideFloatingAzanOverlay?.();
     }
 
     return () => {
@@ -473,7 +441,6 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
               soundService.stopAudio();
               const bridge = getAndroidBridge();
               bridge?.cancelOngoingIqamaNotification?.();
-              bridge?.hideFloatingAzanOverlay?.();
               onDismissSession();
             }}
             className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white/80 cursor-pointer"
@@ -487,7 +454,7 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
   }
 
   // ============================================================================
-  // 2. DRAGGABLE FLOATING AZAN WINDOW (نافذة الأذان العائمة فوق التطبيقات)
+  // 2. DRAGGABLE IN-APP AZAN WINDOW (نافذة الأذان الذكية داخل التطبيق)
   // ============================================================================
   if (displayMode === 'floating') {
     return (
@@ -526,7 +493,6 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
                 soundService.stopAudio();
                 const bridge = getAndroidBridge();
                 bridge?.cancelOngoingIqamaNotification?.();
-                bridge?.hideFloatingAzanOverlay?.();
                 onDismissSession();
               }}
               className="w-8 h-8 rounded-full bg-white/15 hover:bg-rose-600/80 border border-white/25 flex items-center justify-center text-white transition-colors cursor-pointer"
@@ -538,7 +504,7 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
             {/* Drag Handle Indicator */}
             <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 border border-amber-300/30 text-[10px] font-bold text-amber-200">
               <Move className="w-3 h-3 text-amber-300" />
-              <span>نافذة الأذان العائمة • اسحب للتحريك</span>
+              <span>نافذة الأذان الذكية • اسحب للتحريك</span>
             </div>
 
             {/* Minimize & Fullscreen Buttons */}
@@ -547,7 +513,7 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
                 type="button"
                 onClick={() => setDisplayMode('fullscreen')}
                 className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 flex items-center justify-center text-amber-200 transition-colors cursor-pointer"
-                title="تكبير لشاشة القفل وملء الشاشة"
+                title="عرض ملء الشاشة داخل التطبيق"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
               </button>
@@ -704,7 +670,7 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
   }
 
   // ============================================================================
-  // 3. FULL-SCREEN / LOCK-SCREEN AZAN & IQAMA VIEW (الظهور على شاشة القفل وملء الشاشة)
+  // 3. IN-APP FULL-SCREEN AZAN & IQAMA VIEW (عرض ملء الشاشة داخل التطبيق)
   // ============================================================================
   return (
     <div
@@ -981,7 +947,6 @@ export const SmartAzanIqamaWidget: React.FC<SmartAzanIqamaWidgetProps> = ({
             soundService.stopAudio();
             const bridge = getAndroidBridge();
             bridge?.cancelOngoingIqamaNotification?.();
-            bridge?.hideFloatingAzanOverlay?.();
             onDismissSession();
           }}
           className="py-3 px-4 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white/85 text-xs font-bold cursor-pointer transition-all"

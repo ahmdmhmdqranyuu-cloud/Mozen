@@ -303,22 +303,11 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             String resolvedTitle = title != null && !title.isEmpty() ? title : "رفيق المسلم";
             String resolvedBody = body != null && !body.isEmpty() ? body : "حان موعد الصلاة والأذكار";
 
-            Intent targetIntent;
+            Intent targetIntent = new Intent(context, MainActivity.class);
             if (isPrayerOrIqama) {
-                targetIntent = new Intent(context, AzanAlertActivity.class);
-                targetIntent.putExtra("title", resolvedTitle);
-                targetIntent.putExtra("body", resolvedBody);
-                targetIntent.putExtra("cityName", cityName != null ? cityName : "");
-                targetIntent.putExtra("section", section);
-                targetIntent.putExtra("prayerName", prayerName != null ? prayerName : "");
-                targetIntent.putExtra("audioTrackId", audioTrackId != null ? audioTrackId : "makkah");
-                targetIntent.putExtra("volumePercent", volumePercent);
-                targetIntent.putExtra("autoStartAzanAudio", true);
-                targetIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
-            } else {
-                targetIntent = new Intent(context, MainActivity.class);
-                targetIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                targetIntent.putExtra("open_route", "prayer_times");
             }
+            targetIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
             PendingIntent pendingOpenIntent = PendingIntent.getActivity(
                     context,
@@ -338,16 +327,6 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
                     .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
                     .setAutoCancel(true)
                     .setContentIntent(pendingOpenIntent);
-
-            if (isPrayerOrIqama) {
-                boolean canFullScreen = true;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    canFullScreen = manager.canUseFullScreenIntent();
-                }
-                if (canFullScreen) {
-                    builder.setFullScreenIntent(pendingOpenIntent, true);
-                }
-            }
 
             manager.notify(notifId, builder.build());
         } catch (Exception ex) {

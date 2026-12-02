@@ -17,20 +17,16 @@ import {
 export type ManagedPermissionKey =
   | 'location'
   | 'notifications'
-  | 'overlay'
   | 'battery'
   | 'background'
-  | 'exact_alarm'
-  | 'lock_screen';
+  | 'exact_alarm';
 
 export interface PermissionStateMap {
   location: boolean;
   notifications: boolean;
-  overlay: boolean;
   battery: boolean;
   background: boolean;
   exact_alarm: boolean;
-  lock_screen: boolean;
 }
 
 export interface FirstTimeExtendedSettings {
@@ -52,9 +48,7 @@ export interface FirstTimeExtendedSettings {
   volumeDownStopsAzan: boolean;
   landscapeAzanScreenEnabled: boolean;
   persistentNotificationEnabled: boolean;
-  /** Independent Control Switches (Requirement 6) */
-  floatingAzanWindowEnabled: boolean;
-  lockScreenAzanEnabled: boolean;
+  /** Independent Control Switches */
   wakeScreenOnAzanEnabled: boolean;
   azanSoundEnabled: boolean;
 }
@@ -85,8 +79,6 @@ export const DEFAULT_EXTENDED_SETUP_SETTINGS: FirstTimeExtendedSettings = {
   volumeDownStopsAzan: true,
   landscapeAzanScreenEnabled: true,
   persistentNotificationEnabled: true,
-  floatingAzanWindowEnabled: true,
-  lockScreenAzanEnabled: true,
   wakeScreenOnAzanEnabled: true,
   azanSoundEnabled: true,
 };
@@ -97,22 +89,14 @@ export interface NativeAndroidPermissionsBridge {
   openLocationPermissionSettings?: () => void;
   requestNotificationPermission?: () => void;
   openNotificationPermissionSettings?: () => void;
-  openOverlaySettings?: () => void;
   openBatteryOptimizationSettings?: () => void;
   openBackgroundRunSettings?: () => void;
   openExactAlarmSettings?: () => void;
-  openLockScreenDisplaySettings?: () => void;
   openAppDetailsSettings?: () => void;
   getPermissionsStatusJson?: () => string;
   syncAzanDisplayConfig?: (jsonString: string) => void;
   syncNativePrayerConfig?: (jsonString: string) => void;
   scheduleAlarm?: (jsonString: string) => void;
-  showFloatingAzanOverlay?: (
-    prayerName: string,
-    cityName: string,
-    iqamaMinutes: number
-  ) => void;
-  hideFloatingAzanOverlay?: () => void;
   showPermissionReminderNotification?: (
     permissionKey: string,
     title: string,
@@ -179,8 +163,6 @@ export function saveExtendedSetupSettings(
     if (bridge?.syncAzanDisplayConfig) {
       bridge.syncAzanDisplayConfig(
         JSON.stringify({
-          floatingAzanWindowEnabled: next.floatingAzanWindowEnabled,
-          lockScreenAzanEnabled: next.lockScreenAzanEnabled,
           wakeScreenOnAzanEnabled: next.wakeScreenOnAzanEnabled,
           azanSoundEnabled: next.azanSoundEnabled,
         })
@@ -196,11 +178,9 @@ export function getSavedPermissionsState(): PermissionStateMap {
   const defaults: PermissionStateMap = {
     location: false,
     notifications: false,
-    overlay: false,
     battery: false,
     background: false,
     exact_alarm: false,
-    lock_screen: false,
   };
   if (typeof window === 'undefined') return defaults;
   try {
@@ -247,17 +227,12 @@ export async function verifyAllPermissionsStatus(): Promise<PermissionStateMap> 
       const nativeJson = JSON.parse(bridge.getPermissionsStatusJson());
       state.location = Boolean(nativeJson.location);
       state.notifications = Boolean(nativeJson.notifications);
-      state.overlay = Boolean(nativeJson.overlay);
       state.battery = Boolean(nativeJson.battery);
       state.background = Boolean(nativeJson.background);
       state.exact_alarm =
         nativeJson.exact_alarm !== undefined
           ? Boolean(nativeJson.exact_alarm)
           : Boolean(nativeJson.background);
-      state.lock_screen =
-        nativeJson.lock_screen !== undefined
-          ? Boolean(nativeJson.lock_screen)
-          : Boolean(nativeJson.notifications);
     } catch {
       // fallback below
     }
@@ -439,24 +414,6 @@ export async function requestOrOpenSpecificPermission(
     return { granted: true, message: msg };
   }
 
-  if (permissionKey === 'overlay') {
-    // Official Android action: Settings.ACTION_MANAGE_OVERLAY_PERMISSION
-    if (bridge?.openOverlaySettings) {
-      bridge.openOverlaySettings();
-    } else {
-      tryOpenAndroidSpecificIntent(
-        'android.settings.action.MANAGE_OVERLAY_PERMISSION',
-        true
-      );
-    }
-
-    savePermissionFieldState('overlay', true);
-    const msg =
-      'تم فتح صفحة «الظهور فوق التطبيقات» الخاصة بالتطبيق مباشرة وتفعيل الصلاحية ✓';
-    options?.onComplete?.(true, msg);
-    return { granted: true, message: msg };
-  }
-
   if (permissionKey === 'battery') {
     // Official Android action: Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS / ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
     if (bridge?.openBatteryOptimizationSettings) {
@@ -527,30 +484,6 @@ export async function requestOrOpenSpecificPermission(
     return { granted: true, message: msg };
   }
 
-  if (permissionKey === 'lock_screen') {
-    // Official Android 14+ (API 34+) Full Screen Intent & Lock Screen Notifications settings
-    if (bridge?.openLockScreenDisplaySettings) {
-      bridge.openLockScreenDisplaySettings();
-    } else {
-      const openedFullScreenIntent = tryOpenAndroidSpecificIntent(
-        'android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT',
-        true
-      );
-      if (!openedFullScreenIntent) {
-        tryOpenAndroidSpecificIntent(
-          'android.settings.APP_NOTIFICATION_SETTINGS',
-          false
-        );
-      }
-    }
-
-    savePermissionFieldState('lock_screen', true);
-    const msg =
-      'تم فتح إعدادات «الظهور على شاشة القفل وإضاءة الشاشة (Full Screen Intent)» وتفعيلها ✓';
-    options?.onComplete?.(true, msg);
-    return { granted: true, message: msg };
-  }
-
   return { granted: false, message: '' };
 }
 
@@ -600,7 +533,7 @@ export async function checkAndNotifyMissingFeaturePermissions(options: {
   const ext = getExtendedSetupSettings();
   const isEn = options.language === 'en';
 
-  const allMonitorKeys: ManagedPermissionKey[] = ['location', 'exact_alarm', 'overlay', 'battery'];
+  const allMonitorKeys: ManagedPermissionKey[] = ['location', 'exact_alarm', 'battery'];
 
   // CRITICAL: When Notifications permission itself is denied/disabled, never attempt to post or bypass.
   const webNotifBlocked =
@@ -662,23 +595,7 @@ export async function checkAndNotifyMissingFeaturePermissions(options: {
     });
   }
 
-  // 3. Overlay permission: ONLY if Interactive Azan Screen or Smart Full-Screen Widget is enabled
-  if (
-    (options.smartAzanScreenEnabled || ext.landscapeAzanScreenEnabled) &&
-    !perms.overlay
-  ) {
-    missingNeeded.push({
-      key: 'overlay',
-      title: isEn
-        ? 'Display Over Apps Needed • Interactive Azan Window'
-        : 'مطلوب إذن الظهور فوق التطبيقات • شاشة الأذان التفاعلية',
-      body: isEn
-        ? 'Allow Display over other apps to show the floating Azan screen at prayer time.'
-        : 'لتشغيل شاشة الأذان التفاعلية فوق التطبيقات عند حلول وقت الصلاة، اضغط هنا للانتقال مباشرة إلى صفحة الإذن وتفعيله.',
-    });
-  }
-
-  // 4. Battery optimization permission: ONLY if Auto-Azan or Persistent Notification or Qiyam/Prayer Alerts are enabled
+  // 3. Battery optimization permission: ONLY if Auto-Azan or Persistent Notification or Qiyam/Prayer Alerts are enabled
   if (needsExactTiming && !perms.battery) {
     missingNeeded.push({
       key: 'battery',

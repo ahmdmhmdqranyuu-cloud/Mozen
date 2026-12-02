@@ -26,7 +26,7 @@ import java.util.concurrent.Executors
 
 /**
  * Unified @JavascriptInterface bridge connecting the React PWA WebView to Android Native
- * capabilities: permissions, exact AlarmManager scheduling, background Audio/Overlay service,
+ * capabilities: permissions, exact AlarmManager scheduling, background Audio service,
  * persistent/ongoing notifications, Scoped Storage MediaStore saving, haptics, and diagnostics.
  *
  * Registered on WebView as "AndroidBridge", "Android", and "AndroidPrayerBridge".
@@ -79,13 +79,6 @@ class AndroidWebBridge(
     }
 
     @JavascriptInterface
-    fun openOverlaySettings() {
-        activity.runOnUiThread {
-            SystemPermissionHelper.openOverlaySettings(activity)
-        }
-    }
-
-    @JavascriptInterface
     fun openBatteryOptimizationSettings() {
         activity.runOnUiThread {
             SystemPermissionHelper.openBatteryOptimizationSettings(activity)
@@ -114,13 +107,6 @@ class AndroidWebBridge(
     }
 
     @JavascriptInterface
-    fun openLockScreenDisplaySettings() {
-        activity.runOnUiThread {
-            SystemPermissionHelper.openFullScreenIntentSettings(activity)
-        }
-    }
-
-    @JavascriptInterface
     fun openAppDetailsSettings() {
         activity.runOnUiThread {
             SystemPermissionHelper.openAppDetailsSettings(activity)
@@ -133,11 +119,9 @@ class AndroidWebBridge(
         return JSONObject().apply {
             put("location", status.locationGranted)
             put("notifications", status.notificationsGranted)
-            put("overlay", status.overlayGranted)
             put("battery", status.batteryUnrestricted)
             put("background", status.batteryUnrestricted)
             put("exact_alarm", status.exactAlarmsGranted)
-            put("lock_screen", status.fullScreenIntentGranted)
             put("microphone", status.microphoneGranted)
         }.toString()
     }
@@ -199,12 +183,6 @@ class AndroidWebBridge(
             if (o.has("respectSilentAndDnd")) {
                 prefs.respectSilentAndDnd = o.optBoolean("respectSilentAndDnd", true)
             }
-            if (o.has("floatingAzanWindowEnabled")) {
-                prefs.floatingAzanWindowEnabled = o.optBoolean("floatingAzanWindowEnabled", true)
-            }
-            if (o.has("lockScreenAzanEnabled")) {
-                prefs.lockScreenAzanEnabled = o.optBoolean("lockScreenAzanEnabled", true)
-            }
             if (o.has("wakeScreenOnAzanEnabled")) {
                 prefs.wakeScreenOnAzanEnabled = o.optBoolean("wakeScreenOnAzanEnabled", true)
             }
@@ -217,60 +195,6 @@ class AndroidWebBridge(
             if (o.has("onboardingCompleted")) {
                 prefs.onboardingCompleted = o.optBoolean("onboardingCompleted", true)
             }
-        } catch (_: Exception) {
-        }
-    }
-
-    @JavascriptInterface
-    fun showFloatingAzanOverlay(prayerName: String?, cityName: String?, iqamaMinutes: Int) {
-        dispatchOverlayOnlyServiceUpdate(
-            prayerName = prayerName ?: "الصلاة",
-            cityName = cityName ?: prefs.cityName,
-            iqamaMinutes = iqamaMinutes.coerceAtLeast(1)
-        )
-    }
-
-    @JavascriptInterface
-    fun showFloatingAzanOverlay(jsonPayload: String?) {
-        if (jsonPayload.isNullOrBlank()) return
-        try {
-            val o = JSONObject(jsonPayload)
-            val prayerName = o.optString("prayerName", "الصلاة")
-            val cityName = o.optString("cityName", prefs.cityName)
-            val iqamaMins = o.optInt("iqamaMinutes", o.optInt("iqamaDurationMinutes", 15))
-            dispatchOverlayOnlyServiceUpdate(prayerName, cityName, iqamaMins.coerceAtLeast(1))
-        } catch (_: Exception) {
-            dispatchOverlayOnlyServiceUpdate("الصلاة", prefs.cityName, 15)
-        }
-    }
-
-    private fun dispatchOverlayOnlyServiceUpdate(prayerName: String, cityName: String, iqamaMinutes: Int) {
-        if (!prefs.floatingAzanWindowEnabled) return
-        val intent = Intent(appContext, AzkarAudioService::class.java).apply {
-            action = AzkarAudioService.ACTION_UPDATE_OVERLAY_ONLY
-            putExtra("prayerName", prayerName)
-            putExtra("cityName", cityName)
-            putExtra("iqamaDurationMinutes", iqamaMinutes)
-            putExtra("title", "حان الآن موعد أذان $prayerName")
-            putExtra("body", "حسب التوقيت المحلي لمدينة $cityName")
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !AzkarAudioService.isPlayingNow) {
-                appContext.startForegroundService(intent)
-            } else {
-                appContext.startService(intent)
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    @JavascriptInterface
-    fun hideFloatingAzanOverlay() {
-        try {
-            val intent = Intent(appContext, AzkarAudioService::class.java).apply {
-                action = AzkarAudioService.ACTION_DISMISS_OVERLAY
-            }
-            appContext.startService(intent)
         } catch (_: Exception) {
         }
     }

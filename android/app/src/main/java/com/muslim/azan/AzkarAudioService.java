@@ -10,10 +10,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.content.res.AssetFileDescriptor;
-import android.graphics.Color;
-import android.graphics.PixelFormat;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -26,17 +22,7 @@ import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
-import android.provider.Settings;
-import android.app.AlarmManager;
 import android.util.Log;
-import android.util.TypedValue;
-import android.view.Gravity;
-import android.view.MotionEvent;
-import android.view.View;
-import android.view.WindowManager;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
@@ -55,8 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Standard Android Foreground Service:
  * - Plays Azan, Iqama, and Azkar audio safely in the background upon AlarmManager triggers or user tests.
- * - Renders a real WindowManager Floating Overlay above other apps when SYSTEM_ALERT_WINDOW is granted.
- * - Attaches a fullScreenIntent to AzanAlertActivity on prayer Azan alerts for locked screens.
+ * - Posts high-priority standard notifications routing directly into MainActivity.
  * - Broadcasts live playback/error status via ACTION_AUDIO_STATE_CHANGED for sound-test diagnostics.
  */
 public class AzkarAudioService extends Service implements MediaPlayer.OnCompletionListener, MediaPlayer.OnErrorListener {
@@ -67,9 +52,6 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     public static final String ACTION_STOP_AUDIO = "com.muslim.azan.ACTION_STOP_AUDIO";
     public static final String ACTION_MUTE_AUDIO_ONLY = "com.muslim.azan.ACTION_MUTE_AUDIO_ONLY";
-    public static final String ACTION_SHOW_OVERLAY_TEST = "com.muslim.azan.ACTION_SHOW_OVERLAY_TEST";
-    public static final String ACTION_UPDATE_OVERLAY_ONLY = "com.muslim.azan.ACTION_UPDATE_OVERLAY_ONLY";
-    public static final String ACTION_DISMISS_OVERLAY = "com.muslim.azan.ACTION_DISMISS_OVERLAY";
     public static final String ACTION_AUDIO_STATE_CHANGED = "com.muslim.azan.AUDIO_STATE_CHANGED";
 
     public static volatile boolean isPlayingNow = false;
@@ -144,13 +126,6 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
     private volatile String currentAudioTrackId = "";
     private float currentScalarVolume = 1.0f;
 
-    private WindowManager windowManager;
-    private View overlayView;
-    private WindowManager.LayoutParams overlayParams;
-    private boolean overlayExpanded = false;
-    private long overlayCountdownEndMs = 0L;
-    private String overlayPrayerLabel = "الأذان";
-    private boolean isOverlayOnlyTest = false;
     private boolean currentDuaAfterPrayerEnabled = false;
     private String currentPrayerName = "";
     private String currentPrayerKey = "";
@@ -164,31 +139,13 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             new Handler(Looper.getMainLooper());
 
     private final Runnable shortToneStopRunnable = this::handleShortToneTimeout;
-    private final Runnable autoDismissOverlayTestRunnable = this::handleAutoDismissOverlayTest;
     private final Runnable delayedFocusFallbackRunnable = this::handleDelayedFocusTimeout;
-
-    private final Runnable overlayTickerRunnable = new Runnable() {
-        @Override
-        public void run() {
-            updateOverlayCountdownViews();
-            if (overlayView != null) {
-                mainHandler.postDelayed(this, 1000L);
-            }
-        }
-    };
 
     private final AudioManager.OnAudioFocusChangeListener
             audioFocusChangeListener = this::handleAudioFocusChange;
 
     private void handleShortToneTimeout() {
         if (mediaPlayer != null) {
-            stopServiceCleanly();
-        }
-    }
-
-    private void handleAutoDismissOverlayTest() {
-        if (isOverlayOnlyTest && mediaPlayer == null) {
-            removeFloatingOverlaySync();
             stopServiceCleanly();
         }
     }
@@ -203,6 +160,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             if (!mediaPlayer.isPlaying()) {
                 mediaPlayer.start();
             }
+            Log.i(TAG, "PLAYBACK_STARTED: " + pendingResolvedFileName + " (delayedFocusFallback)");
             AlarmScheduleTracker.recordPipelineEvent(
                     this,
                     AlarmScheduleTracker.STAGE_PLAYBACK_STARTED,
@@ -255,6 +213,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                     if (!mediaPlayer.isPlaying()) {
                         mediaPlayer.start();
                     }
+                    Log.i(TAG, "PLAYBACK_STARTED: " + pendingResolvedFileName + " (focusGained)");
                     AlarmScheduleTracker.recordPipelineEvent(
                             this,
                             AlarmScheduleTracker.STAGE_PLAYBACK_STARTED,
@@ -332,7 +291,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         super.onCreate();
         createNotificationChannels();
 
-        Notification initialNotification = buildNotification("رفيق المسلم", "جاري تشغيل تنبيه الأذان والأذكار...", "", "");
+        Notification initialNotification = buildNotification("رفيق المسلم", "جاري تشغيل تنبيه الأذان والأذكار...", "");
         startForegroundCompat(initialNotification);
 
         PowerManager powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -343,7 +302,6 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         }
 
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
     }
 
     private void startForegroundCompat(Notification notification) {
@@ -389,66 +347,18 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             return START_NOT_STICKY;
         }
 
-        if (ACTION_DISMISS_OVERLAY.equals(action)) {
-            removeFloatingOverlay();
-            if ((isOverlayOnlyTest || !isPlayingNow) && mediaPlayer == null) {
-                stopServiceCleanly();
-            }
-            return START_NOT_STICKY;
-        }
-
-        if (ACTION_UPDATE_OVERLAY_ONLY.equals(action)) {
-            String prayerNameArg = intent.getStringExtra("prayerName");
-            String cityNameArg = intent.getStringExtra("cityName");
-            int iqamaMinsArg = intent.getIntExtra("iqamaDurationMinutes", 15);
-            String titleArg = intent.getStringExtra("title");
-            String bodyArg = intent.getStringExtra("body");
-
-            if (prayerNameArg != null && !prayerNameArg.isEmpty()) {
-                overlayPrayerLabel = prayerNameArg;
-            }
-            overlayCountdownEndMs = System.currentTimeMillis() + Math.max(1, iqamaMinsArg) * 60_000L;
-
-            String resolvedTitle = (titleArg != null && !titleArg.isEmpty())
-                    ? titleArg
-                    : ("حان الآن موعد أذان " + overlayPrayerLabel);
-            String resolvedBody = (bodyArg != null && !bodyArg.isEmpty())
-                    ? bodyArg
-                    : ((cityNameArg != null && !cityNameArg.isEmpty())
-                        ? ("حسب التوقيت المحلي لمدينة " + cityNameArg)
-                        : "«أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ»");
-
-            if (!isPlayingNow && mediaPlayer == null) {
-                Notification overlayNotif = buildNotification(resolvedTitle, resolvedBody, "prayer_azan", cityNameArg);
-                startForegroundCompat(overlayNotif);
-            }
-            showFloatingOverlay(resolvedTitle, resolvedBody, false);
-            return START_NOT_STICKY;
-        }
-
-        if (ACTION_SHOW_OVERLAY_TEST.equals(action)) {
-            isOverlayOnlyTest = true;
-            String title = intent.getStringExtra("title");
-            String body = intent.getStringExtra("body");
-            if (title == null || title.isEmpty()) title = "تجربة الظهور فوق التطبيقات";
-            if (body == null || body.isEmpty()) body = "النافذة العائمة للأذان تعمل بنجاح فوق التطبيقات الأخرى.";
-
-            Notification testNotif = buildNotification(title, body, "overlay_test", "");
-            startForegroundCompat(testNotif);
-            showFloatingOverlay(title, body, true);
-            mainHandler.removeCallbacks(autoDismissOverlayTestRunnable);
-            mainHandler.postDelayed(autoDismissOverlayTestRunnable, 20_000L);
-            return START_NOT_STICKY;
-        }
-
-        isOverlayOnlyTest = false;
-        mainHandler.removeCallbacks(autoDismissOverlayTestRunnable);
         mainHandler.removeCallbacks(shortToneStopRunnable);
         ensureWakeLockHeld();
 
         String section = intent.getStringExtra("section");
         boolean isTestAlarm = intent.getBooleanExtra("isTestAlarm", false);
         String pKeyExtra = intent.getStringExtra("prayerKey");
+        String trackPreview = intent.getStringExtra("audioTrackId");
+
+        Log.i(TAG, "SERVICE_STARTED: section=" + (section != null ? section : "unknown")
+                + ", prayer=" + (pKeyExtra != null ? pKeyExtra : "")
+                + ", track=" + (trackPreview != null ? trackPreview : "")
+                + ", isTest=" + isTestAlarm);
 
         AlarmScheduleTracker.recordPipelineEvent(
                 this,
@@ -498,8 +408,6 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
         currentDuaAfterPrayerEnabled = duaAfterPrayerEnabled && ("prayer_azan".equals(section) || "iqama".equals(section));
         currentPrayerName = prayerName != null ? prayerName : "";
-        overlayPrayerLabel = (prayerName != null && !prayerName.isEmpty()) ? prayerName : "الصلاة";
-        overlayCountdownEndMs = System.currentTimeMillis() + Math.max(1, iqamaDurationMinutes) * 60_000L;
 
         if (title == null || title.isEmpty()) {
             if ("prayer_azan".equals(section) && prayerName != null) {
@@ -549,25 +457,24 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
         boolean modePlaysSound = !"silent".equals(alertMode) && !"vibrate_only".equals(alertMode);
         String incomingPrayerKey = intent.getStringExtra("prayerKey");
-        boolean hasExplicitEnabledPerPrayer = false;
+        Boolean perPrayerSoundOverride = null;
         if (incomingPrayerKey != null && !incomingPrayerKey.isEmpty()) {
             String cfgRaw = prefs.getString("prayer_config_" + incomingPrayerKey, null);
             if (cfgRaw != null && !cfgRaw.isEmpty()) {
                 try {
                     org.json.JSONObject cfgObj = new org.json.JSONObject(cfgRaw);
-                    hasExplicitEnabledPerPrayer = cfgObj.optBoolean(
-                            "soundEnabled",
-                            "fajr".equals(incomingPrayerKey) ? fajrSoundEnabled : azanSoundEnabled
-                    );
+                    if (cfgObj.has("soundEnabled")) {
+                        perPrayerSoundOverride = cfgObj.optBoolean("soundEnabled");
+                    }
                 } catch (Exception ignored) {}
             }
         }
         boolean sectionGlobalAllowed = true;
         if ("prayer_azan".equals(section)) {
-            if ("fajr".equals(incomingPrayerKey)) {
-                sectionGlobalAllowed = fajrSoundEnabled || hasExplicitEnabledPerPrayer;
+            if (perPrayerSoundOverride != null) {
+                sectionGlobalAllowed = perPrayerSoundOverride.booleanValue();
             } else {
-                sectionGlobalAllowed = azanSoundEnabled || hasExplicitEnabledPerPrayer;
+                sectionGlobalAllowed = "fajr".equals(incomingPrayerKey) ? fajrSoundEnabled : azanSoundEnabled;
             }
         } else if ("morningAzkar".equals(section) || "eveningAzkar".equals(section)) {
             sectionGlobalAllowed = azkarSoundEnabled;
@@ -579,17 +486,13 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         // Explicit user sound tests ALWAYS play even when a scheduled mute switch is off
         boolean suppressedByDevicePolicy = shouldSuppressAudioForDeviceSilentOrDnd(section, isTestAlarm);
         boolean shouldPlayAudio = isTestAlarm || (autoPlay && modePlaysSound && sectionGlobalAllowed && !suppressedByDevicePolicy);
-        boolean floatingAllowed = isTestAlarm || prefs.getBoolean("floating_azan_window_enabled", true);
 
         if (shouldPlayAudio) {
-            Notification notification = buildNotification(title, body, section, cityName);
+            Notification notification = buildNotification(title, body, section);
             startForegroundCompat(notification);
             NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) {
                 manager.notify(NOTIFICATION_ID, notification);
-            }
-            if (floatingAllowed && ("prayer_azan".equals(section) || "prePrayerAlert".equals(section) || "iftar".equals(section) || "iqama".equals(section))) {
-                showFloatingOverlay(title, body, false);
             }
             playAudioSafely(audioTrackId, section, title, body, volumePercent, "short_tone".equals(alertMode));
         } else {
@@ -704,336 +607,6 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         } catch (Exception ignored) {}
     }
 
-    private void showFloatingOverlay(String title, String body, boolean overlayTestMode) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-            Log.d(TAG, "SYSTEM_ALERT_WINDOW not granted; skipping floating overlay");
-            return;
-        }
-        mainHandler.post(() -> showFloatingOverlayOnMain(title, body, overlayTestMode));
-    }
-
-    private TextView bubbleTickerView;
-    private TextView expandedTickerView;
-
-    private String formatRemainingIqama() {
-        long diffMs = Math.max(0L, overlayCountdownEndMs - System.currentTimeMillis());
-        long totalSec = diffMs / 1000L;
-        long mins = totalSec / 60L;
-        long secs = totalSec % 60L;
-        return String.format(java.util.Locale.US, "%02d:%02d", mins, secs);
-    }
-
-    private void updateOverlayCountdownViews() {
-        String ticker = formatRemainingIqama();
-        if (bubbleTickerView != null) {
-            bubbleTickerView.setText(overlayPrayerLabel + " • " + ticker);
-        }
-        if (expandedTickerView != null) {
-            expandedTickerView.setText("متبقي للإقامة: " + ticker);
-        }
-    }
-
-    private void showFloatingOverlayOnMain(String title, String body, boolean overlayTestMode) {
-        if (windowManager == null) return;
-        removeFloatingOverlaySync();
-
-        try {
-            // Starts collapsed as a draggable floating bubble outside the app on the phone screen
-            overlayExpanded = overlayTestMode;
-
-            FrameLayout root = new FrameLayout(this);
-            root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-
-            // 1. Collapsed Draggable Bubble
-            LinearLayout bubble = new LinearLayout(this);
-            bubble.setOrientation(LinearLayout.HORIZONTAL);
-            bubble.setGravity(Gravity.CENTER_VERTICAL);
-            bubble.setPadding(dp(12), dp(8), dp(12), dp(8));
-
-            GradientDrawable bubbleBg = new GradientDrawable();
-            bubbleBg.setColor(Color.parseColor("#F5F7F4E8"));
-            bubbleBg.setCornerRadius(dp(99));
-            bubbleBg.setStroke(dp(2), Color.parseColor("#C5A059"));
-            bubble.setBackground(bubbleBg);
-            bubble.setElevation(dp(10));
-
-            TextView badgeDot = new TextView(this);
-            badgeDot.setText("🕌");
-            badgeDot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-            badgeDot.setGravity(Gravity.CENTER);
-            GradientDrawable dotBg = new GradientDrawable();
-            dotBg.setShape(GradientDrawable.OVAL);
-            dotBg.setColor(Color.parseColor("#104B40"));
-            badgeDot.setBackground(dotBg);
-            LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(30), dp(30));
-            dotLp.setMarginEnd(dp(8));
-            bubble.addView(badgeDot, dotLp);
-
-            LinearLayout bubbleTextCol = new LinearLayout(this);
-            bubbleTextCol.setOrientation(LinearLayout.VERTICAL);
-
-            TextView bubbleBrand = new TextView(this);
-            bubbleBrand.setText("رفيق المسلم • اضغط للفتح");
-            bubbleBrand.setTextColor(Color.parseColor("#104B40"));
-            bubbleBrand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            bubbleBrand.setTypeface(null, Typeface.BOLD);
-            bubbleTextCol.addView(bubbleBrand);
-
-            TextView bTicker = new TextView(this);
-            bTicker.setTextColor(Color.parseColor("#9A7732"));
-            bTicker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            bTicker.setTypeface(null, Typeface.BOLD);
-            bubbleTickerView = bTicker;
-            bubbleTextCol.addView(bTicker);
-            bubble.addView(bubbleTextCol);
-
-            // 2. Expanded Creamy-Ivory & Gold Floating Azan Card
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-            card.setPadding(dp(16), dp(14), dp(16), dp(14));
-
-            GradientDrawable cardBg = new GradientDrawable();
-            cardBg.setColor(Color.parseColor("#F8F7F4E8"));
-            cardBg.setCornerRadius(dp(20));
-            cardBg.setStroke(dp(2), Color.parseColor("#C5A059"));
-            card.setBackground(cardBg);
-            card.setElevation(dp(12));
-
-            LinearLayout headerRow = new LinearLayout(this);
-            headerRow.setOrientation(LinearLayout.HORIZONTAL);
-            headerRow.setGravity(Gravity.CENTER_VERTICAL);
-
-            TextView badgeView = new TextView(this);
-            badgeView.setText("🕌 رفيق المسلم");
-            badgeView.setTextColor(Color.parseColor("#9A7732"));
-            badgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            badgeView.setTypeface(null, Typeface.BOLD);
-            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-            );
-            headerRow.addView(badgeView, badgeLp);
-
-            TextView expTicker = new TextView(this);
-            expTicker.setTextColor(Color.parseColor("#104B40"));
-            expTicker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            expTicker.setTypeface(null, Typeface.BOLD);
-            expandedTickerView = expTicker;
-            headerRow.addView(expTicker);
-            card.addView(headerRow);
-
-            TextView titleView = new TextView(this);
-            titleView.setText(title);
-            titleView.setTextColor(Color.parseColor("#104B40"));
-            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-            titleView.setTypeface(null, Typeface.BOLD);
-            titleView.setPadding(0, dp(4), 0, dp(3));
-            card.addView(titleView);
-
-            TextView bodyView = new TextView(this);
-            bodyView.setText(body);
-            bodyView.setTextColor(Color.parseColor("#4B5B58"));
-            bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            bodyView.setPadding(0, 0, 0, dp(12));
-            card.addView(bodyView);
-
-            LinearLayout actionsRow = new LinearLayout(this);
-            actionsRow.setOrientation(LinearLayout.HORIZONTAL);
-            actionsRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-
-            TextView primaryBtn = createOverlayButton(
-                    overlayTestMode ? "إغلاق التجربة" : "إيقاف الأذان",
-                    "#104B40",
-                    "#FFFFFF",
-                    v -> {
-                        if (overlayTestMode) {
-                            removeFloatingOverlaySync();
-                            stopServiceCleanly();
-                        } else {
-                            stopServiceCleanly();
-                        }
-                    }
-            );
-            LinearLayout.LayoutParams primaryLp = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-            );
-            primaryLp.setMarginEnd(dp(6));
-            actionsRow.addView(primaryBtn, primaryLp);
-
-            TextView minBtn = createOverlayButton(
-                    "تصغير لفقاعة",
-                    "#C5A059",
-                    "#172A28",
-                    v -> {
-                        overlayExpanded = false;
-                        bubble.setVisibility(View.VISIBLE);
-                        card.setVisibility(View.GONE);
-                        if (overlayParams != null && windowManager != null && overlayView != null) {
-                            overlayParams.width = WindowManager.LayoutParams.WRAP_CONTENT;
-                            try {
-                                windowManager.updateViewLayout(overlayView, overlayParams);
-                            } catch (Exception ignored) {}
-                        }
-                    }
-            );
-            LinearLayout.LayoutParams minLp = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f
-            );
-            minLp.setMarginEnd(dp(6));
-            actionsRow.addView(minBtn, minLp);
-
-            TextView hideBtn = createOverlayButton(
-                    "إخفاء",
-                    "#E6ECD6",
-                    "#172A28",
-                    v -> removeFloatingOverlaySync()
-            );
-            LinearLayout.LayoutParams hideLp = new LinearLayout.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            );
-            actionsRow.addView(hideBtn, hideLp);
-
-            card.addView(actionsRow);
-
-            int screenWidth = getResources().getDisplayMetrics().widthPixels;
-            int cardWidth = (int) (screenWidth * 0.90f);
-
-            card.setLayoutParams(new FrameLayout.LayoutParams(cardWidth, FrameLayout.LayoutParams.WRAP_CONTENT));
-            bubble.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
-
-            bubble.setVisibility(overlayExpanded ? View.GONE : View.VISIBLE);
-            card.setVisibility(overlayExpanded ? View.VISIBLE : View.GONE);
-
-            root.addView(bubble);
-            root.addView(card);
-
-            int overlayType = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                    : WindowManager.LayoutParams.TYPE_PHONE;
-
-            @SuppressWarnings("deprecation")
-            int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                    | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                    | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON;
-
-            WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                    overlayExpanded ? cardWidth : WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    overlayType,
-                    flags,
-                    PixelFormat.TRANSLUCENT
-            );
-            params.gravity = Gravity.TOP | Gravity.END;
-            params.x = dp(14);
-            params.y = dp(90);
-            overlayParams = params;
-
-            // Draggable touch listener + tap-to-expand on the floating bubble
-            final float[] touchDownRaw = new float[2];
-            final int[] startParamsXY = new int[2];
-            final boolean[] movedSignificantly = new boolean[1];
-            View.OnTouchListener dragListener = (v, event) -> {
-                if (overlayParams == null || windowManager == null) return false;
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        touchDownRaw[0] = event.getRawX();
-                        touchDownRaw[1] = event.getRawY();
-                        startParamsXY[0] = overlayParams.x;
-                        startParamsXY[1] = overlayParams.y;
-                        movedSignificantly[0] = false;
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        float dx = event.getRawX() - touchDownRaw[0];
-                        float dy = event.getRawY() - touchDownRaw[1];
-                        if (Math.hypot(dx, dy) > dp(8)) {
-                            movedSignificantly[0] = true;
-                        }
-                        // Gravity.END means positive x moves leftward from right edge
-                        overlayParams.x = Math.max(0, startParamsXY[0] - Math.round(dx));
-                        overlayParams.y = Math.max(0, startParamsXY[1] + Math.round(dy));
-                        try {
-                            windowManager.updateViewLayout(root, overlayParams);
-                        } catch (Exception ignored) {}
-                        return true;
-                    case MotionEvent.ACTION_UP:
-                        if (!movedSignificantly[0] && !overlayExpanded) {
-                            overlayExpanded = true;
-                            bubble.setVisibility(View.GONE);
-                            card.setVisibility(View.VISIBLE);
-                            overlayParams.width = cardWidth;
-                            overlayParams.x = Math.max(dp(12), (screenWidth - cardWidth) / 2);
-                            try {
-                                windowManager.updateViewLayout(root, overlayParams);
-                            } catch (Exception ignored) {}
-                        }
-                        return true;
-                    default:
-                        return false;
-                }
-            };
-            bubble.setOnTouchListener(dragListener);
-            headerRow.setOnTouchListener(dragListener);
-
-            updateOverlayCountdownViews();
-            windowManager.addView(root, params);
-            overlayView = root;
-            mainHandler.removeCallbacks(overlayTickerRunnable);
-            mainHandler.postDelayed(overlayTickerRunnable, 1000L);
-            Log.d(TAG, "Draggable Floating Azan bubble displayed above apps");
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to display floating overlay", e);
-        }
-    }
-
-    private TextView createOverlayButton(String label, String bgHex, String textHex, View.OnClickListener listener) {
-        TextView btn = new TextView(this);
-        btn.setText(label);
-        btn.setTextColor(Color.parseColor(textHex));
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        btn.setTypeface(null, Typeface.BOLD);
-        btn.setGravity(Gravity.CENTER);
-        btn.setPadding(dp(10), dp(9), dp(10), dp(9));
-
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setColor(Color.parseColor(bgHex));
-        btnBg.setCornerRadius(dp(10));
-        btn.setBackground(btnBg);
-        btn.setClickable(true);
-        btn.setFocusable(true);
-        btn.setOnClickListener(listener);
-        return btn;
-    }
-
-    private int dp(int value) {
-        return Math.round(TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP,
-                value,
-                getResources().getDisplayMetrics()
-        ));
-    }
-
-    private void removeFloatingOverlay() {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            removeFloatingOverlaySync();
-        } else {
-            mainHandler.post(this::removeFloatingOverlaySync);
-        }
-    }
-
-    private void removeFloatingOverlaySync() {
-        mainHandler.removeCallbacks(overlayTickerRunnable);
-        if (overlayView != null && windowManager != null) {
-            try {
-                windowManager.removeView(overlayView);
-            } catch (Exception ignored) {}
-            overlayView = null;
-        }
-        overlayParams = null;
-        bubbleTickerView = null;
-        expandedTickerView = null;
-    }
-
     private void playAudioSafely(String audioTrackId, String section, String title, String body, int volumePercent, boolean shortToneMode) {
         stopAudioAndCleanUp();
         try {
@@ -1044,7 +617,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         String[] resolutionWarn = new String[1];
         String resolvedFileName = resolveVerifiedAudioFileName(audioTrackId, section, usedFallbackFlag, resolutionWarn);
         if (resolvedFileName == null) {
-            Log.w(TAG, "No audio file resolved for track: " + audioTrackId);
+            Log.e(TAG, "PLAYBACK_FAILED: No audio file resolved for track=" + audioTrackId);
             String missingErr = "تعذر العثور على الملف الصوتي المحدد";
             AlarmScheduleTracker.saveAudioDiagnostic(
                     this,
@@ -1058,6 +631,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             finishWithVisualFallback(title, body, section);
             return;
         }
+        Log.i(TAG, "AUDIO_FILE_RESOLVED: " + resolvedFileName + " (requested=" + audioTrackId + ", fallback=" + usedFallbackFlag[0] + ")");
 
         String volumeWarning = null;
         if (audioManager != null && audioManager.getStreamVolume(AudioManager.STREAM_ALARM) == 0) {
@@ -1068,11 +642,14 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         }
 
         int focusResult = requestAudioFocusResult();
+        if (focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            Log.i(TAG, "AUDIO_FOCUS_GRANTED: section=" + section);
+        }
         String focusWarning = null;
         if (focusResult == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
             focusWarning = "لم يُمنح التركيز الصوتي من النظام — جارٍ التشغيل بصيغة تنبيه منبه (USAGE_ALARM)";
             if (AzanAudioPolicy.shouldAbortOnFocusDenied(section, focusResult)) {
-                Log.w(TAG, "Audio focus denied and policy aborted non-critical track");
+                Log.e(TAG, "PLAYBACK_FAILED: Audio focus denied and policy aborted track for section=" + section);
                 AlarmScheduleTracker.saveAudioDiagnostic(
                         this,
                         new AlarmScheduleTracker.AudioPlaybackDiagnostic(
@@ -1107,17 +684,18 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             mediaPlayer.setVolume(scalarVol, scalarVol);
 
             boolean assetLoaded = false;
-            try {
-                AssetFileDescriptor afd = getAssets().openFd("audio/" + resolvedFileName);
-                mediaPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-                afd.close();
-                assetLoaded = true;
-            } catch (Exception ex) {
+            String[] assetPaths = {
+                    "audio/" + resolvedFileName,
+                    resolvedFileName,
+                    "webapp/audio/" + resolvedFileName
+            };
+            for (String candidatePath : assetPaths) {
                 try {
-                    AssetFileDescriptor afd = getAssets().openFd(resolvedFileName);
+                    AssetFileDescriptor afd = getAssets().openFd(candidatePath);
                     mediaPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
                     afd.close();
                     assetLoaded = true;
+                    break;
                 } catch (Exception ignored) {}
             }
 
@@ -1125,11 +703,10 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 InputStream is = null;
                 FileOutputStream fos = null;
                 try {
-                    try {
-                        is = getAssets().open("audio/" + resolvedFileName);
-                    } catch (Exception e1) {
+                    for (String candidatePath : assetPaths) {
                         try {
-                            is = getAssets().open(resolvedFileName);
+                            is = getAssets().open(candidatePath);
+                            break;
                         } catch (Exception ignored) {}
                     }
 
@@ -1195,6 +772,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 } else {
                     pendingDelayedAudioFocusStart = false;
                     mediaPlayer.start();
+                    Log.i(TAG, "PLAYBACK_STARTED: " + resolvedFileName);
                     AlarmScheduleTracker.recordPipelineEvent(
                             this,
                             AlarmScheduleTracker.STAGE_PLAYBACK_STARTED,
@@ -1206,7 +784,6 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                     if (shortToneMode) {
                         mainHandler.postDelayed(shortToneStopRunnable, 12_000L);
                     }
-                    Log.d(TAG, "Audio started playing successfully: " + resolvedFileName);
                     publishAudioState(true, title + " (" + resolvedFileName + ")", volumeWarning);
                     AlarmScheduleTracker.saveAudioDiagnostic(
                             this,
@@ -1234,7 +811,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                     );
                 }
             } else {
-                Log.e(TAG, "Audio file not found: " + resolvedFileName);
+                Log.e(TAG, "PLAYBACK_FAILED: Audio file not found: " + resolvedFileName);
                 String notFoundErr = "لم يتم العثور على الملف الصوتي: " + resolvedFileName;
                 AlarmScheduleTracker.recordPipelineEvent(
                         this,
@@ -1257,7 +834,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             }
 
         } catch (Exception e) {
-            Log.e(TAG, "Failed playing audio file: " + resolvedFileName, e);
+            Log.e(TAG, "PLAYBACK_FAILED: Failed playing audio file: " + resolvedFileName, e);
             String playErr = "تعذر تشغيل الصوت: " + e.getMessage();
             AlarmScheduleTracker.recordPipelineEvent(
                     this,
@@ -1282,7 +859,6 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     private void finishWithVisualFallback(String title, String body, String section) {
         stopAudioAndCleanUp();
-        removeFloatingOverlay();
         postVisualOnlyNotification(title, body, section);
         releaseWakeLock();
         currentIsTestAlarm = false;
@@ -1292,13 +868,11 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     private void stopServiceCleanly() {
         mainHandler.removeCallbacksAndMessages(null);
-        isOverlayOnlyTest = false;
         currentSection = "";
         currentIsTestAlarm = false;
         currentAudioTrackId = "";
         pendingAudioQueue.clear();
         stopAudioAndCleanUp();
-        removeFloatingOverlay();
         releaseWakeLock();
         publishAudioState(false, "", null);
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
@@ -1307,16 +881,14 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     private boolean assetExistsInAudio(String fileName) {
         if (fileName == null || fileName.isEmpty()) return false;
-        try {
-            InputStream is = getAssets().open("audio/" + fileName);
-            is.close();
-            return true;
-        } catch (Exception ignored) {}
-        try {
-            InputStream is = getAssets().open(fileName);
-            is.close();
-            return true;
-        } catch (Exception ignored) {}
+        String[] candidates = {"audio/" + fileName, fileName, "webapp/audio/" + fileName};
+        for (String path : candidates) {
+            try {
+                InputStream is = getAssets().open(path);
+                is.close();
+                return true;
+            } catch (Exception ignored) {}
+        }
         return false;
     }
 
@@ -1385,9 +957,12 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         return AzanAudioPolicy.defaultFallbackForSection(section);
     }
 
-    private Notification buildNotification(String title, String body, String section, String cityName) {
+    private Notification buildNotification(String title, String body, String section) {
         Intent openAppIntent = new Intent(this, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if ("prayer_azan".equals(section) || "iqama".equals(section) || "prePrayerAlert".equals(section)) {
+            openAppIntent.putExtra("open_route", "prayer_times");
+        }
         PendingIntent pendingOpenIntent = PendingIntent.getActivity(
                 this,
                 0,
@@ -1404,7 +979,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_muslim_plus)
                 .setContentTitle(title)
                 .setContentText(body)
@@ -1414,31 +989,8 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 .setOngoing(true)
                 .setSilent(true)
                 .setContentIntent(pendingOpenIntent)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "إيقاف الصوت", pendingStopIntent);
-
-        if ("prayer_azan".equals(section)) {
-            boolean canFullScreen = true;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                canFullScreen = nm == null || nm.canUseFullScreenIntent();
-            }
-            if (canFullScreen) {
-                Intent alertIntent = new Intent(this, AzanAlertActivity.class);
-                alertIntent.putExtra("title", title);
-                alertIntent.putExtra("body", body);
-                alertIntent.putExtra("cityName", cityName != null ? cityName : "");
-                alertIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
-                PendingIntent fullScreenPi = PendingIntent.getActivity(
-                        this,
-                        4001,
-                        alertIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                );
-                builder.setFullScreenIntent(fullScreenPi, true);
-            }
-        }
-
-        return builder.build();
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "إيقاف الأذان", pendingStopIntent)
+                .build();
     }
 
     private void postVisualOnlyNotification(String title, String body, String section) {
@@ -1573,7 +1125,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     @Override
     public void onCompletion(MediaPlayer mp) {
-        Log.d(TAG, "Audio playback completed successfully");
+        Log.i(TAG, "PLAYBACK_COMPLETED: " + pendingResolvedFileName);
         AlarmScheduleTracker.recordPipelineEvent(
                 this,
                 AlarmScheduleTracker.STAGE_PLAYBACK_COMPLETED,
@@ -1611,7 +1163,6 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             isPlayingNow = false;
             currentSection = "";
             stopAudioAndCleanUp();
-            removeFloatingOverlay();
             mainHandler.post(() -> onStartCommand(nextQueued, 0, 0));
             return;
         }
@@ -1620,7 +1171,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     @Override
     public boolean onError(MediaPlayer mp, int what, int extra) {
-        Log.e(TAG, "MediaPlayer error: what=" + what + ", extra=" + extra);
+        Log.e(TAG, "PLAYBACK_FAILED: MediaPlayer error what=" + what + ", extra=" + extra);
         String errText = "خطأ في مشغل الصوت (what=" + what + ", extra=" + extra + ")";
         AlarmScheduleTracker.recordPipelineEvent(
                 this,
@@ -1648,7 +1199,6 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         mainHandler.removeCallbacksAndMessages(null);
         pendingAudioQueue.clear();
         stopAudioAndCleanUp();
-        removeFloatingOverlaySync();
         releaseWakeLock();
         isPlayingNow = false;
         currentIsTestAlarm = false;

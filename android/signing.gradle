@@ -44,7 +44,7 @@ def hasOfficialKeystore = resolvedKeystoreFile != null &&
 
 def resolvedSigningMode = hasOfficialKeystore
         ? "OFFICIAL_RELEASE_KEYSTORE"
-        : "FALLBACK_NON_BLOCKING_DEBUG_SIGNING"
+        : "UNSIGNED_RELEASE_REQUIRES_KEYSTORE_SECRETS"
 
 android {
     signingConfigs {
@@ -68,7 +68,9 @@ android {
 
     buildTypes {
         release {
-            signingConfig hasOfficialKeystore ? signingConfigs.release : signingConfigs.debug
+            if (hasOfficialKeystore) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

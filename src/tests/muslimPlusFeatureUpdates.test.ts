@@ -254,7 +254,6 @@ async function runTests() {
     savePermissionFieldState('notifications', true);
     savePermissionFieldState('location', false);
     savePermissionFieldState('exact_alarm', true);
-    savePermissionFieldState('overlay', true);
     savePermissionFieldState('battery', true);
 
     await checkAndNotifyMissingFeaturePermissions({
@@ -342,20 +341,16 @@ async function runTests() {
     assert.match(settingsModal, /calculationMethodManuallySelected/, 'SettingsModal must preserve manual method lock');
     assert.match(settingsModal, /azan_7_sections/, 'SettingsModal must expose 7-section sound controls');
 
-    const settingsKt = fs.readFileSync(
-      path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/ui/screens/SettingsScreen.kt'),
-      'utf8'
-    );
-    assert.match(settingsKt, /calcMethodManuallyLocked/, 'SettingsScreen.kt must preserve manual method lock');
-    assert.match(settingsKt, /fajrVolumePercent/, 'SettingsScreen.kt must expose 7-section sound controls');
-    assert.match(settingsKt, /ic_rafeeq_app_icon/, 'SettingsScreen.kt must use ic_rafeeq_app_icon');
-
     const nativePrefs = fs.readFileSync(
       path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/data/NativePreferences.kt'),
       'utf8'
     );
     assert.match(nativePrefs, /var tasbihDuaVolumePercent/, 'NativePreferences.kt must persist tasbihDuaVolumePercent');
     assert.match(nativePrefs, /var quranAudioEnabled/, 'NativePreferences.kt must persist quranAudioEnabled');
+    assert.match(nativePrefs, /"القاهرة"/, 'NativePreferences.kt must default cityName to القاهرة');
+    assert.match(nativePrefs, /"egypt"/, 'NativePreferences.kt must default calculationMethod to egypt');
+    assert.equal(nativePrefs.includes('floatingAzanWindowEnabled'), false, 'NativePreferences.kt must not expose floatingAzanWindowEnabled');
+    assert.equal(nativePrefs.includes('lockScreenAzanEnabled'), false, 'NativePreferences.kt must not expose lockScreenAzanEnabled');
   });
 
   await check('Umrah & Hajj Checklists include guidelines and supplications for every step and persist completion', () => {

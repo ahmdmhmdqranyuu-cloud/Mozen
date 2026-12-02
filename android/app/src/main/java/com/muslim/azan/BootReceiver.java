@@ -68,20 +68,20 @@ public class BootReceiver extends BroadcastReceiver {
             RingerRestoreCoordinator.reconcileOrRescheduleOnWake(context);
             SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 
-            double lat = 21.4225;
-            double lng = 39.8262;
+            double lat = 30.0444;
+            double lng = 31.2357;
             try {
-                String latStr = prefs.getString("city_latitude", "21.4225");
-                String lngStr = prefs.getString("city_longitude", "39.8262");
+                String latStr = prefs.getString("city_latitude", "30.0444");
+                String lngStr = prefs.getString("city_longitude", "31.2357");
                 lat = PrayerTimeCalculator.sanitizeLatitude(Double.parseDouble(latStr));
                 lng = PrayerTimeCalculator.sanitizeLongitude(Double.parseDouble(lngStr));
             } catch (Exception parseEx) {
-                Log.w(TAG, "Invalid stored coordinates, falling back to Makkah defaults", parseEx);
+                Log.w(TAG, "Invalid stored coordinates, falling back to Cairo defaults", parseEx);
             }
 
-            String cityName = prefs.getString("city_name", "مكة المكرمة");
-            String cityTimezoneId = prefs.getString("city_timezone_id", "Asia/Riyadh");
-            String calcMethod = prefs.getString("calc_method", "umm_al_qura");
+            String cityName = prefs.getString("city_name", "القاهرة");
+            String cityTimezoneId = prefs.getString("city_timezone_id", "Africa/Cairo");
+            String calcMethod = prefs.getString("calc_method", "egypt");
             String asrMethod = prefs.getString("asr_method", "standard");
             String highLatRule = prefs.getString("high_latitude_rule", "angle_based");
             String azanVoice = prefs.getString("azan_voice", "makkah");
@@ -414,7 +414,7 @@ public class BootReceiver extends BroadcastReceiver {
                             cityDayCal,
                             deviceDayCal,
                             times.fajrMinutes,
-                            15,
+                            iqamaMinutesArr[0],
                             salawatAutoAfterFajrIqama,
                             salawatTime,
                             salawatEndTime,

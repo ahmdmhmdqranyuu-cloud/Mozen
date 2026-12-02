@@ -38,9 +38,11 @@ object AzanAudioPolicy {
         val clean = audioTrackId?.trim().orEmpty()
         if (clean.isEmpty() || clean == "none") return null
         return when (clean) {
-            "azkar_morning", "azkar_morning.mp3" -> "azkar_sabah.mp3"
-            "azkar_evening", "azkar_evening.mp3" -> "azkar_massa.mp3"
+            "azkar_morning", "azkar_morning.mp3", "azkar_sabah_1", "azkar_sabah_1.mp3" -> "azkar_sabah.mp3"
+            "azkar_evening", "azkar_evening.mp3", "azkar_massa_1", "azkar_massa_1.mp3" -> "azkar_massa.mp3"
             "azan_alert", "azan_alert.mp3" -> "makkah.mp3"
+            "iftar_cannon_1", "iftar_cannon_1.mp3" -> "iftar_cannon.mp3"
+            "qiyam_last_third" -> "qiyam_last_third.mp3"
             else -> if (clean.endsWith(".mp3") || clean.endsWith(".wav")) clean else "$clean.mp3"
         }
     }
@@ -70,6 +72,13 @@ object AzanAudioPolicy {
                     resolvedFileName = "qiyam_first_third.mp3",
                     usedFallback = true,
                     diagnosticNote = "تم التحويل للصوت البديل لصلاة الضحى (qiyam_first_third.mp3)"
+                )
+            }
+            if (normalized == "qiyam_last_third.mp3" && "qiyam_first_third.mp3" in availableAssets) {
+                return AudioResolution(
+                    resolvedFileName = "qiyam_first_third.mp3",
+                    usedFallback = true,
+                    diagnosticNote = "تم التحويل للصوت البديل لقيام الليل (qiyam_first_third.mp3)"
                 )
             }
             if (normalized == "dua_after_azan.mp3" && "salawat_1.mp3" in availableAssets) {

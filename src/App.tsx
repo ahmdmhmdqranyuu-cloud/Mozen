@@ -424,18 +424,6 @@ export default function App() {
         }
       }
     };
-    const handleNativeOverlayAction = (e: Event) => {
-      const customEv = e as CustomEvent<{ target?: string }>;
-      const target = customEv.detail?.target;
-      if (target === 'azkar') {
-        setAzkarOpen(true);
-      } else if (target === 'quran') {
-        setQuranInitialPage(userRef.current.lastReadPage || 1);
-        setQuranOpen(true);
-      } else if (target === 'qibla') {
-        setQiblaOpen(true);
-      }
-    };
     const handleNativeVolumeDownStopAzan = () => {
       const ext = getExtendedSetupSettings();
       if (!ext.volumeDownStopsAzan) return;
@@ -455,12 +443,10 @@ export default function App() {
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('nativeFloatingAzanAction', handleNativeOverlayAction);
     window.addEventListener('nativeVolumeDownStopAzan', handleNativeVolumeDownStopAzan);
     window.addEventListener('nativeOpenRoute', handleNativeOpenRoute);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('nativeFloatingAzanAction', handleNativeOverlayAction);
       window.removeEventListener('nativeVolumeDownStopAzan', handleNativeVolumeDownStopAzan);
       window.removeEventListener('nativeOpenRoute', handleNativeOpenRoute);
     };
@@ -639,30 +625,6 @@ export default function App() {
                   (currentUser.iqamaIntervals || DEFAULT_IQAMA_MINUTES)[prayerMatch.key] ??
                   (prayerMatch.key === 'maghrib' ? 7 : 15);
             const nowMs = Date.now();
-
-            // Dispatch floating window bubble to Native Android Bridge when available (without blocking inside-app UI)
-            try {
-              const winBridge = window as unknown as {
-                AndroidPrayerBridge?: { showFloatingAzanOverlay?: (payload: string) => void };
-              };
-              if (
-                isObligatory &&
-                extSetup.floatingAzanWindowEnabled &&
-                typeof winBridge.AndroidPrayerBridge?.showFloatingAzanOverlay === 'function'
-              ) {
-                winBridge.AndroidPrayerBridge.showFloatingAzanOverlay(
-                  JSON.stringify({
-                    prayerKey: prayerMatch.key,
-                    prayerName: prayerMatch.name,
-                    cityName: currentUser.city.name,
-                    azanTimeStr: prayerMatch.time,
-                    iqamaMinutes: iqamaDuration,
-                  })
-                );
-              }
-            } catch {
-              // Ignore native bridge unavailable
-            }
 
             if (isPrayerAzanAllowed) {
               setActiveAzanBanner({
