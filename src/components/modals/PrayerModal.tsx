@@ -26,6 +26,7 @@ import {
 } from '../../utils/prayerTimes';
 import { hasUserConfirmedLocation } from '../../data/worldCitiesData';
 import { AZAN_VOICES, IQAMA_VOICES, soundService } from '../../utils/audioPlayer';
+import { getPrayerConfig, isObligatoryPrayer } from '../../utils/prayerSettings';
 
 const QADA_STORAGE_KEY = 'moazen_qada_counts_v1';
 
@@ -295,7 +296,7 @@ export const PrayerModal: React.FC<PrayerModalProps> = ({
               <div>
                 <h4 className="text-xs font-bold text-[#104B40]">جدول صلوات اليوم ومواعيد الإقامة</h4>
                 <p className="text-[10px] text-[#4B5B58]">
-                  إقامة الفجر والظهر والعصر والعشاء بعد 15 دقيقة • المغرب بعد 7 دقائق
+                  تُحسب مواقيت الإقامة وفق الإعدادات المستقلة لكل صلاة
                 </p>
               </div>
               <span className="text-[10px] text-[#855B14] font-bold">حدّد الصلوات المكتملة</span>
@@ -305,14 +306,23 @@ export const PrayerModal: React.FC<PrayerModalProps> = ({
               const isCompleted = user.prayersToday?.[p.key] || false;
               const isNext = p.key === nextPrayerInfo.nextPrayer.key;
               const isIqamaNow = activeIqama?.prayerKey === p.key;
+              const pCfg = getPrayerConfig(user, p.key);
               const iqamaMins =
-                p.key === 'maghrib' ? 7 : p.key === 'sunrise' || p.key === 'duha' ? 0 : 15;
+                isObligatoryPrayer(p.key) &&
+                pCfg.iqamaEnabled !== false &&
+                pCfg.iqamaVoice !== 'none'
+                  ? pCfg.iqamaMinutes ??
+                    user.iqamaIntervals?.[p.key] ??
+                    (p.key === 'maghrib' ? 7 : 15)
+                  : 0;
               const iqamaTimeStr = iqamaMins > 0 ? calculateIqamaTime(p.timestamp, iqamaMins) : null;
 
               return (
                 <div
                   key={p.key}
-                  onClick={() => onOpenPrayerSettings?.(p.key)}
+                  onClick={() =>
+                    onOpenPrayerSettings?.(isObligatoryPrayer(p.key) ? p.key : 'fajr')
+                  }
                   className={`relative overflow-hidden flex items-center justify-between p-3 rounded-xl border transition-all bg-gradient-to-br from-[#FFFDF7] to-[#F3E8CE] cursor-pointer ${
                     isIqamaNow
                       ? 'border-2 border-[#C59B3F] ring-1 ring-[#E5C15C]'

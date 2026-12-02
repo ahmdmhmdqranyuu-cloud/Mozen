@@ -66,9 +66,9 @@ import {
 } from './data/worldCitiesData';
 import { soundService } from './utils/audioPlayer';
 import {
+  OBLIGATORY_PRAYER_KEYS,
   getPrayerConfig,
-  savePrayerConfigToUser,
-  applyPrayerConfigToAllUser,
+  commitPrayerDraftChanges,
   isObligatoryPrayer,
   computeDidYouPrayTriggerMs,
   formatDidYouPrayMessage,
@@ -633,8 +633,11 @@ export default function App() {
 
           if (isPrayerAzanAllowed || isObligatory) {
             const iqamaDuration =
-              (currentUser.iqamaIntervals || DEFAULT_IQAMA_MINUTES)[prayerMatch.key] ??
-              (prayerMatch.key === 'maghrib' ? 7 : isObligatory ? 15 : 0);
+              !isObligatory || pCfg.iqamaEnabled === false || pCfg.iqamaVoice === 'none'
+                ? 0
+                : pCfg.iqamaMinutes ??
+                  (currentUser.iqamaIntervals || DEFAULT_IQAMA_MINUTES)[prayerMatch.key] ??
+                  (prayerMatch.key === 'maghrib' ? 7 : 15);
             const nowMs = Date.now();
 
             // Dispatch floating window bubble to Native Android Bridge when available (without blocking inside-app UI)
@@ -705,7 +708,8 @@ export default function App() {
                         soundService.playDuaAfterAzan(
                           undefined,
                           undefined,
-                          duaSecCfg?.volumePercent ?? effectiveAzanVol
+                          duaSecCfg?.volumePercent ?? effectiveAzanVol,
+                          pCfg.duaAfterVoice || 'dua_after_azan'
                         );
                       }
                       if ('Notification' in window && Notification.permission === 'granted') {
@@ -742,8 +746,9 @@ export default function App() {
       const iqamaMatch = calculated.find((p) => {
         if (p.key === 'sunrise' || p.key === 'duha') return false;
         const pCfg = getPrayerConfig(currentUser, p.key);
-        if (pCfg.iqamaVoice === 'none') return false;
-        const interval = intervals[p.key] ?? (p.key === 'maghrib' ? 7 : 15);
+        if (pCfg.iqamaEnabled === false || pCfg.iqamaVoice === 'none') return false;
+        const interval =
+          pCfg.iqamaMinutes ?? intervals[p.key] ?? (p.key === 'maghrib' ? 7 : 15);
         const iqamaDate = new Date(p.timestamp.getTime() + interval * 60 * 1000);
         const iqamaH = String(iqamaDate.getHours()).padStart(2, '0');
         const iqamaM = String(iqamaDate.getMinutes()).padStart(2, '0');
@@ -873,11 +878,13 @@ export default function App() {
         const hasIqama =
           obligatory &&
           pCfg.soundEnabled &&
+          pCfg.iqamaEnabled !== false &&
           Boolean(iqamaVoiceId) &&
           iqamaVoiceId !== 'none' &&
           pCfg.alertMode !== 'silent' &&
           pCfg.alertMode !== 'vibrate_only';
-        const iqamaMins = intervals[item.key] ?? (item.key === 'maghrib' ? 7 : 15);
+        const iqamaMins =
+          pCfg.iqamaMinutes ?? intervals[item.key] ?? (item.key === 'maghrib' ? 7 : 15);
         const triggerMs = computeDidYouPrayTriggerMs(item.timestamp.getTime(), iqamaMins, hasIqama);
         if (checkInNowMs >= triggerMs && checkInNowMs < triggerMs + 120_000) {
           const dedup = didYouPrayDedupKey(now, item.key);
@@ -1056,6 +1063,7 @@ export default function App() {
     setRecitationsOpen(false);
     setWallpapersOpen(false);
     setProphetsOpen(false);
+    setPrayerSettingsKey(null);
   }, []);
 
   // Unified Hardware/Gesture Back Navigation & Exit Confirmation Dialog
@@ -1109,6 +1117,9 @@ export default function App() {
     // 2. Close topmost overlay / modal WITHOUT stopping active audio or losing reading state
     if (prayerSettingsKey !== null) {
       setPrayerSettingsKey(null);
+      if (activeTab === 'prayer') {
+        setActiveTab('home');
+      }
       return;
     }
     if (firstRunPermissionsOpen) {
@@ -1134,6 +1145,7 @@ export default function App() {
   }, [
     exitConfirmOpen,
     prayerSettingsKey,
+    activeTab,
     firstRunPermissionsOpen,
     firstTimeSetupOpen,
     notificationsOpen,
@@ -1176,7 +1188,21 @@ export default function App() {
         setQuranInitialPage(lastReadPageRef.current || 1);
         setQuranOpen(true);
       } else if (tab === 'prayer') {
-        setPrayerOpen(true);
+        const u = userRef.current;
+        const times = calculatePrayerTimes(
+          u.city,
+          new Date(),
+          u.calculationMethod,
+          u.asrJuristicMethod || 'standard',
+          u.manualPrayerAdjustments || {},
+          u.dstMode,
+          u.highLatitudeRule || 'angle_based'
+        );
+        const nextObligatory =
+          times.find(
+            (p) => OBLIGATORY_PRAYER_KEYS.includes(p.key) && p.timestamp.getTime() > Date.now()
+          )?.key || 'fajr';
+        setPrayerSettingsKey(nextObligatory);
       } else if (tab === 'qibla') {
         setQiblaOpen(true);
       } else if (tab === 'ramadan') {
@@ -1492,12 +1518,23 @@ export default function App() {
           isOpen={prayerSettingsKey !== null}
           initialPrayerKey={prayerSettingsKey || 'fajr'}
           user={user}
-          onClose={() => setPrayerSettingsKey(null)}
-          onSaveConfig={(cfg) => {
-            setUser((prev) => savePrayerConfigToUser(prev, cfg));
+          onClose={() => {
+            setPrayerSettingsKey(null);
+            if (activeTab === 'prayer') {
+              setActiveTab('home');
+            }
           }}
-          onApplyToAllPrayers={(cfg) => {
-            setUser((prev) => applyPrayerConfigToAllUser(prev, cfg));
+          onCommitDrafts={(baselines, drafts, mode, activeKey) => {
+            setUser((prev) =>
+              commitPrayerDraftChanges(
+                prev,
+                baselines,
+                drafts,
+                mode,
+                activeKey,
+                OBLIGATORY_PRAYER_KEYS
+              )
+            );
           }}
         />
       </MotionModalPresence>

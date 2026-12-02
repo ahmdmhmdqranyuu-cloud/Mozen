@@ -12,6 +12,7 @@ import {
 } from '../utils/prayerTimes';
 import { hasUserConfirmedLocation } from '../data/worldCitiesData';
 import { soundService } from '../utils/audioPlayer';
+import { isObligatoryPrayer } from '../utils/prayerSettings';
 import { AppLanguage, getTranslation } from '../utils/i18n';
 import {
   goldFrameGlowVariants,
@@ -334,7 +335,7 @@ export const PrayerCard: React.FC<PrayerCardProps> = React.memo(({
                 key={prayer.key}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (onOpenPrayerSettings) {
+                  if (isObligatoryPrayer(prayer.key) && onOpenPrayerSettings) {
                     onOpenPrayerSettings(prayer.key);
                   } else {
                     onOpenPrayerModal();

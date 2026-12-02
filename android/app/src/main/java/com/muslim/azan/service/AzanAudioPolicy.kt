@@ -40,6 +40,7 @@ object AzanAudioPolicy {
         return when (clean) {
             "azkar_morning", "azkar_morning.mp3" -> "azkar_sabah.mp3"
             "azkar_evening", "azkar_evening.mp3" -> "azkar_massa.mp3"
+            "azan_alert", "azan_alert.mp3" -> "makkah.mp3"
             else -> if (clean.endsWith(".mp3") || clean.endsWith(".wav")) clean else "$clean.mp3"
         }
     }

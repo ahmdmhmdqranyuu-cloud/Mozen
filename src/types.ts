@@ -67,8 +67,11 @@ export interface PrayerConfig {
   silentDuringPrayer: boolean;
   azanVoice: string;
   alertMode: PrayerAlertMode;
+  iqamaEnabled?: boolean;
+  iqamaMinutes?: number;
   iqamaVoice: string;
   duaAfterPrayerEnabled: boolean;
+  duaAfterVoice?: string;
   didYouPrayEnabled: boolean;
 }
 

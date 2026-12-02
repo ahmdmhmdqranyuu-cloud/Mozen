@@ -125,6 +125,15 @@ class NativePreferences(context: Context) {
 
     fun getIqamaDelayMinutes(prayerKey: String): Int {
         val defVal = if (prayerKey == "maghrib") 7 else 15
+        val rawCfg = prefs.getString("prayer_config_$prayerKey", null)
+        if (!rawCfg.isNullOrBlank()) {
+            try {
+                val cfgObj = JSONObject(rawCfg)
+                if (cfgObj.has("iqamaMinutes")) {
+                    return cfgObj.optInt("iqamaMinutes", defVal).coerceIn(1, 60)
+                }
+            } catch (_: Exception) {}
+        }
         val raw = prefs.getString("iqama_intervals_json", null) ?: return defVal
         return try {
             val o = JSONObject(raw)
@@ -210,8 +219,11 @@ class NativePreferences(context: Context) {
                                 silentDuringPrayer = cfg.optBoolean("silentDuringPrayer", false),
                                 azanVoice = cfg.optString("azanVoice", if (key == "fajr") fajrVoice else azanVoice),
                                 alertMode = cfg.optString("alertMode", "full_azan"),
+                                iqamaEnabled = cfg.optBoolean("iqamaEnabled", key !in listOf("sunrise", "duha")),
+                                iqamaMinutes = cfg.optInt("iqamaMinutes", if (key == "maghrib") 7 else 15).coerceIn(0, 60),
                                 iqamaVoice = cfg.optString("iqamaVoice", "iqama_1"),
                                 duaAfterPrayerEnabled = cfg.optBoolean("duaAfterPrayerEnabled", true),
+                                duaAfterVoice = cfg.optString("duaAfterVoice", "dua_after_azan"),
                                 didYouPrayEnabled = cfg.optBoolean("didYouPrayEnabled", true)
                             )
                         )
@@ -549,6 +561,8 @@ class NativePreferences(context: Context) {
         val defaultVoice = if (prayerKey == "fajr") fajrVoice else azanVoice
         val isObligatory = prayerKey in listOf("fajr", "dhuhr", "asr", "maghrib", "isha")
         val isDuha = prayerKey == "duha"
+        val defaultIqamaMins = if (!isObligatory) 0 else if (prayerKey == "maghrib") 7 else 15
+        val fallbackIqamaMins = if (isObligatory) getIqamaDelayMinutes(prayerKey) else 0
         val raw = prefs.getString("prayer_config_$prayerKey", null)
         if (raw.isNullOrBlank()) {
             return com.muslim.azan.model.PrayerSettingConfig(
@@ -563,13 +577,25 @@ class NativePreferences(context: Context) {
                 silentDuringPrayer = false,
                 azanVoice = if (isObligatory) defaultVoice else if (isDuha) "duha_surah" else "salawat_1",
                 alertMode = if (isObligatory || isDuha) "full_azan" else "short_tone",
+                iqamaEnabled = if (isObligatory) iqamaEnabled else false,
+                iqamaMinutes = fallbackIqamaMins,
                 iqamaVoice = if (isObligatory) "iqama_1" else "none",
                 duaAfterPrayerEnabled = isObligatory,
+                duaAfterVoice = "dua_after_azan",
                 didYouPrayEnabled = true
             )
         }
         return try {
             val o = JSONObject(raw)
+            val parsedIqamaVoice = o.optString("iqamaVoice", if (isObligatory) "iqama_1" else "none")
+            val parsedIqamaEnabled = if (o.has("iqamaEnabled")) {
+                o.optBoolean("iqamaEnabled", isObligatory)
+            } else {
+                isObligatory && parsedIqamaVoice != "none"
+            }
+            val parsedIqamaMins = if (isObligatory) {
+                o.optInt("iqamaMinutes", fallbackIqamaMins.coerceAtLeast(defaultIqamaMins)).coerceIn(1, 60)
+            } else 0
             com.muslim.azan.model.PrayerSettingConfig(
                 prayerKey = prayerKey,
                 arabicName = defaultName,
@@ -582,8 +608,11 @@ class NativePreferences(context: Context) {
                 silentDuringPrayer = o.optBoolean("silentDuringPrayer", false),
                 azanVoice = o.optString("azanVoice", if (isObligatory) defaultVoice else "salawat_1"),
                 alertMode = o.optString("alertMode", if (isObligatory) "full_azan" else "short_tone"),
-                iqamaVoice = o.optString("iqamaVoice", if (isObligatory) "iqama_1" else "none"),
+                iqamaEnabled = parsedIqamaEnabled,
+                iqamaMinutes = parsedIqamaMins,
+                iqamaVoice = if (parsedIqamaVoice == "none" && isObligatory) "iqama_1" else parsedIqamaVoice,
                 duaAfterPrayerEnabled = o.optBoolean("duaAfterPrayerEnabled", isObligatory),
+                duaAfterVoice = o.optString("duaAfterVoice", "dua_after_azan"),
                 didYouPrayEnabled = o.optBoolean("didYouPrayEnabled", true)
             )
         } catch (_: Exception) {
@@ -597,6 +626,8 @@ class NativePreferences(context: Context) {
 
     fun savePrayerConfig(config: com.muslim.azan.model.PrayerSettingConfig) {
         setOffsetForPrayer(config.prayerKey, config.offsetMinutes)
+        val isObligatory = config.prayerKey in listOf("fajr", "dhuhr", "asr", "maghrib", "isha")
+        val clampedIqamaMins = if (isObligatory) config.iqamaMinutes.coerceIn(1, 60) else 0
         val o = JSONObject().apply {
             put("prayerKey", config.prayerKey)
             put("offsetMinutes", config.offsetMinutes.coerceIn(-60, 60))
@@ -608,15 +639,28 @@ class NativePreferences(context: Context) {
             put("silentDuringPrayer", config.silentDuringPrayer)
             put("azanVoice", config.azanVoice)
             put("alertMode", config.alertMode)
+            put("iqamaEnabled", isObligatory && config.iqamaEnabled)
+            put("iqamaMinutes", clampedIqamaMins)
             put("iqamaVoice", config.iqamaVoice)
             put("duaAfterPrayerEnabled", config.duaAfterPrayerEnabled)
+            put("duaAfterVoice", config.duaAfterVoice)
             put("didYouPrayEnabled", config.didYouPrayEnabled)
         }
-        prefs.edit().putString("prayer_config_${config.prayerKey}", o.toString()).apply()
+        val editor = prefs.edit().putString("prayer_config_${config.prayerKey}", o.toString())
+        if (isObligatory) {
+            try {
+                val iqRaw = prefs.getString("iqama_intervals_json", null)
+                val iqObj = if (!iqRaw.isNullOrBlank()) JSONObject(iqRaw) else JSONObject()
+                iqObj.put(config.prayerKey, clampedIqamaMins)
+                editor.putString("iqama_intervals_json", iqObj.toString())
+            } catch (_: Exception) {}
+        }
+        editor.apply()
     }
 
     fun applyConfigToAllPrayers(source: com.muslim.azan.model.PrayerSettingConfig) {
         for (key in ALL_PRAYER_KEYS) {
+            val isObligatory = key in listOf("fajr", "dhuhr", "asr", "maghrib", "isha")
             val existing = getPrayerConfig(key)
             val resolvedVoice = if (key == "fajr" && source.prayerKey != "fajr" && source.azanVoice in listOf("makkah", "madinah", "alaqsa", "cairo", "alafasy", "abdulbasit", "hussary", "mohamed_rifaat", "mustafa_ismail", "nasser_alqatami")) {
                 existing.azanVoice
@@ -633,8 +677,11 @@ class NativePreferences(context: Context) {
                     silentDuringPrayer = source.silentDuringPrayer,
                     azanVoice = resolvedVoice,
                     alertMode = source.alertMode,
+                    iqamaEnabled = if (isObligatory) source.iqamaEnabled else false,
+                    iqamaMinutes = if (isObligatory) source.iqamaMinutes.coerceIn(1, 60) else 0,
                     iqamaVoice = source.iqamaVoice,
                     duaAfterPrayerEnabled = source.duaAfterPrayerEnabled,
+                    duaAfterVoice = source.duaAfterVoice,
                     didYouPrayEnabled = source.didYouPrayEnabled
                 )
             )

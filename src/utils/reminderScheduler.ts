@@ -1235,7 +1235,9 @@ class ReminderScheduler {
               if (p.timestamp.getTime() <= Date.now()) return;
 
               const iqamaMinutes =
-                resolvedProf?.iqamaIntervals?.[p.key] ?? (p.key === 'maghrib' ? 7 : 15);
+                pCfg?.iqamaMinutes ??
+                resolvedProf?.iqamaIntervals?.[p.key] ??
+                (p.key === 'maghrib' ? 7 : 15);
               const customVoice = pCfg?.azanVoice || prayerAzanVoices[p.key];
               const trackId =
                 customVoice ||
@@ -1271,7 +1273,8 @@ class ReminderScheduler {
                 prayerKey: p.key,
                 prayerName: p.name,
                 cityName: this.currentCity!.name,
-                iqamaDurationMinutes: isDuha ? 0 : iqamaMinutes,
+                iqamaDurationMinutes:
+                  isDuha || pCfg?.iqamaEnabled === false ? 0 : iqamaMinutes,
                 title: isDuha ? 'حان الآن وقت صلاة الضحى' : `حان الآن موعد أذان ${p.name}`,
                 body: isDuha
                   ? 'صلاة الأوابين: ركعتا الضحى نورٌ وبركة في يومك'
@@ -1282,6 +1285,7 @@ class ReminderScheduler {
                 alertMode: pCfg?.alertMode || 'full_azan',
                 silentDuringPrayer: Boolean(pCfg?.silentDuringPrayer),
                 duaAfterPrayerEnabled: pCfg?.duaAfterPrayerEnabled !== false,
+                duaAfterVoice: pCfg?.duaAfterVoice || 'dua_after_azan',
                 floatingWindowEnabled: false,
                 lockScreenEnabled: false,
                 wakeScreenEnabled: false,
@@ -1296,6 +1300,7 @@ class ReminderScheduler {
                 !isDuha &&
                 resolvedProf?.iqamaEnabled !== false &&
                 resolvedProf?.iqamaSoundEnabled !== false &&
+                (pCfg?.iqamaEnabled ?? true) &&
                 resolvedIqamaVoice !== 'none' &&
                 pCfg?.alertMode !== 'silent' &&
                 pCfg?.alertMode !== 'vibrate_only';

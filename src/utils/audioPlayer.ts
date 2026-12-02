@@ -279,6 +279,44 @@ export const PRE_PRAYER_AUDIO_OPTIONS: AudioTrackOption[] = [
   },
 ];
 
+export const DUA_AFTER_AZAN_OPTIONS: AudioTrackOption[] = [
+  {
+    id: 'dua_after_azan',
+    title: 'دعاء جميل (اللهم رب هذه الدعوة التامة)',
+    description: 'الدعاء المأثور بعد الأذان بصوت خاشع',
+    filePath: DUA_AFTER_AZAN_AUDIO_FILE,
+    category: 'dua_after',
+  },
+  {
+    id: 'salawat_1',
+    title: 'الصلاة على النبي ﷺ (١)',
+    description: '«اللهم صل وسلم على نبينا محمد»',
+    filePath: '/audio/salawat_1.mp3',
+    category: 'dua_after',
+  },
+  {
+    id: 'salawat_2',
+    title: 'الصلاة على النبي ﷺ (٢)',
+    description: '«اللهم صل على محمد وعلى آل محمد»',
+    filePath: '/audio/salawat_2.mp3',
+    category: 'dua_after',
+  },
+  {
+    id: 'salawat_3',
+    title: 'الصلاة على النبي ﷺ (٣)',
+    description: '«اللهم صل وسلم على سيدنا وحبيبنا محمد»',
+    filePath: '/audio/salawat_3.mp3',
+    category: 'dua_after',
+  },
+  {
+    id: 'asmaa_allah_al_husna',
+    title: 'أسماء الله الحسنى',
+    description: 'تذكير روحاني لطيف بأسماء الله الحسنى',
+    filePath: '/audio/asmaa_allah_al_husna.mp3',
+    category: 'dua_after',
+  },
+];
+
 export const IQAMA_VOICES: IqamaVoiceOption[] = [
   {
     id: 'iqama_1',
@@ -1142,6 +1180,7 @@ class SoundService {
   ): boolean {
     const map: Record<string, string> = {
       pre_prayer_15m: '/audio/pre_prayer_15m.mp3',
+      azan_alert: '/audio/makkah.mp3',
       salawat_1: '/audio/salawat_1.mp3',
       salawat_2: '/audio/salawat_2.mp3',
       salawat_3: '/audio/salawat_3.mp3',
@@ -1232,11 +1271,15 @@ class SoundService {
   public playDuaAfterAzan(
     onEnded?: () => void,
     onError?: (err: unknown) => void,
-    volumePercent: number = 100
+    volumePercent: number = 100,
+    voiceId: string = 'dua_after_azan'
   ): boolean {
+    const matched =
+      DUA_AFTER_AZAN_OPTIONS.find((opt) => opt.id === voiceId || opt.filePath === voiceId) ||
+      DUA_AFTER_AZAN_OPTIONS[0];
     return this.playTrack(
-      DUA_AFTER_AZAN_AUDIO_FILE,
-      'dua_after_azan',
+      matched.filePath,
+      matched.id,
       'dua_after',
       onEnded,
       onError,

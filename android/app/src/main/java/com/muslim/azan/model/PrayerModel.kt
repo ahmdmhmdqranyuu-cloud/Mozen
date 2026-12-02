@@ -50,8 +50,11 @@ data class PrayerSettingConfig(
     val silentDuringPrayer: Boolean = false,
     val azanVoice: String = "makkah",
     val alertMode: String = "full_azan", // full_azan | short_tone | vibrate_only | silent
+    val iqamaEnabled: Boolean = true,
+    val iqamaMinutes: Int = 15,
     val iqamaVoice: String = "iqama_1",
     val duaAfterPrayerEnabled: Boolean = true,
+    val duaAfterVoice: String = "dua_after_azan",
     val didYouPrayEnabled: Boolean = true
 )
 

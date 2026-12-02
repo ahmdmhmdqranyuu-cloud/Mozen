@@ -141,9 +141,20 @@ public class BootReceiver extends BroadcastReceiver {
             boolean[] silentDuringArr = new boolean[prayerKeys.length];
             String[] azanVoiceArr = new String[prayerKeys.length];
             String[] alertModeArr = new String[prayerKeys.length];
+            boolean[] iqamaEnabledArr = new boolean[prayerKeys.length];
+            int[] iqamaMinutesArr = new int[prayerKeys.length];
             String[] iqamaVoiceArr = new String[prayerKeys.length];
             boolean[] duaAfterArr = new boolean[prayerKeys.length];
+            String[] duaAfterVoiceArr = new String[prayerKeys.length];
             boolean[] didYouPrayEnabledArr = new boolean[prayerKeys.length];
+
+            JSONObject globalIqObj = null;
+            String iqamaMapInitRaw = prefs.getString("iqama_intervals_json", null);
+            if (iqamaMapInitRaw != null && !iqamaMapInitRaw.isEmpty()) {
+                try {
+                    globalIqObj = new JSONObject(iqamaMapInitRaw);
+                } catch (Exception ignored) {}
+            }
 
             for (int i = 0; i < prayerKeys.length; i++) {
                 String k = prayerKeys[i];
@@ -153,6 +164,10 @@ public class BootReceiver extends BroadcastReceiver {
                 String defaultVoice = "fajr".equals(k) ? fajrVoice : (isObligatory ? azanVoice : (isDuha ? "duha_surah" : "salawat_1"));
                 int defaultVol = "fajr".equals(k) ? fajrVolumePercent : regularAzanVolumePercent;
                 boolean defaultSound = "fajr".equals(k) ? fajrSoundEnabled : (isObligatory ? azanSoundEnabled : isDuha);
+                int fallbackIqamaMins = "maghrib".equals(k) ? 7 : 15;
+                if (globalIqObj != null && globalIqObj.has(k)) {
+                    fallbackIqamaMins = Math.max(1, Math.min(60, globalIqObj.optInt(k, fallbackIqamaMins)));
+                }
                 offsets[i] = legacyOffset;
                 soundEnabledArr[i] = defaultSound;
                 volumePercentArr[i] = defaultVol;
@@ -162,8 +177,11 @@ public class BootReceiver extends BroadcastReceiver {
                 silentDuringArr[i] = false;
                 azanVoiceArr[i] = defaultVoice;
                 alertModeArr[i] = (isObligatory || isDuha) ? "full_azan" : "short_tone";
+                iqamaEnabledArr[i] = isObligatory && iqamaEnabled;
+                iqamaMinutesArr[i] = isObligatory ? fallbackIqamaMins : 0;
                 iqamaVoiceArr[i] = (isObligatory && iqamaEnabled) ? iqamaVoice : "none";
                 duaAfterArr[i] = isObligatory;
+                duaAfterVoiceArr[i] = "dua_after_azan";
                 didYouPrayEnabledArr[i] = true;
 
                 String cfgRaw = prefs.getString("prayer_config_" + k, null);
@@ -179,8 +197,19 @@ public class BootReceiver extends BroadcastReceiver {
                         silentDuringArr[i] = cfg.optBoolean("silentDuringPrayer", false);
                         azanVoiceArr[i] = cfg.optString("azanVoice", defaultVoice);
                         alertModeArr[i] = cfg.optString("alertMode", alertModeArr[i]);
-                        iqamaVoiceArr[i] = iqamaEnabled ? cfg.optString("iqamaVoice", iqamaVoiceArr[i]) : "none";
+                        String parsedIqVoice = cfg.optString("iqamaVoice", iqamaVoiceArr[i]);
+                        boolean parsedIqEnabled = cfg.has("iqamaEnabled")
+                                ? cfg.optBoolean("iqamaEnabled", isObligatory)
+                                : (isObligatory && !"none".equals(parsedIqVoice));
+                        iqamaEnabledArr[i] = isObligatory && iqamaEnabled && parsedIqEnabled;
+                        iqamaMinutesArr[i] = isObligatory
+                                ? Math.max(1, Math.min(60, cfg.optInt("iqamaMinutes", fallbackIqamaMins)))
+                                : 0;
+                        iqamaVoiceArr[i] = iqamaEnabledArr[i]
+                                ? ("none".equals(parsedIqVoice) ? "iqama_1" : parsedIqVoice)
+                                : "none";
                         duaAfterArr[i] = cfg.optBoolean("duaAfterPrayerEnabled", duaAfterArr[i]);
+                        duaAfterVoiceArr[i] = cfg.optString("duaAfterVoice", "dua_after_azan");
                         didYouPrayEnabledArr[i] = cfg.optBoolean("didYouPrayEnabled", true);
                     } catch (Exception cfgEx) {
                         Log.w(TAG, "Failed parsing prayer_config_" + k + ", using defaults", cfgEx);
@@ -281,24 +310,18 @@ public class BootReceiver extends BroadcastReceiver {
                         azanObj.put("alertMode", alertModeArr[pIdx]);
                         azanObj.put("silentDuringPrayer", silentDuringArr[pIdx]);
                         azanObj.put("duaAfterPrayerEnabled", duaAfterArr[pIdx]);
+                        azanObj.put("duaAfterVoice", duaAfterVoiceArr[pIdx]);
+                        azanObj.put("iqamaDurationMinutes", isObligatory && iqamaEnabledArr[pIdx] ? iqamaMinutesArr[pIdx] : 0);
                         azanObj.put("autoPlay", soundEnabledArr[pIdx]);
                         priorityArray.put(azanObj);
                     }
 
-                    // Schedule Iqama alert 7-15 min after Azan when enabled for obligatory prayers
-                    boolean hasIqamaSlot = isObligatory && iqamaEnabled && soundEnabledArr[pIdx] && iqamaVoiceArr[pIdx] != null
-                            && !iqamaVoiceArr[pIdx].isEmpty() && !"none".equals(iqamaVoiceArr[pIdx])
+                    // Schedule Iqama alert using per-prayer configured delay when enabled
+                    boolean hasIqamaSlot = isObligatory && iqamaEnabledArr[pIdx] && soundEnabledArr[pIdx]
+                            && iqamaVoiceArr[pIdx] != null && !iqamaVoiceArr[pIdx].isEmpty()
+                            && !"none".equals(iqamaVoiceArr[pIdx])
                             && !"silent".equals(alertModeArr[pIdx]) && !"vibrate_only".equals(alertModeArr[pIdx]);
-                    int iqamaDelayMins = "maghrib".equals(pKey) ? 7 : 15;
-                    String iqamaMapRaw = prefs.getString("iqama_intervals_json", null);
-                    if (iqamaMapRaw != null && !iqamaMapRaw.isEmpty()) {
-                        try {
-                            JSONObject iqObj = new JSONObject(iqamaMapRaw);
-                            if (iqObj.has(pKey)) {
-                                iqamaDelayMins = Math.max(1, Math.min(60, iqObj.optInt(pKey, iqamaDelayMins)));
-                            }
-                        } catch (Exception ignored) {}
-                    }
+                    int iqamaDelayMins = iqamaMinutesArr[pIdx];
                     if (hasIqamaSlot) {
                         long iqamaEpochMs = prayerEpochMs + iqamaDelayMins * 60 * 1000L;
                         if (iqamaEpochMs > nowMs) {

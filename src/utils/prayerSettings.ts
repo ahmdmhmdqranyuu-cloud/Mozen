@@ -10,6 +10,14 @@ export const ALL_PRAYER_KEYS: PrayerKey[] = [
   'isha',
 ];
 
+export const OBLIGATORY_PRAYER_KEYS: PrayerKey[] = [
+  'fajr',
+  'dhuhr',
+  'asr',
+  'maghrib',
+  'isha',
+];
+
 export const PRAYER_ARABIC_NAMES: Record<PrayerKey, string> = {
   fajr: 'الفجر',
   sunrise: 'الشروق',
@@ -22,8 +30,48 @@ export const PRAYER_ARABIC_NAMES: Record<PrayerKey, string> = {
 
 const PRAYER_CONFIGS_STORAGE_KEY = 'moazen_prayer_configs_v1';
 
+export type EditablePrayerField =
+  | 'offsetMinutes'
+  | 'soundEnabled'
+  | 'volumePercent'
+  | 'preAlertEnabled'
+  | 'preAlertMinutes'
+  | 'preAlertVoice'
+  | 'silentDuringPrayer'
+  | 'azanVoice'
+  | 'alertMode'
+  | 'iqamaEnabled'
+  | 'iqamaMinutes'
+  | 'iqamaVoice'
+  | 'duaAfterPrayerEnabled'
+  | 'duaAfterVoice'
+  | 'didYouPrayEnabled';
+
+export const EDITABLE_PRAYER_FIELDS: EditablePrayerField[] = [
+  'offsetMinutes',
+  'soundEnabled',
+  'volumePercent',
+  'preAlertEnabled',
+  'preAlertMinutes',
+  'preAlertVoice',
+  'silentDuringPrayer',
+  'azanVoice',
+  'alertMode',
+  'iqamaEnabled',
+  'iqamaMinutes',
+  'iqamaVoice',
+  'duaAfterPrayerEnabled',
+  'duaAfterVoice',
+  'didYouPrayEnabled',
+];
+
 export function isObligatoryPrayer(key: PrayerKey): boolean {
   return key !== 'sunrise' && key !== 'duha';
+}
+
+export function defaultIqamaMinutesForPrayer(key: PrayerKey): number {
+  if (!isObligatoryPrayer(key)) return 0;
+  return key === 'maghrib' ? 7 : 15;
 }
 
 export function loadStoredPrayerConfigs(): Partial<Record<PrayerKey, PrayerConfig>> {
@@ -62,8 +110,34 @@ export function getPrayerConfig(user: UserProfile, key: PrayerKey): PrayerConfig
   const rawOffset = user.manualPrayerAdjustments?.[key] ?? existing?.offsetMinutes ?? 0;
   const clampedOffset = Math.max(-60, Math.min(60, Math.round(Number(rawOffset) || 0)));
   const explicitEnabled = user.prayerAzanEnabled?.[key];
+  const defaultIqamaMins = defaultIqamaMinutesForPrayer(key);
+  const resolvedIqamaMinutes = obligatory
+    ? Math.max(
+        1,
+        Math.min(
+          60,
+          Math.round(Number(existing?.iqamaMinutes ?? user.iqamaIntervals?.[key] ?? defaultIqamaMins))
+        )
+      )
+    : 0;
 
   if (existing) {
+    const rawIqamaVoice = existing.iqamaVoice;
+    const resolvedIqamaEnabled =
+      typeof existing.iqamaEnabled === 'boolean'
+        ? existing.iqamaEnabled
+        : obligatory
+        ? user.iqamaEnabled !== false && rawIqamaVoice !== 'none'
+        : false;
+    const resolvedIqamaVoice =
+      rawIqamaVoice && rawIqamaVoice !== 'none'
+        ? rawIqamaVoice
+        : obligatory
+        ? user.iqamaVoice && user.iqamaVoice !== 'none'
+          ? user.iqamaVoice
+          : 'iqama_1'
+        : 'none';
+
     return {
       prayerKey: key,
       arabicName: PRAYER_ARABIC_NAMES[key],
@@ -76,11 +150,20 @@ export function getPrayerConfig(user: UserProfile, key: PrayerKey): PrayerConfig
       silentDuringPrayer: Boolean(existing.silentDuringPrayer),
       azanVoice: existing.azanVoice || user.prayerAzanVoices?.[key] || defaultVoice,
       alertMode: existing.alertMode || (obligatory ? 'full_azan' : 'short_tone'),
-      iqamaVoice: existing.iqamaVoice || (obligatory ? 'iqama_1' : 'none'),
+      iqamaEnabled: resolvedIqamaEnabled,
+      iqamaMinutes: resolvedIqamaMinutes,
+      iqamaVoice: resolvedIqamaVoice,
       duaAfterPrayerEnabled: existing.duaAfterPrayerEnabled ?? obligatory,
+      duaAfterVoice: existing.duaAfterVoice || 'dua_after_azan',
       didYouPrayEnabled: existing.didYouPrayEnabled !== false,
     };
   }
+
+  const fallbackIqamaVoice = obligatory
+    ? user.iqamaVoice && user.iqamaVoice !== 'none'
+      ? user.iqamaVoice
+      : 'iqama_1'
+    : 'none';
 
   return {
     prayerKey: key,
@@ -99,21 +182,184 @@ export function getPrayerConfig(user: UserProfile, key: PrayerKey): PrayerConfig
     silentDuringPrayer: false,
     azanVoice: user.prayerAzanVoices?.[key] || defaultVoice,
     alertMode: obligatory || key === 'duha' ? 'full_azan' : 'short_tone',
-    iqamaVoice: obligatory ? user.iqamaVoice || 'iqama_1' : 'none',
+    iqamaEnabled: obligatory ? user.iqamaEnabled !== false && user.iqamaVoice !== 'none' : false,
+    iqamaMinutes: resolvedIqamaMinutes,
+    iqamaVoice: fallbackIqamaVoice,
     duaAfterPrayerEnabled: obligatory,
+    duaAfterVoice: 'dua_after_azan',
     didYouPrayEnabled: true,
   };
 }
 
-export function savePrayerConfigToUser(user: UserProfile, config: PrayerConfig): UserProfile {
+export function normalizePrayerConfig(config: PrayerConfig): PrayerConfig {
+  const obligatory = isObligatoryPrayer(config.prayerKey);
   const clampedOffset = Math.max(-60, Math.min(60, Math.round(Number(config.offsetMinutes) || 0)));
-  const normalized: PrayerConfig = {
+  const defaultIqamaMins = defaultIqamaMinutesForPrayer(config.prayerKey);
+  const clampedIqamaMins = obligatory
+    ? Math.max(1, Math.min(60, Math.round(Number(config.iqamaMinutes ?? defaultIqamaMins))))
+    : 0;
+  const resolvedIqamaEnabled =
+    typeof config.iqamaEnabled === 'boolean'
+      ? config.iqamaEnabled
+      : obligatory
+      ? config.iqamaVoice !== 'none'
+      : false;
+  const resolvedIqamaVoice =
+    config.iqamaVoice && config.iqamaVoice !== 'none'
+      ? config.iqamaVoice
+      : obligatory
+      ? 'iqama_1'
+      : 'none';
+
+  return {
     ...config,
     arabicName: PRAYER_ARABIC_NAMES[config.prayerKey],
     offsetMinutes: clampedOffset,
-    volumePercent: Math.max(0, Math.min(100, config.volumePercent)),
-    preAlertMinutes: Math.max(1, Math.min(60, config.preAlertMinutes)),
+    volumePercent: Math.max(0, Math.min(100, Math.round(Number(config.volumePercent) || 0))),
+    preAlertMinutes: Math.max(1, Math.min(60, Math.round(Number(config.preAlertMinutes) || 15))),
+    iqamaEnabled: resolvedIqamaEnabled,
+    iqamaMinutes: clampedIqamaMins,
+    iqamaVoice: resolvedIqamaVoice,
+    duaAfterVoice: config.duaAfterVoice || 'dua_after_azan',
+    didYouPrayEnabled: config.didYouPrayEnabled !== false,
   };
+}
+
+export function computeModifiedPrayerFields(
+  baseline: PrayerConfig,
+  draft: PrayerConfig
+): EditablePrayerField[] {
+  const normBase = normalizePrayerConfig(baseline);
+  const normDraft = normalizePrayerConfig(draft);
+  return EDITABLE_PRAYER_FIELDS.filter((field) => normBase[field] !== normDraft[field]);
+}
+
+export function buildPrayerConfigDraftsMap(
+  user: UserProfile,
+  keys: PrayerKey[] = ALL_PRAYER_KEYS
+): Record<PrayerKey, PrayerConfig> {
+  const result = {} as Record<PrayerKey, PrayerConfig>;
+  keys.forEach((key) => {
+    result[key] = getPrayerConfig(user, key);
+  });
+  return result;
+}
+
+export function hasAnyPrayerDraftChanges(
+  baselines: Partial<Record<PrayerKey, PrayerConfig>>,
+  drafts: Partial<Record<PrayerKey, PrayerConfig>>,
+  keys: PrayerKey[] = OBLIGATORY_PRAYER_KEYS
+): boolean {
+  return keys.some((key) => {
+    const b = baselines[key];
+    const d = drafts[key];
+    if (!b || !d) return false;
+    return computeModifiedPrayerFields(b, d).length > 0;
+  });
+}
+
+export function commitPrayerDraftChanges(
+  user: UserProfile,
+  baselines: Partial<Record<PrayerKey, PrayerConfig>>,
+  drafts: Partial<Record<PrayerKey, PrayerConfig>>,
+  mode: 'all_modified_only' | 'current_only',
+  activePrayerKey: PrayerKey,
+  targetKeys: PrayerKey[] = OBLIGATORY_PRAYER_KEYS
+): UserProfile {
+  const nextConfigs: Partial<Record<PrayerKey, PrayerConfig>> = {
+    ...loadStoredPrayerConfigs(),
+    ...(user.prayerConfigs || {}),
+  };
+  const nextOffsets: Partial<Record<PrayerKey, number>> = {
+    ...(user.manualPrayerAdjustments || {}),
+  };
+  const nextEnabled: Partial<Record<PrayerKey, boolean>> = {
+    ...(user.prayerAzanEnabled || {}),
+  };
+  const nextVoices: Partial<Record<PrayerKey, string>> = {
+    ...(user.prayerAzanVoices || {}),
+  };
+  const nextIqamaIntervals: Partial<Record<PrayerKey, number>> = {
+    ...(user.iqamaIntervals || {}),
+  };
+
+  if (mode === 'all_modified_only') {
+    const modifiedPatch: Partial<PrayerConfig> = {};
+    // Collect modified fields across non-active edited tabs first, then active tab overrides on conflict
+    const orderedKeys = [
+      ...targetKeys.filter((k) => k !== activePrayerKey),
+      activePrayerKey,
+    ];
+    orderedKeys.forEach((k) => {
+      const baseCfg = baselines[k] || getPrayerConfig(user, k);
+      const draftCfg = drafts[k];
+      if (!draftCfg) return;
+      const changed = computeModifiedPrayerFields(baseCfg, draftCfg);
+      const normDraft = normalizePrayerConfig(draftCfg);
+      changed.forEach((field) => {
+        (modifiedPatch as Record<string, unknown>)[field] = normDraft[field];
+      });
+    });
+
+    targetKeys.forEach((k) => {
+      const baseCfg = baselines[k] || getPrayerConfig(user, k);
+      const merged = normalizePrayerConfig({
+        ...baseCfg,
+        ...modifiedPatch,
+        prayerKey: k,
+        arabicName: PRAYER_ARABIC_NAMES[k],
+      });
+      nextConfigs[k] = merged;
+      nextOffsets[k] = merged.offsetMinutes;
+      nextEnabled[k] = merged.soundEnabled;
+      nextVoices[k] = merged.azanVoice;
+      if (isObligatoryPrayer(k) && typeof merged.iqamaMinutes === 'number') {
+        nextIqamaIntervals[k] = merged.iqamaMinutes;
+      }
+    });
+  } else {
+    targetKeys.forEach((k) => {
+      const baseCfg = baselines[k] || getPrayerConfig(user, k);
+      const draftCfg = drafts[k];
+      if (!draftCfg) return;
+      const changed = computeModifiedPrayerFields(baseCfg, draftCfg);
+      if (changed.length === 0 && k !== activePrayerKey) return;
+      const committed = normalizePrayerConfig({
+        ...draftCfg,
+        prayerKey: k,
+        arabicName: PRAYER_ARABIC_NAMES[k],
+      });
+      nextConfigs[k] = committed;
+      nextOffsets[k] = committed.offsetMinutes;
+      nextEnabled[k] = committed.soundEnabled;
+      nextVoices[k] = committed.azanVoice;
+      if (isObligatoryPrayer(k) && typeof committed.iqamaMinutes === 'number') {
+        nextIqamaIntervals[k] = committed.iqamaMinutes;
+      }
+    });
+  }
+
+  saveStoredPrayerConfigs(nextConfigs);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('prayerSettingsUpdated', {
+        detail: { mode, prayerKey: activePrayerKey },
+      })
+    );
+  }
+
+  return {
+    ...user,
+    prayerConfigs: nextConfigs,
+    manualPrayerAdjustments: nextOffsets,
+    prayerAzanEnabled: nextEnabled,
+    prayerAzanVoices: nextVoices,
+    iqamaIntervals: nextIqamaIntervals,
+  };
+}
+
+export function savePrayerConfigToUser(user: UserProfile, config: PrayerConfig): UserProfile {
+  const normalized = normalizePrayerConfig(config);
 
   const nextConfigs: Partial<Record<PrayerKey, PrayerConfig>> = {
     ...loadStoredPrayerConfigs(),
@@ -121,11 +367,18 @@ export function savePrayerConfigToUser(user: UserProfile, config: PrayerConfig):
     [config.prayerKey]: normalized,
   };
 
+  const nextIqamaIntervals: Partial<Record<PrayerKey, number>> = {
+    ...(user.iqamaIntervals || {}),
+  };
+  if (isObligatoryPrayer(config.prayerKey) && typeof normalized.iqamaMinutes === 'number') {
+    nextIqamaIntervals[config.prayerKey] = normalized.iqamaMinutes;
+  }
+
   saveStoredPrayerConfigs(nextConfigs);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent('prayerSettingsUpdated', {
-        detail: { prayerKey: config.prayerKey, offsetMinutes: clampedOffset },
+        detail: { prayerKey: config.prayerKey, offsetMinutes: normalized.offsetMinutes },
       })
     );
   }
@@ -135,7 +388,7 @@ export function savePrayerConfigToUser(user: UserProfile, config: PrayerConfig):
     prayerConfigs: nextConfigs,
     manualPrayerAdjustments: {
       ...(user.manualPrayerAdjustments || {}),
-      [config.prayerKey]: clampedOffset,
+      [config.prayerKey]: normalized.offsetMinutes,
     },
     prayerAzanEnabled: {
       ...(user.prayerAzanEnabled || {}),
@@ -145,6 +398,7 @@ export function savePrayerConfigToUser(user: UserProfile, config: PrayerConfig):
       ...(user.prayerAzanVoices || {}),
       [config.prayerKey]: normalized.azanVoice,
     },
+    iqamaIntervals: nextIqamaIntervals,
   };
 }
 
@@ -161,6 +415,9 @@ export function applyPrayerConfigToAllUser(user: UserProfile, template: PrayerCo
   };
   const nextVoices: Partial<Record<PrayerKey, string>> = {
     ...(user.prayerAzanVoices || {}),
+  };
+  const nextIqamaIntervals: Partial<Record<PrayerKey, number>> = {
+    ...(user.iqamaIntervals || {}),
   };
 
   const regularAzanVoices = new Set([
@@ -183,7 +440,7 @@ export function applyPrayerConfigToAllUser(user: UserProfile, template: PrayerCo
         ? current.azanVoice
         : template.azanVoice;
 
-    const updated: PrayerConfig = {
+    const updated = normalizePrayerConfig({
       ...current,
       soundEnabled: template.soundEnabled,
       volumePercent: Math.max(0, Math.min(100, template.volumePercent)),
@@ -193,15 +450,21 @@ export function applyPrayerConfigToAllUser(user: UserProfile, template: PrayerCo
       silentDuringPrayer: template.silentDuringPrayer,
       azanVoice: voice,
       alertMode: template.alertMode,
+      iqamaEnabled: isObligatoryPrayer(key) ? template.iqamaEnabled : false,
+      iqamaMinutes: isObligatoryPrayer(key) ? template.iqamaMinutes : 0,
       iqamaVoice: template.iqamaVoice,
       duaAfterPrayerEnabled: template.duaAfterPrayerEnabled,
+      duaAfterVoice: template.duaAfterVoice || 'dua_after_azan',
       didYouPrayEnabled: template.didYouPrayEnabled !== false,
-    };
+    });
 
     nextConfigs[key] = updated;
     nextOffsets[key] = updated.offsetMinutes;
     nextEnabled[key] = updated.soundEnabled;
     nextVoices[key] = updated.azanVoice;
+    if (isObligatoryPrayer(key) && typeof updated.iqamaMinutes === 'number') {
+      nextIqamaIntervals[key] = updated.iqamaMinutes;
+    }
   });
 
   saveStoredPrayerConfigs(nextConfigs);
@@ -219,6 +482,7 @@ export function applyPrayerConfigToAllUser(user: UserProfile, template: PrayerCo
     manualPrayerAdjustments: nextOffsets,
     prayerAzanEnabled: nextEnabled,
     prayerAzanVoices: nextVoices,
+    iqamaIntervals: nextIqamaIntervals,
   };
 }
 
