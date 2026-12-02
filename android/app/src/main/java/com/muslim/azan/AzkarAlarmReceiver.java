@@ -23,6 +23,8 @@ import org.json.JSONObject;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Triggered by Android AlarmManager even when the app is completely closed or screen is locked.
@@ -237,31 +239,48 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             );
         }
 
-        // Rolling schedule maintenance protected by goAsync() so Android 12-16 does not kill the thread prematurely
+        // Rolling schedule maintenance protected by goAsync() on a bounded executor so Android 12-16 does not kill work prematurely
         final PendingResult pendingResult = goAsync();
         final Context appContext = context.getApplicationContext();
-        new Thread(() -> {
-            try {
-                long lastRecalc = prefs.getLong("last_recalculated_epoch_ms", 0L);
-                if (nowMs - lastRecalc > 6 * 3600 * 1000L) {
-                    Log.d(TAG, "Rolling schedule recalculation triggered by alarm receiver");
-                    BootReceiver.recalculateAndScheduleAll(appContext);
+        final ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            executor.execute(() -> {
+                try {
+                    long lastRecalc = prefs.getLong("last_recalculated_epoch_ms", 0L);
+                    if (nowMs - lastRecalc > 6 * 3600 * 1000L) {
+                        Log.d(TAG, "Rolling schedule recalculation triggered by alarm receiver");
+                        BootReceiver.recalculateAndScheduleAll(appContext);
+                    }
+                } catch (Throwable e) {
+                    Log.e(TAG, "Error in rolling schedule maintenance", e);
+                } finally {
+                    if (wakeLock != null && wakeLock.isHeld()) {
+                        try {
+                            wakeLock.release();
+                        } catch (Exception ignored) {}
+                    }
+                    if (pendingResult != null) {
+                        try {
+                            pendingResult.finish();
+                        } catch (Exception ignored) {}
+                    }
                 }
-            } catch (Exception e) {
-                Log.e(TAG, "Error in rolling schedule maintenance", e);
-            } finally {
-                if (wakeLock != null && wakeLock.isHeld()) {
-                    try {
-                        wakeLock.release();
-                    } catch (Exception ignored) {}
-                }
-                if (pendingResult != null) {
-                    try {
-                        pendingResult.finish();
-                    } catch (Exception ignored) {}
-                }
+            });
+        } catch (Throwable submitEx) {
+            Log.e(TAG, "Failed submitting rolling maintenance task", submitEx);
+            if (wakeLock != null && wakeLock.isHeld()) {
+                try {
+                    wakeLock.release();
+                } catch (Exception ignored) {}
             }
-        }).start();
+            if (pendingResult != null) {
+                try {
+                    pendingResult.finish();
+                } catch (Exception ignored) {}
+            }
+        } finally {
+            executor.shutdown();
+        }
     }
 
     private void postFallbackNotification(

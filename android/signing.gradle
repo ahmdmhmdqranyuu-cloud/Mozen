@@ -1,9 +1,8 @@
 // Centralized, non-blocking Release & Debug APK signing configuration for Muslim Plus (:app).
-// Official GitHub Secrets / local environment variables are used when provided:
+// Official GitHub Secrets / local environment variables are required for signed Release APKs:
 //   KEYSTORE_FILE, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
-// If official credentials are not supplied, the build NEVER fails with a missing-password error;
-// it checks for an auto-generated CI keystore or cleanly falls back to debug signing so
-// `./gradlew assembleRelease` always succeeds.
+// Debug builds always succeed with Android debug signing; Release builds stay unsigned if
+// official secrets are absent rather than silently falling back to a debug or ephemeral keystore.
 
 ext.resolveKeystoreFile = { String rawPath ->
     if (rawPath == null || rawPath.trim().isEmpty()) {

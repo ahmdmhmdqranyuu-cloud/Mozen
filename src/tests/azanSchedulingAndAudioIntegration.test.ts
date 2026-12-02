@@ -229,30 +229,26 @@ function runIntegrationTests() {
         'signing.gradle must allow non-blocking Release builds when keystore passwords are not provided'
       );
 
-      const workflowAndroid = fs.readFileSync(path.join(rootDir, '.github/workflows/android.yml'), 'utf8');
-      const workflowApk = fs.readFileSync(path.join(rootDir, '.github/workflows/build-apk.yml'), 'utf8');
+      assert.equal(
+        fs.existsSync(path.join(rootDir, '.github/workflows/android.yml')),
+        false,
+        'Duplicate workflow android.yml must remain removed'
+      );
+      assert.equal(
+        fs.existsSync(path.join(rootDir, '.github/workflows/build-apk.yml')),
+        false,
+        'Duplicate workflow build-apk.yml must remain removed'
+      );
       const workflowBuild = fs.readFileSync(path.join(rootDir, '.github/workflows/build.yml'), 'utf8');
-      assert.match(workflowAndroid, /actions\/cache@v4/);
-      assert.match(workflowApk, /actions\/cache@v4/);
       assert.match(workflowBuild, /actions\/cache@v4/);
-      assert.match(workflowAndroid, /sleep "\$BACKOFF_SEC"/, 'android.yml must retry on HTTP 429/transient Maven failures');
-      assert.match(workflowApk, /sleep "\$BACKOFF_SEC"/, 'build-apk.yml must retry on HTTP 429/transient Maven failures');
       assert.match(workflowBuild, /sleep "\$BACKOFF_SEC"/, 'build.yml must retry on HTTP 429/transient Maven failures');
-      assert.match(workflowAndroid, /org\.gradle\.internal\.repository\.max\.retries=6/);
-      assert.match(workflowApk, /org\.gradle\.internal\.repository\.max\.retries=6/);
       assert.match(workflowBuild, /org\.gradle\.internal\.repository\.max\.retries=6/);
       assert.match(workflowBuild, /:app:assembleRelease/, 'build.yml must assemble :app Release APK');
       assert.equal(workflowBuild.includes(':wear'), false, 'build.yml must not reference removed :wear module');
-      assert.equal(workflowApk.includes(':wear'), false, 'build-apk.yml must not reference removed :wear module');
-      assert.equal(workflowAndroid.includes(':wear'), false, 'android.yml must not reference removed :wear module');
       assert.equal(workflowBuild.includes(':app:bundleRelease'), false, 'build.yml must build Release APKs ONLY (no AAB)');
       assert.equal(workflowBuild.includes('MuslimPlus-Release-AAB'), false, 'build.yml must not upload AAB artifacts');
-      assert.equal(workflowApk.includes(':app:bundleRelease'), false, 'build-apk.yml must build Release APKs ONLY (no AAB)');
-      assert.equal(workflowApk.includes('MuslimPlus-Release-AAB'), false, 'build-apk.yml must not upload AAB artifacts');
       assert.match(workflowBuild, /verify_release_apk\.py/, 'build.yml must verify images and MP3 assets in Release APK');
-      assert.match(workflowApk, /verify_release_apk\.py/, 'build-apk.yml must verify images and MP3 assets in Release APK');
       assert.equal(workflowBuild.includes('keytool -genkeypair'), false, 'build.yml must NOT generate ephemeral keystores for Release');
-      assert.equal(workflowApk.includes('keytool -genkeypair'), false, 'build-apk.yml must NOT generate ephemeral keystores for Release');
       assert.match(signingGradle, /UNSIGNED_RELEASE_REQUIRES_KEYSTORE_SECRETS/, 'signing.gradle must not silently fall back to debug signing on Release');
 
       const readmeMd = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
@@ -321,6 +317,8 @@ function runIntegrationTests() {
 
       const appGradle = fs.readFileSync(path.join(rootDir, 'android/app/build.gradle'), 'utf8');
       assert.match(appGradle, /apply from:\s*rootProject\.file\('signing\.gradle'\)/, 'app/build.gradle must apply signing.gradle');
+      assert.match(appGradle, /androidx\.activity:activity-ktx:/, 'app/build.gradle must include androidx.activity:activity-ktx for MainActivity edge-to-edge APIs');
+      assert.equal(appGradle.includes('bundle {'), false, 'app/build.gradle must not configure AAB bundle splits (APK only)');
       assert.match(appGradle, /shrinkResources\s+false/, 'app/build.gradle must set shrinkResources false temporarily in Release');
       assert.equal(appGradle.includes('compose true'), false, 'app/build.gradle must not enable Jetpack Compose');
       const keepXml = fs.readFileSync(path.join(rootDir, 'android/app/src/main/res/raw/keep.xml'), 'utf8');
@@ -348,19 +346,18 @@ function runIntegrationTests() {
       assert.match(proguardRules, /-keep class androidx\.media\.\*\*/, 'proguard-rules.pro must keep androidx.media classes');
       assert.match(proguardRules, /-dontwarn org\.codehaus\.mojo\.animal_sniffer\.\*\*/, 'proguard-rules.pro must guard optional annotations under R8 fullMode');
 
-      assert.match(workflowApk, /build-and-test-debug:/, 'build-apk.yml must separate Debug job');
-      assert.match(workflowApk, /build-and-verify-release:/, 'build-apk.yml must separate Release job');
-      assert.match(workflowApk, /secrets\.KEYSTORE_FILE/, 'build-apk.yml must support KEYSTORE_FILE secret');
-      assert.match(workflowApk, /secrets\.KEYSTORE_BASE64/, 'build-apk.yml must support KEYSTORE_BASE64 secret');
-      assert.match(workflowApk, /:app:testDebugUnitTest\s+:app:lintDebug\s+:app:assembleDebug/, 'build-apk.yml Debug job must test, lint, and assemble :app');
-      assert.match(workflowApk, /:app:assembleRelease/, 'build-apk.yml Release job must build Release APK for :app');
-      assert.match(workflowApk, /keytool -list/, 'build-apk.yml must validate release keystore when provided');
-      assert.match(workflowApk, /zipalign"\s+-c\s+-v\s+4/, 'build-apk.yml must verify 4-byte APK alignment');
-      assert.match(workflowApk, /apksigner"\s+verify\s+--verbose\s+--print-certs/, 'build-apk.yml must verify APK certificates');
-      assert.match(workflowApk, /Verified using v2 scheme/, 'build-apk.yml must assert V2 scheme on Release APK');
-      assert.match(workflowApk, /Verified using v3 scheme/, 'build-apk.yml must assert V3 scheme on Release APK');
-      assert.match(workflowAndroid, /:app:testDebugUnitTest\s+:app:lintDebug\s+:app:assembleDebug/, 'android.yml must run tests, strict lint, and debug APK for :app');
-      assert.match(workflowAndroid, /zipalign"\s+-c\s+-v\s+4/, 'android.yml must verify Debug APK alignment');
+      assert.match(workflowBuild, /verify-and-debug:/, 'build.yml must separate Debug job');
+      assert.match(workflowBuild, /build-release:/, 'build.yml must separate Release job');
+      assert.match(workflowBuild, /secrets\.KEYSTORE_FILE/, 'build.yml must support KEYSTORE_FILE secret');
+      assert.match(workflowBuild, /secrets\.KEYSTORE_BASE64/, 'build.yml must support KEYSTORE_BASE64 secret');
+      assert.match(workflowBuild, /:app:testDebugUnitTest\s+:app:lintDebug\s+:app:assembleDebug/, 'build.yml Debug job must test, lint, and assemble :app');
+      assert.match(workflowBuild, /:app:assembleRelease/, 'build.yml Release job must build Release APK for :app');
+      assert.match(workflowBuild, /keytool -list/, 'build.yml must validate release keystore when provided');
+      assert.match(workflowBuild, /zipalign"\s+-c\s+-v\s+4/, 'build.yml must verify 4-byte APK alignment');
+      assert.match(workflowBuild, /apksigner"\s+verify\s+--verbose\s+--print-certs/, 'build.yml must verify APK certificates');
+      assert.match(workflowBuild, /Verified using v2 scheme/, 'build.yml must assert V2 scheme on Release APK');
+      assert.match(workflowBuild, /Verified using v3 scheme/, 'build.yml must assert V3 scheme on Release APK');
+      assert.match(workflowBuild, /npx tsc --noEmit/, 'build.yml must run TypeScript check');
 
       const settingsGradle = fs.readFileSync(path.join(rootDir, 'android/settings.gradle'), 'utf8');
       assert.match(settingsGradle, /include\s+':app'/, 'settings.gradle must include :app');
@@ -426,6 +423,16 @@ function runIntegrationTests() {
         azanServiceJava,
         /perPrayerSoundOverride/,
         'AzkarAudioService must honor explicit per-prayer soundEnabled=false as well as true'
+      );
+      assert.match(
+        azanServiceJava,
+        /perPrayerPreAlertOverride/,
+        'AzkarAudioService must honor explicit per-prayer preAlertEnabled overrides'
+      );
+      assert.match(
+        azanServiceJava,
+        /perPrayerIqamaOverride/,
+        'AzkarAudioService must honor explicit per-prayer iqamaEnabled/iqamaVoice overrides'
       );
       assert.match(
         azanServiceJava,
@@ -588,6 +595,14 @@ function runIntegrationTests() {
       assert.match(bootReceiverJava, /"القاهرة"/, 'BootReceiver must fall back to القاهرة default city');
       assert.match(bootReceiverJava, /"egypt"/, 'BootReceiver must fall back to egypt calculation method');
       assert.match(bootReceiverJava, /iqamaMinutesArr\[0\]/, 'BootReceiver must pass dynamic Fajr Iqama delay into computeSalawatWindowForDay');
+      assert.match(bootReceiverJava, /Executors\.newSingleThreadExecutor/, 'BootReceiver must use bounded ExecutorService under goAsync()');
+      assert.equal(bootReceiverJava.includes('new Thread('), false, 'BootReceiver must not spawn unbounded raw Threads');
+
+      const prayerCalcJava = fs.readFileSync(
+        path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/PrayerTimeCalculator.java'),
+        'utf8'
+      );
+      assert.match(prayerCalcJava, /toMinutes\(dhuhrHours\)\s*\+\s*2/, 'PrayerTimeCalculator must match prayerTimes.ts Dhuhr +2m ihtiyat');
 
       const appTsx = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf8');
       assert.match(appTsx, /soundService\.isPlaying\('azan'\)/, 'Web VolumeDown handler must stop Azan only');
@@ -625,6 +640,8 @@ function runIntegrationTests() {
       );
       assert.match(alarmReceiverJava, /STAGE_RECEIVER_ARRIVED/, 'AzkarAlarmReceiver must record STAGE_RECEIVER_ARRIVED');
       assert.match(alarmReceiverJava, /EXPIRED_STALE/, 'AzkarAlarmReceiver must guard against expired prayer triggers');
+      assert.match(alarmReceiverJava, /Executors\.newSingleThreadExecutor/, 'AzkarAlarmReceiver must use bounded ExecutorService under goAsync()');
+      assert.equal(alarmReceiverJava.includes('new Thread('), false, 'AzkarAlarmReceiver must not spawn unbounded raw Threads');
 
       assert.match(azanServiceJava, /FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK/, 'AzkarAudioService must run with mediaPlayback foreground service type');
       assert.match(azanServiceJava, /shouldSuppressAudioForDeviceSilentOrDnd/, 'AzkarAudioService must respect device Silent and DND modes');

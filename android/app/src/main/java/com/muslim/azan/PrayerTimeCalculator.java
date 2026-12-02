@@ -288,11 +288,15 @@ public class PrayerTimeCalculator {
         } else if (method.contains("dubai") || method.contains("uae") || method.contains("gulf")) {
             fajrAngle = 18.2;
             ishaAngle = 18.2;
-        } else {
+        } else if (method.contains("makkah") || method.contains("qura")) {
             // Umm al-Qura (umm_al_qura / makkah): Fajr 18.5°, Isha 90 minutes after Maghrib
             fajrAngle = 18.5;
             ishaFixedInterval = true;
             ishaFixedMinutes = 90;
+        } else {
+            // Default Egyptian General Authority (matches prayerTimes.ts resolveCalculationMethodId fallback)
+            fajrAngle = 19.5;
+            ishaAngle = 17.5;
         }
 
         // Iterative per-prayer solar ephemeris refinement (Jean Meeus / PrayTimes standard)
@@ -374,7 +378,7 @@ public class PrayerTimeCalculator {
             }
         }
 
-        int dhuhrMin = DailyPrayerTimes.clampMinute(toMinutes(dhuhrHours));
+        int dhuhrMin = DailyPrayerTimes.clampMinute(toMinutes(dhuhrHours) + 2);
         int sunriseMin = Math.min(dhuhrMin - 30, DailyPrayerTimes.clampMinute(toMinutes(sunriseHours)));
         int fajrMin = Math.min(sunriseMin - 15, DailyPrayerTimes.clampMinute(toMinutes(fajrHours)));
         int asrMin = Math.max(dhuhrMin + 20, DailyPrayerTimes.clampMinute(toMinutes(asrHours)));

@@ -1170,18 +1170,36 @@ class ReminderScheduler {
     const targetBridge = bridge.AndroidBridge || bridge.Android;
     if (targetBridge && typeof targetBridge.scheduleAlarm === 'function') {
       try {
-        const payload: Array<Record<string, unknown>> = slots.slice(0, 250).map((s) => ({
-          section: s.section,
-          title: s.title,
-          body: s.body,
-          triggerEpochMs: s.triggerTime.getTime(),
-          audioTrackId: s.audioTrackId,
-          autoPlay: s.autoPlay,
-          floatingWindowEnabled: false,
-          lockScreenEnabled: false,
-          wakeScreenEnabled: false,
-          repeatIntervalMs: s.repeatIntervalMs || 0,
-        }));
+        const nowEpochMs = Date.now();
+        const salawatCutoffMs = nowEpochMs + 48 * 3600 * 1000;
+        const hasCity = Boolean(this.currentCity);
+        const priorityPayload: Array<Record<string, unknown>> = [];
+        const salawatPayload: Array<Record<string, unknown>> = [];
+
+        slots.forEach((s) => {
+          const triggerMs = s.triggerTime.getTime();
+          if (triggerMs <= nowEpochMs - 60_000) return;
+          if (hasCity && s.section === 'prePrayerAlert') return;
+          const mapped = {
+            section: s.section,
+            title: s.title,
+            body: s.body,
+            triggerEpochMs: triggerMs,
+            audioTrackId: s.audioTrackId,
+            autoPlay: s.autoPlay,
+            floatingWindowEnabled: false,
+            lockScreenEnabled: false,
+            wakeScreenEnabled: false,
+            repeatIntervalMs: s.repeatIntervalMs || 0,
+          };
+          if (s.section === 'salawat') {
+            if (triggerMs <= salawatCutoffMs && salawatPayload.length < 60) {
+              salawatPayload.push(mapped);
+            }
+          } else {
+            priorityPayload.push(mapped);
+          }
+        });
 
         let savedAzanVoice = 'makkah';
         let savedFajrVoice = 'abdulbasit_fajr';
@@ -1230,9 +1248,7 @@ class ReminderScheduler {
               if (p.key === 'sunrise') return;
               const pCfg = resolvedProf ? getPrayerConfig(resolvedProf, p.key) : undefined;
               const isDuha = p.key === 'duha';
-              if (!isDuha && prayerAlerts[p.key] === false) return;
-              if (pCfg && pCfg.soundEnabled === false) return;
-              if (p.timestamp.getTime() <= Date.now()) return;
+              if (p.timestamp.getTime() <= nowEpochMs) return;
 
               const iqamaMinutes =
                 pCfg?.iqamaMinutes ??
@@ -1242,13 +1258,21 @@ class ReminderScheduler {
               const trackId =
                 customVoice ||
                 (p.key === 'fajr' ? savedFajrVoice : isDuha ? 'duha_surah' : savedAzanVoice);
+              const azanAutoPlay = isDuha
+                ? (pCfg ? pCfg.soundEnabled !== false : true)
+                : azanSoundEnabled &&
+                  prayerAlerts[p.key] !== false &&
+                  (pCfg ? pCfg.soundEnabled !== false : true);
 
-              // Pre-Prayer Alert Slot based on per-prayer config
-              if (!isDuha && (pCfg?.preAlertEnabled ?? true)) {
-                const preLead = pCfg?.preAlertMinutes || 15;
+              // Pre-Prayer Alert Slot based on per-prayer config (independent of Azan mute)
+              if (
+                !isDuha &&
+                (pCfg?.preAlertEnabled ?? (this.settings.prePrayerAlert?.enabled !== false))
+              ) {
+                const preLead = pCfg?.preAlertMinutes || this.settings.prePrayerAlert?.minutesBeforePrayer || 15;
                 const preEpoch = p.timestamp.getTime() - preLead * 60 * 1000;
-                if (preEpoch > Date.now()) {
-                  payload.push({
+                if (preEpoch > nowEpochMs) {
+                  priorityPayload.push({
                     section: 'prePrayerAlert',
                     prayerKey: p.key,
                     prayerName: p.name,
@@ -1256,44 +1280,54 @@ class ReminderScheduler {
                     title: `اقتربت صلاة ${p.name}`,
                     body: `«إِنَّ الصَّلَاةَ كَانَتْ عَلَى الْمُؤْمِنِينَ كِتَابًا مَوْقُوتًا» • متبقي ${preLead} دقيقة على أذان ${p.name}`,
                     triggerEpochMs: preEpoch,
-                    audioTrackId: pCfg?.preAlertVoice || 'pre_prayer_15m',
-                    autoPlay: true,
+                    audioTrackId:
+                      pCfg?.preAlertVoice ||
+                      resolvedProf?.appSounds?.prePrayer?.trackId ||
+                      'pre_prayer_15m',
+                    autoPlay: this.settings.prePrayerAlert?.autoPlaySound !== false,
                     floatingWindowEnabled: false,
                     lockScreenEnabled: false,
                     wakeScreenEnabled: false,
                     repeatIntervalMs: 0,
-                    volumePercent: pCfg?.volumePercent ?? 100,
+                    volumePercent:
+                      resolvedProf?.appSounds?.prePrayer?.volumePercent ??
+                      pCfg?.volumePercent ??
+                      90,
                   });
                 }
               }
 
               // Prayer Azan / Duha Slot
-              payload.push({
-                section: isDuha ? 'duha_prayer' : 'prayer_azan',
-                prayerKey: p.key,
-                prayerName: p.name,
-                cityName: this.currentCity!.name,
-                iqamaDurationMinutes:
-                  isDuha || pCfg?.iqamaEnabled === false ? 0 : iqamaMinutes,
-                title: isDuha ? 'حان الآن وقت صلاة الضحى' : `حان الآن موعد أذان ${p.name}`,
-                body: isDuha
-                  ? 'صلاة الأوابين: ركعتا الضحى نورٌ وبركة في يومك'
-                  : `الله أكبر • حان وقت صلاة ${p.name} حسب توقيت ${this.currentCity!.name}`,
-                triggerEpochMs: p.timestamp.getTime(),
-                audioTrackId: trackId,
-                autoPlay: isDuha ? true : azanSoundEnabled,
-                alertMode: pCfg?.alertMode || 'full_azan',
-                silentDuringPrayer: Boolean(pCfg?.silentDuringPrayer),
-                duaAfterPrayerEnabled: pCfg?.duaAfterPrayerEnabled !== false,
-                duaAfterVoice: pCfg?.duaAfterVoice || 'dua_after_azan',
-                floatingWindowEnabled: false,
-                lockScreenEnabled: false,
-                wakeScreenEnabled: false,
-                repeatIntervalMs: 0,
-                volumePercent: pCfg?.volumePercent ?? 100,
-              });
+              const shouldScheduleMain =
+                !isDuha || azanAutoPlay || Boolean(pCfg?.silentDuringPrayer);
+              if (shouldScheduleMain) {
+                priorityPayload.push({
+                  section: isDuha ? 'duha_prayer' : 'prayer_azan',
+                  prayerKey: p.key,
+                  prayerName: p.name,
+                  cityName: this.currentCity!.name,
+                  iqamaDurationMinutes:
+                    isDuha || pCfg?.iqamaEnabled === false ? 0 : iqamaMinutes,
+                  title: isDuha ? 'حان الآن وقت صلاة الضحى' : `حان الآن موعد أذان ${p.name}`,
+                  body: isDuha
+                    ? 'صلاة الأوابين: ركعتا الضحى نورٌ وبركة في يومك'
+                    : `الله أكبر • حان وقت صلاة ${p.name} حسب توقيت ${this.currentCity!.name}`,
+                  triggerEpochMs: p.timestamp.getTime(),
+                  audioTrackId: trackId,
+                  autoPlay: azanAutoPlay,
+                  alertMode: pCfg?.alertMode || 'full_azan',
+                  silentDuringPrayer: Boolean(pCfg?.silentDuringPrayer),
+                  duaAfterPrayerEnabled: pCfg?.duaAfterPrayerEnabled !== false,
+                  duaAfterVoice: pCfg?.duaAfterVoice || 'dua_after_azan',
+                  floatingWindowEnabled: false,
+                  lockScreenEnabled: false,
+                  wakeScreenEnabled: false,
+                  repeatIntervalMs: 0,
+                  volumePercent: pCfg?.volumePercent ?? 100,
+                });
+              }
 
-              // Iqama Slot
+              // Iqama Slot (independent of Azan soundEnabled toggle unless alertMode is silent/vibrate_only)
               const resolvedIqamaVoice =
                 pCfg?.iqamaVoice || resolvedProf?.iqamaVoice || 'iqama_1';
               const iqamaAllowed =
@@ -1306,8 +1340,8 @@ class ReminderScheduler {
                 pCfg?.alertMode !== 'vibrate_only';
               if (iqamaAllowed) {
                 const iqamaEpoch = p.timestamp.getTime() + iqamaMinutes * 60 * 1000;
-                if (iqamaEpoch > Date.now()) {
-                  payload.push({
+                if (iqamaEpoch > nowEpochMs) {
+                  priorityPayload.push({
                     section: 'iqama',
                     prayerKey: p.key,
                     prayerName: p.name,
@@ -1344,8 +1378,8 @@ class ReminderScheduler {
             const qDate = new Date();
             qDate.setDate(qDate.getDate() + dayOffset);
             qDate.setHours(Number.isFinite(qH) ? qH : 2, Number.isFinite(qM) ? qM : 30, 0, 0);
-            if (qDate.getTime() > Date.now()) {
-              payload.push({
+            if (qDate.getTime() > nowEpochMs) {
+              priorityPayload.push({
                 section: 'qiyamCustom',
                 title: 'تنبيه قيام الليل • ورد المناجاة',
                 body: customQiyamBody,
@@ -1361,7 +1395,9 @@ class ReminderScheduler {
           });
         }
 
-        // Send 7-day schedule to Android AlarmManager
+        const payload = [...priorityPayload, ...salawatPayload].slice(0, 320);
+
+        // Send priority 7-day prayers + bounded Salawat schedule to Android AlarmManager
         targetBridge.scheduleAlarm(JSON.stringify(payload));
 
         // Also permanently sync base config with Android so BootReceiver can recalculate autonomously

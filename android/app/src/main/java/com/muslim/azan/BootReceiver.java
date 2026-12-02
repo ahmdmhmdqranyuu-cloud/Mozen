@@ -13,6 +13,8 @@ import java.util.Calendar;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Autonomously recalculates prayer times and reschedules all exact alarms
@@ -35,25 +37,39 @@ public class BootReceiver extends BroadcastReceiver {
 
         final PendingResult pendingResult = goAsync();
         final Context appContext = context.getApplicationContext();
-        new Thread(() -> {
-            try {
-                recalculateAndScheduleAll(appContext);
-                if ("android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED".equals(action)) {
-                    SharedPreferences sp = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-                    if (sp.getBoolean("onboarding_completed", false)) {
-                        String lang = sp.getString("app_language", "ar");
-                        com.muslim.azan.data.PermissionMonitorNotifier.INSTANCE
-                                .evaluateAndSyncNotifications(appContext, lang != null ? lang : "ar");
+        final ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            executor.execute(() -> {
+                try {
+                    recalculateAndScheduleAll(appContext);
+                    if ("android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED".equals(action)) {
+                        SharedPreferences sp = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                        if (sp.getBoolean("onboarding_completed", false)) {
+                            String lang = sp.getString("app_language", "ar");
+                            com.muslim.azan.data.PermissionMonitorNotifier.INSTANCE
+                                    .evaluateAndSyncNotifications(appContext, lang != null ? lang : "ar");
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.e(TAG, "Error in BootReceiver background recalculation", t);
+                } finally {
+                    if (pendingResult != null) {
+                        try {
+                            pendingResult.finish();
+                        } catch (Exception ignored) {}
                     }
                 }
-            } finally {
-                if (pendingResult != null) {
-                    try {
-                        pendingResult.finish();
-                    } catch (Exception ignored) {}
-                }
+            });
+        } catch (Throwable submitEx) {
+            Log.e(TAG, "Failed submitting BootReceiver background task", submitEx);
+            if (pendingResult != null) {
+                try {
+                    pendingResult.finish();
+                } catch (Exception ignored) {}
             }
-        }).start();
+        } finally {
+            executor.shutdown();
+        }
     }
 
     /**
@@ -317,7 +333,7 @@ public class BootReceiver extends BroadcastReceiver {
                     }
 
                     // Schedule Iqama alert using per-prayer configured delay when enabled
-                    boolean hasIqamaSlot = isObligatory && iqamaEnabledArr[pIdx] && soundEnabledArr[pIdx]
+                    boolean hasIqamaSlot = isObligatory && iqamaEnabledArr[pIdx]
                             && iqamaVoiceArr[pIdx] != null && !iqamaVoiceArr[pIdx].isEmpty()
                             && !"none".equals(iqamaVoiceArr[pIdx])
                             && !"silent".equals(alertModeArr[pIdx]) && !"vibrate_only".equals(alertModeArr[pIdx]);

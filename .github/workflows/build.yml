@@ -12,6 +12,15 @@ on:
       - main
       - master
   workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Create/update a GitHub Release with the verified Mobile Release APK attached'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 permissions:
   contents: write
@@ -22,7 +31,7 @@ concurrency:
 
 jobs:
   verify-and-debug:
-    name: Unit Tests, Lint & Debug APK (:app)
+    name: Web Typecheck, Unit Tests, Lint & Debug APK (:app)
     runs-on: ubuntu-latest
 
     steps:
@@ -35,16 +44,20 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Node.js 20 & Sync React PWA Assets
+      - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: 'npm'
 
-      - name: Build & Sync React Web App into Android Assets
+      - name: Build & Sync React Web App, Typecheck & Run TS Integration Tests
         run: |
           npm ci || npm install
+          npx tsc --noEmit
           npm run android:sync-web
+          npx tsx src/tests/azanSchedulingAndAudioIntegration.test.ts
+          npx tsx src/tests/advancedPrayerSettings.test.ts
+          npx tsx src/tests/muslimPlusFeatureUpdates.test.ts
 
       - name: Cache Gradle & Android Wrapper
         uses: actions/cache@v4
@@ -83,7 +96,7 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew android/gradlew
 
-      - name: Run Unit Tests, Lint & Debug APK (with HTTP 429 Retry)
+      - name: Run Unit Tests, Strict Lint & Assemble Debug APK (with HTTP 429 Retry)
         working-directory: android
         run: |
           MAX_ATTEMPTS=4
@@ -114,6 +127,31 @@ jobs:
             echo "::error::Unit tests, lint, or Debug build failed after $MAX_ATTEMPTS attempts."
             exit 1
           fi
+
+      - name: Verify Debug APK Alignment & Signature
+        run: |
+          APP_DEBUG_APK=$(find android/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+          if [ -z "$APP_DEBUG_APK" ] || [ ! -s "$APP_DEBUG_APK" ]; then
+            echo "::error::Missing expected Debug APK output."
+            exit 1
+          fi
+          ls -lh "$APP_DEBUG_APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$APP_DEBUG_APK" >/tmp/badging-debug.log || {
+            cat /tmp/badging-debug.log
+            exit 1
+          }
+          head -n 5 /tmp/badging-debug.log
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$APP_DEBUG_APK" >/tmp/zipalign-debug.log || {
+            tail -n 25 /tmp/zipalign-debug.log
+            exit 1
+          }
+          tail -n 5 /tmp/zipalign-debug.log
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APP_DEBUG_APK"
+          {
+            echo "### Debug Build Verification"
+            echo "- Mobile Debug APK: \`$(basename "$APP_DEBUG_APK")\` ($(du -h "$APP_DEBUG_APK" | cut -f1))"
+            echo "- Unit tests (\`:app:testDebugUnitTest\`), strict \`:app:lintDebug\`, \`zipalign -c -v 4\`, and \`apksigner verify\` passed."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -211,6 +249,11 @@ jobs:
             python3 -c 'import base64, os, re; raw = os.environ["RAW_KS_PAYLOAD"].strip(); raw = raw.split(";base64,", 1)[1] if raw.startswith("data:") and ";base64," in raw else raw; cleaned = re.sub(r"\s+", "", raw); cleaned += "=" * ((-len(cleaned)) % 4); open(os.environ["KEYSTORE_OUT"], "wb").write(base64.urlsafe_b64decode(cleaned) if ("-" in cleaned or "_" in cleaned) else base64.b64decode(cleaned, validate=False))'
           fi
 
+          if [ ! -s "$KEYSTORE_OUT" ]; then
+            echo "::error::Decoded release keystore file is empty."
+            exit 1
+          fi
+
           if ! KEYTOOL_INFO=$(keytool -list -v -keystore "$KEYSTORE_OUT" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" 2>&1); then
             echo "::error::keytool failed to validate keystore credentials/alias."
             printf '%s\n' "$KEYTOOL_INFO" | head -n 20
@@ -300,6 +343,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump resources "$APP_RELEASE_APK" >/tmp/app-resources.log
           python3 android/scripts/verify_release_apk.py "$APP_RELEASE_APK" /tmp/app-resources.log
 
+          echo "APP_RELEASE_APK_PATH=$APP_RELEASE_APK" >> "$GITHUB_ENV"
           {
             echo "### Release Build Summary (${SIGNING_MODE_LABEL})"
             echo "- Mobile Release APK: \`$(basename "$APP_RELEASE_APK")\` ($(du -h "$APP_RELEASE_APK" | cut -f1))"
@@ -312,3 +356,23 @@ jobs:
           name: MuslimPlus-Release-APK
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release with Verified Official Release APK
+        if: startsWith(github.ref, 'refs/tags/') || inputs.create_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          else
+            TAG_NAME="build-${GITHUB_RUN_NUMBER}"
+          fi
+
+          NOTES="تم بناء حزمة Release APK الرسمية لتطبيق رفيق المسلم والتحقق من التوقيع الرسمي (V2+V3) والمحاذاة (zipalign) وضغط R8."
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$APP_RELEASE_APK_PATH" --clobber
+          else
+            gh release create "$TAG_NAME" "$APP_RELEASE_APK_PATH" \
+              --title "Muslim Plus Release APK ($TAG_NAME)" \
+              --notes "$NOTES"
+          fi

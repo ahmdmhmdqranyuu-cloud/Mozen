@@ -458,6 +458,10 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         boolean modePlaysSound = !"silent".equals(alertMode) && !"vibrate_only".equals(alertMode);
         String incomingPrayerKey = intent.getStringExtra("prayerKey");
         Boolean perPrayerSoundOverride = null;
+        Boolean perPrayerPreAlertOverride = null;
+        Boolean perPrayerIqamaOverride = null;
+        String perPrayerIqamaVoiceOverride = null;
+        String perPrayerAlertModeOverride = null;
         if (incomingPrayerKey != null && !incomingPrayerKey.isEmpty()) {
             String cfgRaw = prefs.getString("prayer_config_" + incomingPrayerKey, null);
             if (cfgRaw != null && !cfgRaw.isEmpty()) {
@@ -466,22 +470,46 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                     if (cfgObj.has("soundEnabled")) {
                         perPrayerSoundOverride = cfgObj.optBoolean("soundEnabled");
                     }
+                    if (cfgObj.has("preAlertEnabled")) {
+                        perPrayerPreAlertOverride = cfgObj.optBoolean("preAlertEnabled");
+                    }
+                    if (cfgObj.has("iqamaEnabled")) {
+                        perPrayerIqamaOverride = cfgObj.optBoolean("iqamaEnabled");
+                    }
+                    if (cfgObj.has("iqamaVoice")) {
+                        perPrayerIqamaVoiceOverride = cfgObj.optString("iqamaVoice", null);
+                    }
+                    if (cfgObj.has("alertMode")) {
+                        perPrayerAlertModeOverride = cfgObj.optString("alertMode", null);
+                    }
                 } catch (Exception ignored) {}
             }
         }
         boolean sectionGlobalAllowed = true;
         if ("prayer_azan".equals(section)) {
+            if ("silent".equals(perPrayerAlertModeOverride) || "vibrate_only".equals(perPrayerAlertModeOverride)) {
+                modePlaysSound = false;
+            }
             if (perPrayerSoundOverride != null) {
                 sectionGlobalAllowed = perPrayerSoundOverride.booleanValue();
             } else {
                 sectionGlobalAllowed = "fajr".equals(incomingPrayerKey) ? fajrSoundEnabled : azanSoundEnabled;
             }
+        } else if ("duha_prayer".equals(section)) {
+            if (perPrayerSoundOverride != null) {
+                sectionGlobalAllowed = perPrayerSoundOverride.booleanValue();
+            }
         } else if ("morningAzkar".equals(section) || "eveningAzkar".equals(section)) {
             sectionGlobalAllowed = azkarSoundEnabled;
         } else if ("iqama".equals(section)) {
-            sectionGlobalAllowed = iqamaEnabled;
+            boolean perPrayerIqAllowed = (perPrayerIqamaOverride == null || perPrayerIqamaOverride.booleanValue())
+                    && (perPrayerIqamaVoiceOverride == null || !"none".equals(perPrayerIqamaVoiceOverride))
+                    && (!"silent".equals(perPrayerAlertModeOverride) && !"vibrate_only".equals(perPrayerAlertModeOverride));
+            sectionGlobalAllowed = iqamaEnabled && perPrayerIqAllowed;
         } else if ("prePrayerAlert".equals(section)) {
-            sectionGlobalAllowed = prePrayerAlertEnabled;
+            sectionGlobalAllowed = (perPrayerPreAlertOverride != null)
+                    ? perPrayerPreAlertOverride.booleanValue()
+                    : prePrayerAlertEnabled;
         }
         // Explicit user sound tests ALWAYS play even when a scheduled mute switch is off
         boolean suppressedByDevicePolicy = shouldSuppressAudioForDeviceSilentOrDnd(section, isTestAlarm);
@@ -999,6 +1027,9 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
         Intent openAppIntent = new Intent(this, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if ("prayer_azan".equals(section) || "iqama".equals(section) || "prePrayerAlert".equals(section) || "duha_prayer".equals(section)) {
+            openAppIntent.putExtra("open_route", "prayer_times");
+        }
         PendingIntent pendingOpenIntent = PendingIntent.getActivity(
                 this,
                 2,
@@ -1097,9 +1128,12 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                     mediaPlayer.stop();
                 }
                 mediaPlayer.reset();
-                mediaPlayer.release();
             } catch (Exception e) {
-                Log.e(TAG, "Error releasing MediaPlayer", e);
+                Log.e(TAG, "Error stopping/resetting MediaPlayer", e);
+            } finally {
+                try {
+                    mediaPlayer.release();
+                } catch (Exception ignored) {}
             }
             mediaPlayer = null;
         }
