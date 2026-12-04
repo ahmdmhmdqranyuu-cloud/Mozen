@@ -97,7 +97,16 @@ public class BootReceiver extends BroadcastReceiver {
 
             String cityName = prefs.getString("city_name", "القاهرة");
             String cityTimezoneId = prefs.getString("city_timezone_id", "Africa/Cairo");
-            String calcMethod = prefs.getString("calc_method", "egypt");
+            boolean calcMethodManuallySet = prefs.getBoolean("calc_method_manually_set", false);
+            String rawCalcMethod = prefs.getString("calc_method", "egypt");
+            String calcMethod = rawCalcMethod != null ? rawCalcMethod.trim().toLowerCase(java.util.Locale.US) : "egypt";
+            if (calcMethod.isEmpty() || calcMethod.contains("egypt") || calcMethod.equals("egas")) {
+                calcMethod = "egypt";
+            } else if (!calcMethodManuallySet
+                    && (calcMethod.equals("umm_al_qura") || calcMethod.equals("makkah"))
+                    && "Africa/Cairo".equals(cityTimezoneId)) {
+                calcMethod = "egypt";
+            }
             String asrMethod = prefs.getString("asr_method", "standard");
             String highLatRule = prefs.getString("high_latitude_rule", "angle_based");
             String azanVoice = prefs.getString("azan_voice", "makkah");

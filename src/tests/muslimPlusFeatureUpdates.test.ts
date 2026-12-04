@@ -237,12 +237,47 @@ async function runTests() {
     assert.equal(Object.keys(loadHajjChecklistState().reminders).length, 0);
   });
 
+  const logPermissionMonitorState = (
+    contextLabel: string,
+    store: Map<string, string>,
+    notifications: Array<{ title: string; body: string; tag?: string }>
+  ) => {
+    const rawPerms = store.get('moazen_permissions_state_v2') || '{}';
+    const rawCooldown = store.get('moazen_perm_shade_reminder_timestamps_v1') || '{}';
+    let parsedPerms: unknown = rawPerms;
+    let parsedCooldown: unknown = rawCooldown;
+    try {
+      parsedPerms = JSON.parse(rawPerms);
+    } catch {
+      // keep raw string fallback
+    }
+    try {
+      parsedCooldown = JSON.parse(rawCooldown);
+    } catch {
+      // keep raw string fallback
+    }
+    const nav = (globalThis as unknown as { navigator?: { serviceWorker?: unknown } }).navigator;
+    const notificationApi = (globalThis as unknown as { Notification?: { permission?: string } }).Notification;
+    console.log(
+      `[PermissionMonitor][${contextLabel}]`,
+      JSON.stringify({
+        notificationPermission: notificationApi?.permission ?? 'unknown',
+        hasServiceWorkerMock: Boolean(nav?.serviceWorker),
+        permissionsState: parsedPerms,
+        cooldownMap: parsedCooldown,
+        postedNotificationsCount: notifications.length,
+        postedNotifications: notifications,
+      })
+    );
+  };
+
   await check('Permission Monitor NEVER posts notification or attempts bypass when POST_NOTIFICATIONS is denied', async () => {
-    const { postedNotifications } = setupBrowserShims('denied');
+    const { store, postedNotifications } = setupBrowserShims('denied');
     savePermissionFieldState('notifications', false);
     savePermissionFieldState('location', false);
     savePermissionFieldState('exact_alarm', false);
     savePermissionFieldState('battery', false);
+    logPermissionMonitorState('denied:after-setup', store, postedNotifications);
 
     await checkAndNotifyMissingFeaturePermissions({
       autoPlayAzanEnabled: true,
@@ -252,6 +287,7 @@ async function runTests() {
       language: 'en',
     });
 
+    logPermissionMonitorState('denied:before-assert', store, postedNotifications);
     assert.equal(postedNotifications.length, 0);
   });
 
@@ -262,6 +298,7 @@ async function runTests() {
     savePermissionFieldState('location', false);
     savePermissionFieldState('exact_alarm', true);
     savePermissionFieldState('battery', true);
+    logPermissionMonitorState('granted-initial:after-setup', store, postedNotifications);
 
     await checkAndNotifyMissingFeaturePermissions({
       autoPlayAzanEnabled: true,
@@ -270,6 +307,7 @@ async function runTests() {
       locationRequired: true,
       language: 'en',
     });
+    logPermissionMonitorState('granted-initial:before-assert-first', store, postedNotifications);
     assert.equal(postedNotifications.length, 1);
     assert.match(postedNotifications[0].title, /Location/i);
     const savedCooldown = JSON.parse(store.get('moazen_perm_shade_reminder_timestamps_v1') || '{}');
@@ -283,6 +321,7 @@ async function runTests() {
       locationRequired: true,
       language: 'en',
     });
+    logPermissionMonitorState('granted-cooldown:before-assert-dedup', store, postedNotifications);
     assert.equal(postedNotifications.length, 1);
 
     // Verify fallback to standard Notification constructor if ServiceWorker registration is inactive/failing
@@ -302,6 +341,7 @@ async function runTests() {
     savePermissionFieldState('location', false);
     savePermissionFieldState('exact_alarm', true);
     savePermissionFieldState('battery', true);
+    logPermissionMonitorState('granted-sw-fallback:after-setup', swShim.store, swShim.postedNotifications);
 
     await checkAndNotifyMissingFeaturePermissions({
       autoPlayAzanEnabled: true,
@@ -310,6 +350,7 @@ async function runTests() {
       locationRequired: true,
       language: 'en',
     });
+    logPermissionMonitorState('granted-sw-fallback:before-assert', swShim.store, swShim.postedNotifications);
     assert.equal(swShim.postedNotifications.length, 1);
     assert.match(swShim.postedNotifications[0].title, /Location/i);
   });

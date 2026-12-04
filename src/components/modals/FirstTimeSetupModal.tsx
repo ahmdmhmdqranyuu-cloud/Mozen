@@ -49,6 +49,7 @@ import {
   getSavedDstMode,
   setSavedDstMode,
   resolveCalculationMethodId,
+  resolveRecommendedMethodForCity,
 } from '../../utils/prayerTimes';
 import {
   getPrayerConfig,
@@ -288,8 +289,8 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
         setSelectedCity(city);
         savePersistentLocation(city);
         onUpdateCity?.(city);
-        if (!manualMethodLocked && city.recommendedMethod) {
-          setSelectedMethod(resolveCalculationMethodId(city.recommendedMethod));
+        if (!manualMethodLocked) {
+          setSelectedMethod(resolveRecommendedMethodForCity(city, selectedMethod));
         }
       },
     });
@@ -308,8 +309,8 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
     setSelectedCity(city);
     savePersistentLocation(city);
     onUpdateCity?.(city);
-    if (!manualMethodLocked && city.recommendedMethod) {
-      setSelectedMethod(resolveCalculationMethodId(city.recommendedMethod));
+    if (!manualMethodLocked) {
+      setSelectedMethod(resolveRecommendedMethodForCity(city, selectedMethod));
     }
     setToastMsg(`تم اختيار وحفظ الموقع يدوياً: ${city.name} (${city.country}) ✓`);
     setTimeout(() => setToastMsg(null), 2800);
@@ -1011,9 +1012,15 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
                                   id: loc.id,
                                   name: `${loc.name} (${loc.governorate})`,
                                   country: 'مصر',
+                                  countryEn: 'Egypt',
+                                  countryCode: 'EG',
+                                  state: loc.governorate,
+                                  stateEn: loc.governorateEn,
+                                  district: loc.type,
                                   latitude: loc.latitude,
                                   longitude: loc.longitude,
                                   timezone: 'Africa/Cairo',
+                                  recommendedMethod: 'egypt',
                                 })
                               }
                               className={`w-full text-right p-2 rounded-lg text-xs flex items-center justify-between cursor-pointer ${

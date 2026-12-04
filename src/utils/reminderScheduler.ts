@@ -17,7 +17,12 @@ import {
   IftarCannonSettings,
 } from '../types/reminders';
 import { CityLocation, UserProfile } from '../types';
-import { calculatePrayerTimes, calculateNightThirds } from './prayerTimes';
+import {
+  calculatePrayerTimes,
+  calculateNightThirds,
+  resolveCalculationMethodId,
+  resolveRecommendedMethodForCity,
+} from './prayerTimes';
 import { getPrayerConfig, loadStoredPrayerConfigs } from './prayerSettings';
 import { soundService } from './audioPlayer';
 import { DEFAULT_QIYAM_REMINDER_TEXT, normalizeQiyamTime } from './qiyamReminders';
@@ -1220,8 +1225,15 @@ class ReminderScheduler {
             if (resolvedProf.azanVoice) savedAzanVoice = resolvedProf.azanVoice;
             if (resolvedProf.fajrAzanVoice) savedFajrVoice = resolvedProf.fajrAzanVoice;
             if (resolvedProf.prayerAzanVoices) prayerAzanVoices = resolvedProf.prayerAzanVoices;
-            if (resolvedProf.calculationMethod) userCalcMethod = resolvedProf.calculationMethod;
+            userCalcMethod = resolvedProf.calculationMethodManuallySelected
+              ? resolveCalculationMethodId(resolvedProf.calculationMethod || 'egypt')
+              : resolveRecommendedMethodForCity(
+                  this.currentCity || resolvedProf.city,
+                  resolvedProf.calculationMethod || 'egypt'
+                );
             if (resolvedProf.asrJuristicMethod) userAsrMethod = resolvedProf.asrJuristicMethod;
+          } else if (this.currentCity) {
+            userCalcMethod = resolveRecommendedMethodForCity(this.currentCity, 'egypt');
           }
         } catch {
           // ignore
@@ -1425,6 +1437,7 @@ class ReminderScheduler {
             app_language: resolvedProf?.language || 'ar',
             onboarding_completed: true,
             calc_method: userCalcMethod,
+            calc_method_manually_set: Boolean(resolvedProf?.calculationMethodManuallySelected),
             asr_method: userAsrMethod,
             high_latitude_rule: resolvedProf?.highLatitudeRule || 'angle_based',
             azan_voice: savedAzanVoice,

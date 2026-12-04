@@ -56,22 +56,53 @@ class NativePreferences(context: Context) {
         }
     }
 
+    private fun isEgyptLocation(timezoneId: String?, name: String?): Boolean {
+        val tz = timezoneId?.trim().orEmpty()
+        if (tz == "Africa/Cairo") return true
+        val n = name?.trim()?.lowercase(java.util.Locale.US).orEmpty()
+        return n.contains("مصر") || n.contains("egypt") || n.contains("القاهرة") || n.contains("cairo")
+    }
+
+    fun normalizeCalcMethodId(methodId: String?): String {
+        val norm = methodId?.trim()?.lowercase(java.util.Locale.US).orEmpty()
+        return when {
+            norm.isBlank() || norm == "egypt" || norm == "egas" || norm.contains("egypt") -> "egypt"
+            norm == "makkah" || norm == "umm_al_qura" || norm.contains("qura") -> "makkah"
+            norm == "dubai" || norm == "uae" || norm == "gulf" -> "dubai"
+            norm == "uoif" || norm == "france" -> "uoif"
+            norm == "mwl" || norm == "muslim_world_league" -> "mwl"
+            norm == "isna" || norm == "north_america" -> "isna"
+            norm == "karachi" || norm == "kuwait" || norm == "qatar" || norm == "diyanet" -> norm
+            else -> "egypt"
+        }
+    }
+
     var calculationMethod: String
-        get() = prefs.getString("calc_method", "egypt") ?: "egypt"
-        set(value) = prefs.edit().putString("calc_method", value).apply()
+        get() {
+            val raw = prefs.getString("calc_method", "egypt") ?: "egypt"
+            val normalized = normalizeCalcMethodId(raw)
+            if (!calculationMethodManuallySet &&
+                normalized == "makkah" &&
+                isEgyptLocation(prefs.getString("city_timezone_id", "Africa/Cairo"), prefs.getString("city_name", "القاهرة"))
+            ) {
+                return "egypt"
+            }
+            return normalized
+        }
+        set(value) = prefs.edit().putString("calc_method", normalizeCalcMethodId(value)).apply()
 
     var calculationMethodManuallySet: Boolean
         get() = prefs.getBoolean("calc_method_manually_set", false)
         set(value) = prefs.edit().putBoolean("calc_method_manually_set", value).apply()
 
     fun setCalculationMethodManually(methodId: String) {
-        calculationMethod = methodId
+        calculationMethod = normalizeCalcMethodId(methodId)
         calculationMethodManuallySet = true
     }
 
     fun suggestCalculationMethodIfNotManual(recommendedMethodId: String) {
         if (!calculationMethodManuallySet && recommendedMethodId.isNotBlank()) {
-            calculationMethod = recommendedMethodId
+            calculationMethod = normalizeCalcMethodId(recommendedMethodId)
         }
     }
 
@@ -145,7 +176,32 @@ class NativePreferences(context: Context) {
             if (o.has("city_timezone_id")) editor.putString("city_timezone_id", o.optString("city_timezone_id", "Africa/Cairo"))
             if (o.has("app_language")) editor.putString("app_language", o.optString("app_language", "ar"))
             if (o.has("onboarding_completed")) editor.putBoolean("onboarding_completed", o.optBoolean("onboarding_completed", true))
-            if (o.has("calc_method")) editor.putString("calc_method", o.optString("calc_method", "egypt"))
+            val isManualInPayload = if (o.has("calc_method_manually_set")) {
+                o.optBoolean("calc_method_manually_set", false).also {
+                    editor.putBoolean("calc_method_manually_set", it)
+                }
+            } else {
+                calculationMethodManuallySet
+            }
+            if (o.has("calc_method")) {
+                val incomingMethod = normalizeCalcMethodId(o.optString("calc_method", "egypt"))
+                val targetTz = if (o.has("city_timezone_id")) {
+                    o.optString("city_timezone_id", "Africa/Cairo")
+                } else {
+                    prefs.getString("city_timezone_id", "Africa/Cairo")
+                }
+                val targetName = if (o.has("city_name")) {
+                    o.optString("city_name", "القاهرة")
+                } else {
+                    prefs.getString("city_name", "القاهرة")
+                }
+                val finalMethod = if (!isManualInPayload && incomingMethod == "makkah" && isEgyptLocation(targetTz, targetName)) {
+                    "egypt"
+                } else {
+                    incomingMethod
+                }
+                editor.putString("calc_method", finalMethod)
+            }
             if (o.has("asr_method")) editor.putString("asr_method", o.optString("asr_method", "standard"))
             if (o.has("high_latitude_rule")) editor.putString("high_latitude_rule", o.optString("high_latitude_rule", "angle_based"))
             if (o.has("azan_voice")) editor.putString("azan_voice", o.optString("azan_voice", "makkah"))

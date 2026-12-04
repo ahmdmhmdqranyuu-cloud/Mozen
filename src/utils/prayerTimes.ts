@@ -319,8 +319,28 @@ export function detectDaylightSavingStatus(
   };
 }
 
+export function isEgyptCity(city?: Partial<CityLocation> | null): boolean {
+  if (!city) return false;
+  const code = (city.countryCode || '').trim().toUpperCase();
+  if (code === 'EG') return true;
+  const tz = (city.timezone || '').trim();
+  if (tz === 'Africa/Cairo') return true;
+  const country = `${city.country || ''} ${city.countryEn || ''}`.trim().toLowerCase();
+  if (country.includes('مصر') || country.includes('egypt')) return true;
+  return false;
+}
+
 export function resolveCalculationMethodId(methodId?: string): string {
   const normalized = (methodId || 'egypt').trim().toLowerCase();
+  if (
+    normalized === 'egypt' ||
+    normalized === 'egas' ||
+    normalized === 'egyptian' ||
+    normalized.includes('egyptian_general_authority') ||
+    normalized.includes('egypt')
+  ) {
+    return 'egypt';
+  }
   if (normalized === 'umm_al_qura' || normalized === 'makkah' || normalized.includes('qura')) {
     return 'makkah';
   }
@@ -337,6 +357,19 @@ export function resolveCalculationMethodId(methodId?: string): string {
     return 'isna';
   }
   return CALCULATION_METHODS.some((m) => m.id === normalized) ? normalized : 'egypt';
+}
+
+export function resolveRecommendedMethodForCity(
+  city?: Partial<CityLocation> | null,
+  fallbackMethod?: string
+): string {
+  if (isEgyptCity(city)) {
+    return 'egypt';
+  }
+  if (city?.recommendedMethod) {
+    return resolveCalculationMethodId(city.recommendedMethod);
+  }
+  return resolveCalculationMethodId(fallbackMethod || 'egypt');
 }
 
 function sanitizeCoordinates(city?: Partial<CityLocation>): {

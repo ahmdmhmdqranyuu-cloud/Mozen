@@ -4,6 +4,13 @@ import path from 'node:path';
 import { AudioFocusChange, soundService } from '../utils/audioPlayer';
 import { audioPriorityCoordinator } from '../utils/audioPriorityCoordinator';
 import { reminderScheduler } from '../utils/reminderScheduler';
+import {
+  CITIES_LIST,
+  calculatePrayerTimes,
+  isEgyptCity,
+  resolveCalculationMethodId,
+  resolveRecommendedMethodForCity,
+} from '../utils/prayerTimes';
 import { CityLocation } from '../types';
 
 /**
@@ -703,6 +710,58 @@ function runIntegrationTests() {
       const webappDir = path.join(rootDir, 'android/app/src/main/assets/webapp');
       assert.ok(fs.existsSync(path.join(webappDir, 'index.html')), 'Synced webapp/index.html must exist');
       assert.ok(fs.existsSync(path.join(webappDir, 'assets/icons/prayer.png')), 'Synced offline prayer.png icon must exist');
+
+      // Independent Debug APK build & artifact upload even without release signing secrets
+      assert.match(workflowBuild, /:app:assembleDebug\s+--stacktrace/, 'build.yml must run independent :app:assembleDebug');
+      assert.match(workflowBuild, /name:\s*MuslimPlus-Debug-APK/, 'build.yml must upload MuslimPlus-Debug-APK artifact');
+      assert.match(workflowBuild, /if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*steps\.verify-debug-apk\.outputs\.debug_apk_ready\s*==\s*'true'\s*\}\}/);
+
+      // Egyptian General Authority of Survey (EGAS) default parameters across React & Android Native
+      const prayerTimesTs = fs.readFileSync(path.join(rootDir, 'src/utils/prayerTimes.ts'), 'utf8');
+      assert.match(prayerTimesTs, /id:\s*'egypt'[\s\S]*fajrAngle:\s*19\.5,\s*ishaAngle:\s*17\.5,\s*ishaInterval:\s*0/);
+      assert.equal(resolveCalculationMethodId('egas'), 'egypt');
+      const nativePrefsKt = fs.readFileSync(
+        path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/data/NativePreferences.kt'),
+        'utf8'
+      );
+      assert.match(nativePrefsKt, /calc_method_manually_set/);
+      assert.match(nativePrefsKt, /normalizeCalcMethodId/);
+      const prayerModelKt = fs.readFileSync(
+        path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/model/PrayerModel.kt'),
+        'utf8'
+      );
+      assert.match(prayerModelKt, /recommendedCalcMethod:\s*String\s*=\s*"egypt"/);
+      assert.match(prayerCalcJava, /double\s+fajrAngle\s*=\s*19\.5;/);
+      assert.match(bootReceiverJava, /calc_method_manually_set/);
+
+      // Verify Cairo EGAS calculation differs cleanly from Umm Al-Qura (19.5°/17.5° vs 18.5°/90m)
+      const cairo = CITIES_LIST.find((c) => c.id === 'cairo')!;
+      assert.equal(cairo.recommendedMethod, 'egypt');
+      assert.equal(isEgyptCity(cairo), true);
+      assert.equal(resolveRecommendedMethodForCity({ name: 'طنطا', country: 'مصر', timezone: 'Africa/Cairo', recommendedMethod: 'makkah' }), 'egypt');
+      const makkahCity = CITIES_LIST.find((c) => c.id === 'makkah')!;
+      assert.equal(isEgyptCity(makkahCity), false);
+      assert.equal(resolveRecommendedMethodForCity(makkahCity), 'makkah');
+      const summerDate = new Date(2026, 5, 21, 12, 0, 0);
+      const cairoEgas = calculatePrayerTimes(cairo, summerDate, 'egypt', 'standard', {}, 'winter');
+      const cairoUmmAlQura = calculatePrayerTimes(cairo, summerDate, 'makkah', 'standard', {}, 'winter');
+      const egasFajr = cairoEgas.find((p) => p.key === 'fajr')!;
+      const uaqFajr = cairoUmmAlQura.find((p) => p.key === 'fajr')!;
+      const egasMaghrib = cairoEgas.find((p) => p.key === 'maghrib')!;
+      const egasIsha = cairoEgas.find((p) => p.key === 'isha')!;
+      const uaqMaghrib = cairoUmmAlQura.find((p) => p.key === 'maghrib')!;
+      const uaqIsha = cairoUmmAlQura.find((p) => p.key === 'isha')!;
+      assert.ok(egasFajr.timestamp.getTime() < uaqFajr.timestamp.getTime(), 'EGAS 19.5° Fajr must be earlier than Umm Al-Qura 18.5°');
+      assert.equal(
+        Math.round((uaqIsha.timestamp.getTime() - uaqMaghrib.timestamp.getTime()) / 60000),
+        90,
+        'Umm Al-Qura Isha must stay 90m after Maghrib when explicitly selected'
+      );
+      assert.notEqual(
+        Math.round((egasIsha.timestamp.getTime() - egasMaghrib.timestamp.getTime()) / 60000),
+        90,
+        'EGAS 17.5° Cairo summer Isha must not use Umm Al-Qura 90-minute fixed interval'
+      );
     }
   );
 

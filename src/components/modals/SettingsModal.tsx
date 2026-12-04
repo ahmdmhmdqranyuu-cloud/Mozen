@@ -42,6 +42,9 @@ import {
   detectDaylightSavingStatus,
   getSavedDstMode,
   setSavedDstMode,
+  isEgyptCity,
+  resolveCalculationMethodId,
+  resolveRecommendedMethodForCity,
 } from '../../utils/prayerTimes';
 import {
   searchWorldCities,
@@ -448,7 +451,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           city_name: user.city?.name || 'القاهرة',
           city_timezone_id: user.city?.timezone || 'Africa/Cairo',
           app_language: user.language || 'ar',
-          calc_method: user.calculationMethod || 'egypt',
+          calc_method: resolveCalculationMethodId(user.calculationMethod || 'egypt'),
+          calc_method_manually_set: Boolean(user.calculationMethodManuallySelected),
           asr_method: user.asrJuristicMethod || 'standard',
           high_latitude_rule: user.highLatitudeRule || 'angle_based',
           azan_voice: user.azanVoice || 'makkah',
@@ -894,16 +898,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const applyLocationToApp = (city: CityLocation, sourceLabel?: string) => {
     onUpdateCity(city);
     savePersistentLocation(city);
-    if (city.recommendedMethod && !user.calculationMethodManuallySelected) {
+    const recommendedForCity = resolveRecommendedMethodForCity(city, user.calculationMethod);
+    if (!user.calculationMethodManuallySelected) {
       if (onUpdateUser) {
         onUpdateUser((prev) => ({
           ...prev,
           calculationMethod: prev.calculationMethodManuallySelected
-            ? prev.calculationMethod
-            : city.recommendedMethod!,
+            ? resolveCalculationMethodId(prev.calculationMethod)
+            : resolveRecommendedMethodForCity(city, prev.calculationMethod),
         }));
       } else {
-        onUpdateCalculationMethod(city.recommendedMethod);
+        onUpdateCalculationMethod(recommendedForCity);
       }
     }
     setSelectedCountry(city.country);
@@ -1745,14 +1750,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   onUpdateUser((prev) => ({
                                     ...prev,
                                     calculationMethodManuallySelected: false,
-                                    calculationMethod:
-                                      prev.city?.recommendedMethod || prev.calculationMethod || 'egypt',
+                                    calculationMethod: resolveRecommendedMethodForCity(
+                                      prev.city,
+                                      prev.calculationMethod
+                                    ),
                                   }));
                                   showToast('✓ تم تفعيل الاقتراح التلقائي لطريقة الحساب حسب المدينة');
                                 }}
                                 className="text-[11px] font-bold text-[#104B40] underline cursor-pointer"
                               >
-                                إعادة التفعيل التلقائي حسب المدينة ({user.city?.recommendedMethod ? CALCULATION_METHODS.find((m) => m.id === user.city?.recommendedMethod)?.name : 'الافتراضية'})
+                                إعادة التفعيل التلقائي حسب المدينة (
+                                {(() => {
+                                  const autoId = isEgyptCity(user.city)
+                                    ? 'egypt'
+                                    : user.city?.recommendedMethod
+                                    ? resolveCalculationMethodId(user.city.recommendedMethod)
+                                    : '';
+                                  return autoId
+                                    ? CALCULATION_METHODS.find((m) => m.id === autoId)?.name || 'الافتراضية'
+                                    : 'الافتراضية';
+                                })()}
+                                )
                               </button>
                             )}
                           </div>

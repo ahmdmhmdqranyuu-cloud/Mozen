@@ -35,6 +35,31 @@ public class PrayerTimeCalculatorTest {
         assertTrue("Winter prayer times in Cairo must be valid", winterTimes.isChronologicallyValid());
         assertTrue("Summer prayer times in Cairo must be valid", summerTimes.isChronologicallyValid());
         assertTrue("Summer Maghrib is later than Winter Maghrib", summerTimes.maghribMinutes > winterTimes.maghribMinutes);
+
+        PrayerTimeCalculator.DailyPrayerTimes cairoEgasWinter =
+                PrayerTimeCalculator.calculateDailyPrayers(30.0444, 31.2357, 2.0, 15, "egypt", "standard");
+        PrayerTimeCalculator.DailyPrayerTimes cairoEgasAliasWinter =
+                PrayerTimeCalculator.calculateDailyPrayers(30.0444, 31.2357, 2.0, 15, "egas", "standard");
+        PrayerTimeCalculator.DailyPrayerTimes cairoUmmAlQuraSummer =
+                PrayerTimeCalculator.calculateDailyPrayers(30.0444, 31.2357, 2.0, 172, "umm_al_qura", "standard");
+
+        assertEquals("Default Cairo calculation must match EGAS (egypt)", cairoEgasWinter.fajrMinutes, winterTimes.fajrMinutes);
+        assertEquals("Default Cairo Isha must match EGAS (17.5°)", cairoEgasWinter.ishaMinutes, winterTimes.ishaMinutes);
+        assertEquals("EGAS alias must match egypt Fajr", cairoEgasWinter.fajrMinutes, cairoEgasAliasWinter.fajrMinutes);
+        assertEquals("EGAS alias must match egypt Isha", cairoEgasWinter.ishaMinutes, cairoEgasAliasWinter.ishaMinutes);
+        assertTrue(
+                "EGAS Cairo summer Fajr (19.5°) must be earlier than Umm Al-Qura (18.5°)",
+                summerTimes.fajrMinutes < cairoUmmAlQuraSummer.fajrMinutes
+        );
+        assertEquals(
+                "Umm Al-Qura must use fixed 90m Isha after Maghrib",
+                90,
+                cairoUmmAlQuraSummer.ishaMinutes - cairoUmmAlQuraSummer.maghribMinutes
+        );
+        assertTrue(
+                "EGAS Cairo summer Isha (17.5°) must differ from Umm Al-Qura fixed 90m interval",
+                summerTimes.ishaMinutes != cairoUmmAlQuraSummer.ishaMinutes
+        );
     }
 
     @Test

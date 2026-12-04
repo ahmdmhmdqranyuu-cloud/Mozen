@@ -55,7 +55,14 @@ import {
 import { reminderScheduler, isRamadanMonth } from './utils/reminderScheduler';
 
 import { CityLocation, PrayerKey, UserProfile, RamadanFastingDayRecord } from './types';
-import { CITIES_LIST, calculatePrayerTimes, DEFAULT_IQAMA_MINUTES, getSavedDstMode } from './utils/prayerTimes';
+import {
+  CITIES_LIST,
+  calculatePrayerTimes,
+  DEFAULT_IQAMA_MINUTES,
+  getSavedDstMode,
+  resolveCalculationMethodId,
+  resolveRecommendedMethodForCity,
+} from './utils/prayerTimes';
 import {
   getPersistentSavedLocation,
   savePersistentLocation,
@@ -186,10 +193,15 @@ export default function App() {
             : isValidCity(parsed.city)
             ? parsed.city
             : DEFAULT_PROFILE.city;
+          const isManualCalc = Boolean(parsed.calculationMethodManuallySelected);
+          const resolvedCalcMethod = isManualCalc
+            ? resolveCalculationMethodId(parsed.calculationMethod || 'egypt')
+            : resolveRecommendedMethodForCity(resolvedCity, parsed.calculationMethod || 'egypt');
           return {
             ...DEFAULT_PROFILE,
             ...parsed,
             city: resolvedCity,
+            calculationMethod: resolvedCalcMethod,
             manualPrayerAdjustments: {
               ...DEFAULT_PROFILE.manualPrayerAdjustments,
               ...(parsed.manualPrayerAdjustments || {}),
@@ -217,7 +229,14 @@ export default function App() {
       // fallback
     }
     return isValidCity(savedCity)
-      ? { ...DEFAULT_PROFILE, city: savedCity }
+      ? {
+          ...DEFAULT_PROFILE,
+          city: savedCity,
+          calculationMethod: resolveRecommendedMethodForCity(
+            savedCity,
+            DEFAULT_PROFILE.calculationMethod
+          ),
+        }
       : DEFAULT_PROFILE;
   });
 
@@ -272,8 +291,8 @@ export default function App() {
             ...prev,
             city: detectedCity,
             calculationMethod: prev.calculationMethodManuallySelected
-              ? prev.calculationMethod
-              : detectedCity.recommendedMethod || prev.calculationMethod || 'egypt',
+              ? resolveCalculationMethodId(prev.calculationMethod)
+              : resolveRecommendedMethodForCity(detectedCity, prev.calculationMethod),
           }));
         },
         () => {
@@ -1569,12 +1588,18 @@ export default function App() {
           user={user}
           onUpdateCity={(newCity) => {
             savePersistentLocation(newCity);
-            setUser((prev) => ({ ...prev, city: newCity }));
+            setUser((prev) => ({
+              ...prev,
+              city: newCity,
+              calculationMethod: prev.calculationMethodManuallySelected
+                ? resolveCalculationMethodId(prev.calculationMethod)
+                : resolveRecommendedMethodForCity(newCity, prev.calculationMethod),
+            }));
           }}
           onUpdateCalculationMethod={(methodId) =>
             setUser((prev) => ({
               ...prev,
-              calculationMethod: methodId,
+              calculationMethod: resolveCalculationMethodId(methodId),
               calculationMethodManuallySelected: true,
             }))
           }
@@ -1739,8 +1764,8 @@ export default function App() {
               ...prev,
               city: newCity,
               calculationMethod: prev.calculationMethodManuallySelected
-                ? prev.calculationMethod
-                : newCity.recommendedMethod || prev.calculationMethod,
+                ? resolveCalculationMethodId(prev.calculationMethod)
+                : resolveRecommendedMethodForCity(newCity, prev.calculationMethod),
             }))
           }
           onUpdateAzanVoice={(voice) => setUser((prev) => ({ ...prev, azanVoice: voice }))}
@@ -1773,8 +1798,8 @@ export default function App() {
               ...prev,
               city: newCity,
               calculationMethod: prev.calculationMethodManuallySelected
-                ? prev.calculationMethod
-                : newCity.recommendedMethod || prev.calculationMethod,
+                ? resolveCalculationMethodId(prev.calculationMethod)
+                : resolveRecommendedMethodForCity(newCity, prev.calculationMethod),
             }))
           }}
         />

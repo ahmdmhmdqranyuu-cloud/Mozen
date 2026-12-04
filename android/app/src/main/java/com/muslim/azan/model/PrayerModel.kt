@@ -29,7 +29,7 @@ data class CityLocation(
     val longitude: Double,
     val timezoneHours: Double,
     val timezoneId: String = "",
-    val recommendedCalcMethod: String = "umm_al_qura",
+    val recommendedCalcMethod: String = "egypt",
     val countryEn: String = "",
     val countryCode: String = "",
     val stateAr: String = "",

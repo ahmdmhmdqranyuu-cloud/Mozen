@@ -257,13 +257,15 @@ public class PrayerTimeCalculator {
         double safeFallbackLat = latitude >= 0 ? 48.5 : -48.5;
         double jd = julianDay(year, month, day) - longitude / (15.0 * 24.0);
 
-        double fajrAngle = 18.5;
+        // Default EGAS (Egyptian General Authority of Survey):
+        // Fajr 19.5°, Isha 17.5°, Maghrib = Sunset (0.833°)
+        double fajrAngle = 19.5;
         double ishaAngle = 17.5;
         boolean ishaFixedInterval = false;
         int ishaFixedMinutes = 90;
 
         String method = calculationMethod != null ? calculationMethod.trim().toLowerCase(Locale.US) : "";
-        if (method.contains("egypt")) {
+        if (method.contains("egypt") || method.contains("egas")) {
             fajrAngle = 19.5;
             ishaAngle = 17.5;
         } else if (method.contains("uoif") || method.contains("france")) {
@@ -294,7 +296,7 @@ public class PrayerTimeCalculator {
             ishaFixedInterval = true;
             ishaFixedMinutes = 90;
         } else {
-            // Default Egyptian General Authority (matches prayerTimes.ts resolveCalculationMethodId fallback)
+            // Default Egyptian General Authority of Survey (matches prayerTimes.ts resolveCalculationMethodId fallback)
             fajrAngle = 19.5;
             ishaAngle = 17.5;
         }
