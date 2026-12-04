@@ -133,7 +133,7 @@ public class PrayerTimeCalculator {
             double timezoneOffsetHours,
             int dayOfYear
     ) {
-        return calculateDailyPrayers(latitude, longitude, timezoneOffsetHours, dayOfYear, "umm_al_qura", "standard", "angle_based");
+        return calculateDailyPrayers(latitude, longitude, timezoneOffsetHours, dayOfYear, "egypt", "standard", "angle_based");
     }
 
     public static DailyPrayerTimes calculateDailyPrayers(

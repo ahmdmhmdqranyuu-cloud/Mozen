@@ -608,6 +608,11 @@ function runIntegrationTests() {
         'utf8'
       );
       assert.match(prayerCalcJava, /toMinutes\(dhuhrHours\)\s*\+\s*2/, 'PrayerTimeCalculator must match prayerTimes.ts Dhuhr +2m ihtiyat');
+      assert.match(
+        prayerCalcJava,
+        /calculateDailyPrayers\(latitude,\s*longitude,\s*timezoneOffsetHours,\s*dayOfYear,\s*"egypt"/,
+        'PrayerTimeCalculator default overload must match React default method (egypt)'
+      );
 
       const appTsx = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf8');
       assert.match(appTsx, /soundService\.isPlaying\('azan'\)/, 'Web VolumeDown handler must stop Azan only');
