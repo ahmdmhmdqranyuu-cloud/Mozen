@@ -306,6 +306,7 @@ public class AlarmScheduler {
                 canExact = alarmManager.canScheduleExactAlarms();
             }
             prefs.edit().putBoolean("can_schedule_exact_alarms", canExact).apply();
+            Log.i(TAG, "Rescheduling alarms: canScheduleExactAlarms=" + canExact + ", sdk=" + Build.VERSION.SDK_INT);
 
             Intent showAppIntent = new Intent(context, MainActivity.class);
             showAppIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);

@@ -33,6 +33,10 @@ jobs:
   verify-and-debug:
     name: Web Typecheck, Unit Tests, Lint & Debug APK (:app)
     runs-on: ubuntu-latest
+    outputs:
+      signing_ready: ${{ steps.signing-check.outputs.signing_ready }}
+      release_signing_ready: ${{ steps.signing-check.outputs.release_signing_ready }}
+      debug_apk_ready: ${{ steps.verify-debug-apk.outputs.debug_apk_ready }}
 
     steps:
       - name: Checkout Repository
@@ -129,6 +133,7 @@ jobs:
           fi
 
       - name: Verify Debug APK Alignment & Signature
+        id: verify-debug-apk
         run: |
           APP_DEBUG_APK=$(find android/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
           if [ -z "$APP_DEBUG_APK" ] || [ ! -s "$APP_DEBUG_APK" ]; then
@@ -147,6 +152,7 @@ jobs:
           }
           tail -n 5 /tmp/zipalign-debug.log
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APP_DEBUG_APK"
+          echo "debug_apk_ready=true" >> "$GITHUB_OUTPUT"
           {
             echo "### Debug Build Verification"
             echo "- Mobile Debug APK: \`$(basename "$APP_DEBUG_APK")\` ($(du -h "$APP_DEBUG_APK" | cut -f1))"
@@ -160,10 +166,37 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      - name: Check Release Signing Configuration
+        id: signing-check
+        env:
+          SECRET_KEYSTORE_FILE: ${{ secrets.KEYSTORE_FILE }}
+          SECRET_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if { [ -n "${SECRET_KEYSTORE_FILE:-}" ] || [ -n "${SECRET_KEYSTORE_BASE64:-}" ]; } \
+            && [ -n "${KEYSTORE_PASSWORD:-}" ] \
+            && [ -n "${KEY_ALIAS:-}" ] \
+            && [ -n "${KEY_PASSWORD:-}" ]; then
+            echo "signing_ready=true" >> "$GITHUB_OUTPUT"
+            echo "release_signing_ready=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing credentials detected. Official Release APK job will run."
+          else
+            echo "signing_ready=false" >> "$GITHUB_OUTPUT"
+            echo "release_signing_ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release signing credentials are not configured; Debug APK succeeded and Release APK job will be skipped cleanly."
+            {
+              echo "### Release Build Status"
+              echo "- Official Release APK build skipped because release signing credentials (\`KEYSTORE_FILE\`/\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) are not configured."
+              echo "- Debug APK was built, tested, linted, and verified successfully."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   build-release:
     name: Build & Verify Official Release APK (:app)
     needs: verify-and-debug
-    if: ${{ (secrets.KEYSTORE_FILE != '' || secrets.KEYSTORE_BASE64 != '') && secrets.KEYSTORE_PASSWORD != '' && secrets.KEY_ALIAS != '' && secrets.KEY_PASSWORD != '' }}
+    if: ${{ needs.verify-and-debug.outputs.signing_ready == 'true' }}
     runs-on: ubuntu-latest
 
     steps:

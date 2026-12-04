@@ -142,9 +142,11 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             return;
         }
 
-        // Cooldown deduplication (skip for explicit user background tests so repeated tests always fire)
+        // Cooldown deduplication check only (skip for explicit user background tests so repeated tests always fire).
+        // Timestamp is persisted ONLY AFTER startForegroundService/startService succeeds so failed starts
+        // never suppress valid retries.
+        String dedupKey = null;
         if (!isTestAlarm) {
-            String dedupKey;
             long cooldownMs;
             if ("prayer_azan".equals(section) && prayerName != null) {
                 dedupKey = "last_trigger_azan_" + prayerName;
@@ -153,7 +155,7 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
                 dedupKey = "last_trigger_" + section;
                 cooldownMs = 180_000L; // 3 minutes
             } else if ("salawat".equals(section)) {
-                dedupKey = "last_salawat_trigger_ms";
+                dedupKey = "last_trigger_salawat";
                 cooldownMs = 45_000L; // 45 seconds
             } else {
                 dedupKey = "last_trigger_" + (section != null ? section : "general") + "_" + (prayerName != null ? prayerName : "");
@@ -165,7 +167,6 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
                 Log.d(TAG, "Duplicate rapid trigger skipped for " + dedupKey);
                 return;
             }
-            prefs.edit().putLong(dedupKey, nowMs).apply();
         }
 
         PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
@@ -194,13 +195,17 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
         serviceIntent.putExtra("autoPlay", autoPlay);
         serviceIntent.putExtra("isTestAlarm", isTestAlarm);
 
+        boolean serviceStartSucceeded = false;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(serviceIntent);
             } else {
                 context.startService(serviceIntent);
             }
+            serviceStartSucceeded = true;
+            Log.i(TAG, "Audio service start request accepted for section: " + section);
         } catch (Exception e) {
+            serviceStartSucceeded = false;
             Log.e(TAG, "Failed to start foreground service from receiver, posting fallback alarm notification", e);
             AlarmScheduleTracker.recordPipelineEvent(
                     context,
@@ -237,6 +242,10 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
                     title,
                     body
             );
+        }
+
+        if (serviceStartSucceeded && !isTestAlarm && dedupKey != null) {
+            prefs.edit().putLong(dedupKey, System.currentTimeMillis()).apply();
         }
 
         // Rolling schedule maintenance protected by goAsync() on a bounded executor so Android 12-16 does not kill work prematurely

@@ -347,7 +347,12 @@ function runIntegrationTests() {
       assert.match(proguardRules, /-dontwarn org\.codehaus\.mojo\.animal_sniffer\.\*\*/, 'proguard-rules.pro must guard optional annotations under R8 fullMode');
 
       assert.match(workflowBuild, /verify-and-debug:/, 'build.yml must separate Debug job');
+      assert.match(workflowBuild, /signing_ready:\s*\$\{\{\s*steps\.signing-check\.outputs\.signing_ready\s*\}\}/, 'verify-and-debug must expose signing_ready output');
+      assert.match(workflowBuild, /release_signing_ready:\s*\$\{\{\s*steps\.signing-check\.outputs\.release_signing_ready\s*\}\}/, 'verify-and-debug must expose release_signing_ready output');
+      assert.match(workflowBuild, /debug_apk_ready:\s*\$\{\{\s*steps\.verify-debug-apk\.outputs\.debug_apk_ready\s*\}\}/, 'verify-and-debug must expose debug_apk_ready output');
       assert.match(workflowBuild, /build-release:/, 'build.yml must separate Release job');
+      assert.match(workflowBuild, /if:\s*\$\{\{\s*needs\.verify-and-debug\.outputs\.signing_ready == 'true'\s*\}\}/, 'build-release must gate via verify-and-debug output');
+      assert.equal(/^\s*if:.*secrets\./m.test(workflowBuild), false, 'build.yml must NOT reference secrets directly in job-level if condition');
       assert.match(workflowBuild, /secrets\.KEYSTORE_FILE/, 'build.yml must support KEYSTORE_FILE secret');
       assert.match(workflowBuild, /secrets\.KEYSTORE_BASE64/, 'build.yml must support KEYSTORE_BASE64 secret');
       assert.match(workflowBuild, /:app:testDebugUnitTest\s+:app:lintDebug\s+:app:assembleDebug/, 'build.yml Debug job must test, lint, and assemble :app');
@@ -642,11 +647,50 @@ function runIntegrationTests() {
       assert.match(alarmReceiverJava, /EXPIRED_STALE/, 'AzkarAlarmReceiver must guard against expired prayer triggers');
       assert.match(alarmReceiverJava, /Executors\.newSingleThreadExecutor/, 'AzkarAlarmReceiver must use bounded ExecutorService under goAsync()');
       assert.equal(alarmReceiverJava.includes('new Thread('), false, 'AzkarAlarmReceiver must not spawn unbounded raw Threads');
+      assert.match(
+        alarmReceiverJava,
+        /serviceStartSucceeded\s*=\s*true;[\s\S]*if\s*\(\s*serviceStartSucceeded\s*&&\s*!isTestAlarm\s*&&\s*dedupKey\s*!=\s*null\s*\)\s*\{[\s\S]*prefs\.edit\(\)\.putLong\(dedupKey/,
+        'AzkarAlarmReceiver must persist deduplication timestamp ONLY after service start succeeds'
+      );
+      assert.equal(
+        alarmReceiverJava.includes('last_salawat_trigger_ms'),
+        false,
+        'AzkarAlarmReceiver must standardize cooldown keys under last_trigger_*'
+      );
 
       assert.match(azanServiceJava, /FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK/, 'AzkarAudioService must run with mediaPlayback foreground service type');
       assert.match(azanServiceJava, /shouldSuppressAudioForDeviceSilentOrDnd/, 'AzkarAudioService must respect device Silent and DND modes');
       assert.match(azanServiceJava, /onTaskRemoved\(/, 'AzkarAudioService must survive Recents swipe when active');
       assert.match(azanServiceJava, /STAGE_PLAYBACK_STARTED/, 'AzkarAudioService must record STAGE_PLAYBACK_STARTED');
+      assert.match(azanServiceJava, /AUDIO_LOG_TAG\s*=\s*"RafeeqAudio"/, 'AzkarAudioService must use RafeeqAudio tag');
+      assert.match(azanServiceJava, /void logPlaybackStage\(/, 'AzkarAudioService must centralize stage logging');
+      for (const stage of [
+        'SERVICE_CREATED',
+        'SERVICE_STARTED',
+        'AUDIO_FILE_RESOLVED',
+        'AUDIO_FOCUS_REQUESTED',
+        'AUDIO_FOCUS_GRANTED',
+        'AUDIO_FOCUS_DENIED',
+        'MEDIA_PLAYER_CREATED',
+        'MEDIA_PLAYER_PREPARED',
+        'PLAYBACK_STARTED',
+        'PLAYBACK_COMPLETED',
+        'PLAYBACK_FAILED',
+        'MEDIA_PLAYER_RELEASED',
+        'SERVICE_DESTROYED',
+      ]) {
+        assert.ok(azanServiceJava.includes(`"${stage}"`), `AzkarAudioService must log stage ${stage}`);
+      }
+      assert.match(
+        azanServiceJava,
+        /synchronized void stopAudioAndCleanUp\(\)[\s\S]*MediaPlayer mp = mediaPlayer;\s*mediaPlayer = null;/,
+        'AzkarAudioService must null-guard MediaPlayer safely inside synchronized cleanup'
+      );
+      assert.match(
+        azanServiceJava,
+        /finally\s*\{\s*if\s*\(afd\s*!=\s*null\)[\s\S]*afd\.close\(\)/,
+        'AzkarAudioService must close AssetFileDescriptor inside a finally block'
+      );
 
       const proguardPro = fs.readFileSync(path.join(rootDir, 'android/app/proguard-rules.pro'), 'utf8');
       assert.match(proguardPro, /@android\.webkit\.JavascriptInterface/, 'proguard-rules.pro must preserve @JavascriptInterface methods');

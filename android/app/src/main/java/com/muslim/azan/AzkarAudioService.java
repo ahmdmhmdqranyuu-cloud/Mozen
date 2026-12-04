@@ -46,6 +46,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class AzkarAudioService extends Service implements MediaPlayer.OnCompletionListener, MediaPlayer.OnErrorListener {
     private static final String TAG = "AzkarAudioService";
+    private static final String AUDIO_LOG_TAG = "RafeeqAudio";
     private static final String CHANNEL_ID = "islamic_azan_playback_v2";
     private static final String ALERT_CHANNEL_ID = "islamic_azan_alert_v2";
     private static final int NOTIFICATION_ID = 1001;
@@ -144,6 +145,33 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
     private final AudioManager.OnAudioFocusChangeListener
             audioFocusChangeListener = this::handleAudioFocusChange;
 
+    private void logPlaybackStage(String stage, String section, String detail) {
+        logPlaybackStage(stage, section, detail, null);
+    }
+
+    private void logPlaybackStage(String stage, String section, String detail, Throwable error) {
+        String safeStage = (stage != null && !stage.isEmpty()) ? stage : "UNKNOWN";
+        String safeSection = (section != null && !section.isEmpty())
+                ? section
+                : ((currentSection != null && !currentSection.isEmpty()) ? currentSection : "unknown");
+        String safePrayer = (currentPrayerKey != null && !currentPrayerKey.isEmpty()) ? currentPrayerKey : "-";
+        String safeFile = (pendingResolvedFileName != null && !pendingResolvedFileName.isEmpty())
+                ? pendingResolvedFileName
+                : ((currentAudioTrackId != null && !currentAudioTrackId.isEmpty()) ? currentAudioTrackId : "-");
+        String safeDetail = detail != null ? detail : "";
+        String message = "AUDIO_PIPELINE | stage=" + safeStage
+                + " | section=" + safeSection
+                + " | prayerKey=" + safePrayer
+                + " | file=" + safeFile
+                + " | ts=" + System.currentTimeMillis()
+                + " | detail=" + safeDetail;
+        if (error != null) {
+            Log.e(AUDIO_LOG_TAG, message, error);
+        } else {
+            Log.i(AUDIO_LOG_TAG, message);
+        }
+    }
+
     private void handleShortToneTimeout() {
         if (mediaPlayer != null) {
             stopServiceCleanly();
@@ -161,6 +189,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 mediaPlayer.start();
             }
             Log.i(TAG, "PLAYBACK_STARTED: " + pendingResolvedFileName + " (delayedFocusFallback)");
+            logPlaybackStage("PLAYBACK_STARTED", currentSection, "mode=delayedFocusFallback");
             AlarmScheduleTracker.recordPipelineEvent(
                     this,
                     AlarmScheduleTracker.STAGE_PLAYBACK_STARTED,
@@ -191,6 +220,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             );
         } catch (Exception e) {
             Log.e(TAG, "Delayed focus fallback start failed", e);
+            logPlaybackStage("PLAYBACK_FAILED", currentSection, "delayedFocusFallback error: " + e.getMessage(), e);
             AlarmScheduleTracker.recordPipelineEvent(
                     this,
                     AlarmScheduleTracker.STAGE_FAILED,
@@ -207,6 +237,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         if (focusChange == AudioManager.AUDIOFOCUS_GAIN && pendingDelayedAudioFocusStart) {
             pendingDelayedAudioFocusStart = false;
             mainHandler.removeCallbacks(delayedFocusFallbackRunnable);
+            logPlaybackStage("AUDIO_FOCUS_GRANTED", currentSection, "delayedFocusGain");
             try {
                 if (mediaPlayer != null) {
                     mediaPlayer.setVolume(currentScalarVolume, currentScalarVolume);
@@ -214,6 +245,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                         mediaPlayer.start();
                     }
                     Log.i(TAG, "PLAYBACK_STARTED: " + pendingResolvedFileName + " (focusGained)");
+                    logPlaybackStage("PLAYBACK_STARTED", currentSection, "mode=focusGained");
                     AlarmScheduleTracker.recordPipelineEvent(
                             this,
                             AlarmScheduleTracker.STAGE_PLAYBACK_STARTED,
@@ -230,6 +262,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 }
             } catch (Exception e) {
                 Log.e(TAG, "Audio focus resume failed", e);
+                logPlaybackStage("PLAYBACK_FAILED", currentSection, "focusResumeFailed: " + e.getMessage(), e);
                 stopServiceCleanly();
             }
             return;
@@ -302,6 +335,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         }
 
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        logPlaybackStage("SERVICE_CREATED", "", "foregroundNotificationAndWakeLockReady");
     }
 
     private void startForegroundCompat(Notification notification) {
@@ -359,6 +393,13 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 + ", prayer=" + (pKeyExtra != null ? pKeyExtra : "")
                 + ", track=" + (trackPreview != null ? trackPreview : "")
                 + ", isTest=" + isTestAlarm);
+        logPlaybackStage(
+                "SERVICE_STARTED",
+                section,
+                "prayer=" + (pKeyExtra != null ? pKeyExtra : "")
+                        + ", track=" + (trackPreview != null ? trackPreview : "")
+                        + ", isTest=" + isTestAlarm
+        );
 
         AlarmScheduleTracker.recordPipelineEvent(
                 this,
@@ -646,6 +687,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         String resolvedFileName = resolveVerifiedAudioFileName(audioTrackId, section, usedFallbackFlag, resolutionWarn);
         if (resolvedFileName == null) {
             Log.e(TAG, "PLAYBACK_FAILED: No audio file resolved for track=" + audioTrackId);
+            logPlaybackStage("PLAYBACK_FAILED", section, "noAudioFileResolvedForTrack=" + audioTrackId);
             String missingErr = "تعذر العثور على الملف الصوتي المحدد";
             AlarmScheduleTracker.saveAudioDiagnostic(
                     this,
@@ -659,7 +701,9 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             finishWithVisualFallback(title, body, section);
             return;
         }
+        pendingResolvedFileName = resolvedFileName;
         Log.i(TAG, "AUDIO_FILE_RESOLVED: " + resolvedFileName + " (requested=" + audioTrackId + ", fallback=" + usedFallbackFlag[0] + ")");
+        logPlaybackStage("AUDIO_FILE_RESOLVED", section, "requested=" + audioTrackId + ", fallback=" + usedFallbackFlag[0]);
 
         String volumeWarning = null;
         if (audioManager != null && audioManager.getStreamVolume(AudioManager.STREAM_ALARM) == 0) {
@@ -669,15 +713,19 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             volumeWarning = mergeWarnings(volumeWarning, resolutionWarn[0]);
         }
 
+        logPlaybackStage("AUDIO_FOCUS_REQUESTED", section, "usage=USAGE_ALARM");
         int focusResult = requestAudioFocusResult();
         if (focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             Log.i(TAG, "AUDIO_FOCUS_GRANTED: section=" + section);
+            logPlaybackStage("AUDIO_FOCUS_GRANTED", section, "immediateFocusGranted");
         }
         String focusWarning = null;
         if (focusResult == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
             focusWarning = "لم يُمنح التركيز الصوتي من النظام — جارٍ التشغيل بصيغة تنبيه منبه (USAGE_ALARM)";
+            logPlaybackStage("AUDIO_FOCUS_DENIED", section, "result=AUDIOFOCUS_REQUEST_FAILED");
             if (AzanAudioPolicy.shouldAbortOnFocusDenied(section, focusResult)) {
                 Log.e(TAG, "PLAYBACK_FAILED: Audio focus denied and policy aborted track for section=" + section);
+                logPlaybackStage("PLAYBACK_FAILED", section, "abortedOnFocusDenied");
                 AlarmScheduleTracker.saveAudioDiagnostic(
                         this,
                         new AlarmScheduleTracker.AudioPlaybackDiagnostic(
@@ -702,14 +750,16 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         try {
             float scalarVol = AzanAudioPolicy.computeScalarVolume(volumePercent);
             currentScalarVolume = scalarVol;
-            mediaPlayer = new MediaPlayer();
-            mediaPlayer.setAudioAttributes(
+            MediaPlayer player = new MediaPlayer();
+            mediaPlayer = player;
+            logPlaybackStage("MEDIA_PLAYER_CREATED", section, "volumePercent=" + volumePercent);
+            player.setAudioAttributes(
                     new AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_ALARM)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
             );
-            mediaPlayer.setVolume(scalarVol, scalarVol);
+            player.setVolume(scalarVol, scalarVol);
 
             boolean assetLoaded = false;
             String[] assetPaths = {
@@ -718,13 +768,20 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                     "webapp/audio/" + resolvedFileName
             };
             for (String candidatePath : assetPaths) {
+                AssetFileDescriptor afd = null;
                 try {
-                    AssetFileDescriptor afd = getAssets().openFd(candidatePath);
-                    mediaPlayer.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-                    afd.close();
+                    afd = getAssets().openFd(candidatePath);
+                    player.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
                     assetLoaded = true;
                     break;
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                } finally {
+                    if (afd != null) {
+                        try {
+                            afd.close();
+                        } catch (Exception ignored) {}
+                    }
+                }
             }
 
             if (!assetLoaded) {
@@ -749,7 +806,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                         fos.flush();
 
                         if (tempFile.exists() && tempFile.length() > 0) {
-                            mediaPlayer.setDataSource(tempFile.getAbsolutePath());
+                            player.setDataSource(tempFile.getAbsolutePath());
                             assetLoaded = true;
                         }
                     }
@@ -767,15 +824,16 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                     localFile = new File(getFilesDir(), "audio/" + resolvedFileName);
                 }
                 if (localFile.exists()) {
-                    mediaPlayer.setDataSource(localFile.getAbsolutePath());
+                    player.setDataSource(localFile.getAbsolutePath());
                     assetLoaded = true;
                 }
             }
 
             if (assetLoaded) {
-                mediaPlayer.setOnCompletionListener(this);
-                mediaPlayer.setOnErrorListener(this);
-                mediaPlayer.prepare();
+                player.setOnCompletionListener(this);
+                player.setOnErrorListener(this);
+                player.prepare();
+                logPlaybackStage("MEDIA_PLAYER_PREPARED", section, "delayedFocus=" + delayedFocus);
                 AlarmScheduleTracker.recordPipelineEvent(
                         this,
                         AlarmScheduleTracker.STAGE_AUDIO_LOADED,
@@ -799,8 +857,9 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                     );
                 } else {
                     pendingDelayedAudioFocusStart = false;
-                    mediaPlayer.start();
+                    player.start();
                     Log.i(TAG, "PLAYBACK_STARTED: " + resolvedFileName);
+                    logPlaybackStage("PLAYBACK_STARTED", section, "mode=immediate");
                     AlarmScheduleTracker.recordPipelineEvent(
                             this,
                             AlarmScheduleTracker.STAGE_PLAYBACK_STARTED,
@@ -840,6 +899,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 }
             } else {
                 Log.e(TAG, "PLAYBACK_FAILED: Audio file not found: " + resolvedFileName);
+                logPlaybackStage("PLAYBACK_FAILED", section, "assetNotFound=" + resolvedFileName);
                 String notFoundErr = "لم يتم العثور على الملف الصوتي: " + resolvedFileName;
                 AlarmScheduleTracker.recordPipelineEvent(
                         this,
@@ -863,6 +923,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
         } catch (Exception e) {
             Log.e(TAG, "PLAYBACK_FAILED: Failed playing audio file: " + resolvedFileName, e);
+            logPlaybackStage("PLAYBACK_FAILED", section, "exception=" + e.getMessage(), e);
             String playErr = "تعذر تشغيل الصوت: " + e.getMessage();
             AlarmScheduleTracker.recordPipelineEvent(
                     this,
@@ -1109,33 +1170,52 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     private void abandonAudioFocus() {
         if (audioManager == null) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
-            audioManager.abandonAudioFocusRequest(audioFocusRequest);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                audioFocusRequest = null;
+            } else {
+                @SuppressWarnings("deprecation")
+                int ignored = audioManager.abandonAudioFocus(audioFocusChangeListener);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error abandoning audio focus", e);
             audioFocusRequest = null;
-        } else {
-            @SuppressWarnings("deprecation")
-            int ignored = audioManager.abandonAudioFocus(audioFocusChangeListener);
         }
         focusStateMachine.reset();
     }
 
-    private void stopAudioAndCleanUp() {
+    private synchronized void stopAudioAndCleanUp() {
         pendingDelayedAudioFocusStart = false;
         mainHandler.removeCallbacks(delayedFocusFallbackRunnable);
-        if (mediaPlayer != null) {
+        mainHandler.removeCallbacks(shortToneStopRunnable);
+        MediaPlayer mp = mediaPlayer;
+        mediaPlayer = null;
+        if (mp != null) {
             try {
-                if (mediaPlayer.isPlaying()) {
-                    mediaPlayer.stop();
+                mp.setOnCompletionListener(null);
+                mp.setOnErrorListener(null);
+            } catch (Exception ignored) {}
+            try {
+                if (mp.isPlaying()) {
+                    mp.stop();
                 }
-                mediaPlayer.reset();
+            } catch (IllegalStateException ise) {
+                Log.w(TAG, "MediaPlayer already in invalid state while stopping", ise);
             } catch (Exception e) {
-                Log.e(TAG, "Error stopping/resetting MediaPlayer", e);
-            } finally {
-                try {
-                    mediaPlayer.release();
-                } catch (Exception ignored) {}
+                Log.e(TAG, "Error stopping MediaPlayer", e);
             }
-            mediaPlayer = null;
+            try {
+                mp.reset();
+            } catch (Exception e) {
+                Log.w(TAG, "Error resetting MediaPlayer", e);
+            }
+            try {
+                mp.release();
+                logPlaybackStage("MEDIA_PLAYER_RELEASED", currentSection, "releasedSafely");
+            } catch (Exception e) {
+                Log.w(TAG, "Error releasing MediaPlayer", e);
+            }
         }
         abandonAudioFocus();
     }
@@ -1159,7 +1239,12 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     @Override
     public void onCompletion(MediaPlayer mp) {
+        if (mp != null && mediaPlayer != null && mp != mediaPlayer) {
+            Log.w(TAG, "Ignoring stale MediaPlayer onCompletion callback");
+            return;
+        }
         Log.i(TAG, "PLAYBACK_COMPLETED: " + pendingResolvedFileName);
+        logPlaybackStage("PLAYBACK_COMPLETED", currentSection, pendingResolvedFileName);
         AlarmScheduleTracker.recordPipelineEvent(
                 this,
                 AlarmScheduleTracker.STAGE_PLAYBACK_COMPLETED,
@@ -1205,7 +1290,12 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     @Override
     public boolean onError(MediaPlayer mp, int what, int extra) {
+        if (mp != null && mediaPlayer != null && mp != mediaPlayer) {
+            Log.w(TAG, "Ignoring stale MediaPlayer onError callback");
+            return true;
+        }
         Log.e(TAG, "PLAYBACK_FAILED: MediaPlayer error what=" + what + ", extra=" + extra);
+        logPlaybackStage("PLAYBACK_FAILED", currentSection, "what=" + what + ", extra=" + extra);
         String errText = "خطأ في مشغل الصوت (what=" + what + ", extra=" + extra + ")";
         AlarmScheduleTracker.recordPipelineEvent(
                 this,
@@ -1236,6 +1326,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         releaseWakeLock();
         isPlayingNow = false;
         currentIsTestAlarm = false;
+        logPlaybackStage("SERVICE_DESTROYED", currentSection, "serviceDestroyed");
         super.onDestroy();
     }
 
