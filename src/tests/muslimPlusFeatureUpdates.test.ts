@@ -114,9 +114,15 @@ function setupBrowserShims(notificationPerm: NotificationPermission) {
   (globalThis as unknown as { window: Record<string, unknown> }).window = {
     location: { origin: 'https://muslimplus.local', href: 'https://muslimplus.local/' },
     dispatchEvent: () => true,
+    focus: () => {},
     Notification: MockNotification,
   };
   (globalThis as unknown as { Notification: typeof MockNotification }).Notification = MockNotification;
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    writable: true,
+    value: { userAgent: 'node-test' },
+  });
   (globalThis as unknown as { CustomEvent: typeof CustomEvent }).CustomEvent = class<T> {
     type: string;
     detail?: T;
@@ -250,7 +256,8 @@ async function runTests() {
   });
 
   await check('Permission Monitor posts non-spam reminder once when Notifications granted and deduplicates within 12h cooldown', async () => {
-    const { postedNotifications } = setupBrowserShims('granted');
+    const { store, postedNotifications } = setupBrowserShims('granted');
+    localStorage.removeItem('moazen_perm_shade_reminder_timestamps_v1');
     savePermissionFieldState('notifications', true);
     savePermissionFieldState('location', false);
     savePermissionFieldState('exact_alarm', true);
@@ -265,6 +272,8 @@ async function runTests() {
     });
     assert.equal(postedNotifications.length, 1);
     assert.match(postedNotifications[0].title, /Location/i);
+    const savedCooldown = JSON.parse(store.get('moazen_perm_shade_reminder_timestamps_v1') || '{}');
+    assert.ok(typeof savedCooldown.location === 'number' && savedCooldown.location > 0);
 
     // Second check immediately inside cooldown must NOT re-spam
     await checkAndNotifyMissingFeaturePermissions({
@@ -275,6 +284,34 @@ async function runTests() {
       language: 'en',
     });
     assert.equal(postedNotifications.length, 1);
+
+    // Verify fallback to standard Notification constructor if ServiceWorker registration is inactive/failing
+    const swShim = setupBrowserShims('granted');
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      writable: true,
+      value: {
+        userAgent: 'node-test',
+        serviceWorker: {
+          getRegistration: async () => undefined,
+          ready: Promise.reject(new Error('SW inactive')),
+        },
+      },
+    });
+    savePermissionFieldState('notifications', true);
+    savePermissionFieldState('location', false);
+    savePermissionFieldState('exact_alarm', true);
+    savePermissionFieldState('battery', true);
+
+    await checkAndNotifyMissingFeaturePermissions({
+      autoPlayAzanEnabled: true,
+      smartAzanScreenEnabled: true,
+      persistentNotificationEnabled: true,
+      locationRequired: true,
+      language: 'en',
+    });
+    assert.equal(swShim.postedNotifications.length, 1);
+    assert.match(swShim.postedNotifications[0].title, /Location/i);
   });
 
   await check('Did-You-Pray check-in computes +5m after Iqama when active, or +5m after prayer time otherwise', () => {

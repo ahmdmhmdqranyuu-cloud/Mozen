@@ -54,14 +54,42 @@ jobs:
           node-version: '20'
           cache: 'npm'
 
-      - name: Build & Sync React Web App, Typecheck & Run TS Integration Tests
+      - name: Install Web Dependencies, Typecheck & Sync React Web App into Android Assets
         run: |
           npm ci || npm install
           npx tsc --noEmit
           npm run android:sync-web
-          npx tsx src/tests/azanSchedulingAndAudioIntegration.test.ts
-          npx tsx src/tests/advancedPrayerSettings.test.ts
-          npx tsx src/tests/muslimPlusFeatureUpdates.test.ts
+
+      - name: Run TS Web & Integration Tests
+        id: ts-tests
+        run: |
+          set +e
+          TESTS_OK=true
+          FAILED_SUITES=""
+
+          for suite in \
+            src/tests/azanSchedulingAndAudioIntegration.test.ts \
+            src/tests/advancedPrayerSettings.test.ts \
+            src/tests/muslimPlusFeatureUpdates.test.ts; do
+            echo "=== Running $suite ==="
+            npx tsx "$suite"
+            RC=$?
+            if [ "$RC" -ne 0 ]; then
+              echo "::error::Test suite failed ($suite, exit code $RC)"
+              TESTS_OK=false
+              FAILED_SUITES="${FAILED_SUITES} $suite"
+            fi
+          done
+
+          echo "tests_passed=$TESTS_OK" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Web & Integration Test Results"
+            if [ "$TESTS_OK" = "true" ]; then
+              echo "- All TS integration test suites passed."
+            else
+              echo "- Failed test suites:\`$FAILED_SUITES\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Cache Gradle & Android Wrapper
         uses: actions/cache@v4
@@ -192,6 +220,12 @@ jobs:
               echo "- Debug APK was built, tested, linted, and verified successfully."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Enforce Required Web & Integration Test Results
+        if: steps.ts-tests.outputs.tests_passed != 'true'
+        run: |
+          echo "::error::One or more required TS integration test suites failed. Debug APK was still assembled and uploaded separately."
+          exit 1
 
   build-release:
     name: Build & Verify Official Release APK (:app)

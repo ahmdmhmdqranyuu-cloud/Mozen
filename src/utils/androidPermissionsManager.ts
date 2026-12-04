@@ -113,7 +113,29 @@ export function getNativeAndroidBridge(): NativeAndroidPermissionsBridge | undef
     AndroidBridge?: NativeAndroidPermissionsBridge;
     Android?: NativeAndroidPermissionsBridge;
   };
-  return w.AndroidBridge || w.Android;
+  const candidate = w.AndroidBridge || w.Android;
+  if (!candidate) return undefined;
+  if (typeof candidate.isNativeAndroid === 'function') {
+    try {
+      if (!candidate.isNativeAndroid()) return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return candidate;
+}
+
+function getNotificationConstructor(): typeof Notification | undefined {
+  if (typeof window !== 'undefined') {
+    const winNotif = (
+      window as unknown as { Notification?: typeof Notification }
+    ).Notification;
+    if (typeof winNotif === 'function') return winNotif;
+  }
+  if (typeof Notification === 'function') {
+    return Notification;
+  }
+  return undefined;
 }
 
 export function getExtendedSetupSettings(): FirstTimeExtendedSettings {
@@ -182,11 +204,20 @@ export function getSavedPermissionsState(): PermissionStateMap {
     background: false,
     exact_alarm: false,
   };
-  if (typeof window === 'undefined') return defaults;
+  if (typeof localStorage === 'undefined') return defaults;
   try {
     const raw = localStorage.getItem(PERMISSIONS_STORAGE_KEY);
     if (raw) {
-      return { ...defaults, ...JSON.parse(raw) };
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return {
+          location: Boolean(parsed.location),
+          notifications: Boolean(parsed.notifications),
+          battery: Boolean(parsed.battery),
+          background: Boolean(parsed.background),
+          exact_alarm: Boolean(parsed.exact_alarm),
+        };
+      }
     }
   } catch {
     // ignore
@@ -201,10 +232,14 @@ export function savePermissionFieldState(
   const current = getSavedPermissionsState();
   const updated: PermissionStateMap = { ...current, [key]: granted };
   try {
-    localStorage.setItem(PERMISSIONS_STORAGE_KEY, JSON.stringify(updated));
-    window.dispatchEvent(
-      new CustomEvent('moazen_permissions_updated', { detail: updated })
-    );
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PERMISSIONS_STORAGE_KEY, JSON.stringify(updated));
+    }
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('moazen_permissions_updated', { detail: updated })
+      );
+    }
   } catch {
     // ignore
   }
@@ -222,6 +257,7 @@ export async function verifyAllPermissionsStatus(): Promise<PermissionStateMap> 
 
   // 1. Check Native Android Bridge if present
   const bridge = getNativeAndroidBridge();
+  let resolvedFromNativeBridge = false;
   if (bridge?.getPermissionsStatusJson) {
     try {
       const nativeJson = JSON.parse(bridge.getPermissionsStatusJson());
@@ -233,13 +269,18 @@ export async function verifyAllPermissionsStatus(): Promise<PermissionStateMap> 
         nativeJson.exact_alarm !== undefined
           ? Boolean(nativeJson.exact_alarm)
           : Boolean(nativeJson.background);
+      resolvedFromNativeBridge = true;
     } catch {
       // fallback below
     }
   }
 
-  // 2. Check Geolocation Permission API
-  if (typeof navigator !== 'undefined' && navigator.permissions) {
+  // 2. Check Geolocation Permission API in browser environments (never override native bridge state)
+  if (
+    !resolvedFromNativeBridge &&
+    typeof navigator !== 'undefined' &&
+    typeof navigator.permissions?.query === 'function'
+  ) {
     try {
       const geoPerm = await navigator.permissions.query({
         name: 'geolocation' as PermissionName,
@@ -254,17 +295,21 @@ export async function verifyAllPermissionsStatus(): Promise<PermissionStateMap> 
     }
   }
 
-  // 3. Check Notification Permission API
-  if (typeof window !== 'undefined' && 'Notification' in window) {
-    if (Notification.permission === 'granted') {
+  // 3. Check Notification Permission API in browser environments
+  const NotificationCtor = getNotificationConstructor();
+  if (!resolvedFromNativeBridge && NotificationCtor) {
+    if (NotificationCtor.permission === 'granted') {
       state.notifications = true;
-    } else if (Notification.permission === 'denied') {
+    } else if (NotificationCtor.permission === 'denied') {
       state.notifications = false;
     }
   }
 
   // 4. Check Service Worker for background support
-  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  if (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.serviceWorker?.getRegistration === 'function'
+  ) {
     try {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg?.active && state.background) {
@@ -276,10 +321,14 @@ export async function verifyAllPermissionsStatus(): Promise<PermissionStateMap> 
   }
 
   try {
-    localStorage.setItem(PERMISSIONS_STORAGE_KEY, JSON.stringify(state));
-    window.dispatchEvent(
-      new CustomEvent('moazen_permissions_updated', { detail: state })
-    );
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PERMISSIONS_STORAGE_KEY, JSON.stringify(state));
+    }
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('moazen_permissions_updated', { detail: state })
+      );
+    }
   } catch {
     // ignore
   }
@@ -500,10 +549,14 @@ export function dismissPermissionShadeNotification(permissionKey: ManagedPermiss
     }
   }
 
-  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.serviceWorker &&
+    typeof navigator.serviceWorker.ready?.then === 'function'
+  ) {
     navigator.serviceWorker.ready
       .then((reg) => {
-        if (reg.getNotifications) {
+        if (reg?.getNotifications) {
           reg
             .getNotifications({ tag: `moazen-perm-reminder-${permissionKey}` })
             .then((notifications) => {
@@ -532,14 +585,16 @@ export async function checkAndNotifyMissingFeaturePermissions(options: {
   const perms = await verifyAllPermissionsStatus();
   const ext = getExtendedSetupSettings();
   const isEn = options.language === 'en';
+  const bridge = getNativeAndroidBridge();
+  const NotificationCtor = getNotificationConstructor();
 
   const allMonitorKeys: ManagedPermissionKey[] = ['location', 'exact_alarm', 'battery'];
 
   // CRITICAL: When Notifications permission itself is denied/disabled, never attempt to post or bypass.
   const webNotifBlocked =
-    typeof window !== 'undefined' &&
-    'Notification' in window &&
-    Notification.permission !== 'granted';
+    !bridge?.showPermissionReminderNotification &&
+    Boolean(NotificationCtor) &&
+    NotificationCtor!.permission !== 'granted';
   if (!perms.notifications || webNotifBlocked) {
     allMonitorKeys.forEach((k) => dismissPermissionShadeNotification(k));
     return;
@@ -547,8 +602,15 @@ export async function checkAndNotifyMissingFeaturePermissions(options: {
 
   let cooldownMap: Record<string, number> = {};
   try {
-    const raw = localStorage.getItem(SHADE_REMINDER_COOLDOWN_KEY);
-    if (raw) cooldownMap = JSON.parse(raw);
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(SHADE_REMINDER_COOLDOWN_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          cooldownMap = parsed;
+        }
+      }
+    }
   } catch {
     // ignore
   }
@@ -612,34 +674,38 @@ export async function checkAndNotifyMissingFeaturePermissions(options: {
   allMonitorKeys.forEach((key) => {
     if (perms[key]) {
       dismissPermissionShadeNotification(key);
-      if (cooldownMap[key]) {
+      if (cooldownMap[key] !== undefined) {
         delete cooldownMap[key];
       }
     }
   });
 
   // Dispatch at most ONE non-intrusive reminder at a time when cooldown has elapsed
-  const candidate = missingNeeded.find(
-    (item) => !cooldownMap[item.key] || now - cooldownMap[item.key] > COOLDOWN_MS
-  );
+  const candidate = missingNeeded.find((item) => {
+    const lastSent = cooldownMap[item.key];
+    return (
+      typeof lastSent !== 'number' ||
+      !Number.isFinite(lastSent) ||
+      now - lastSent >= COOLDOWN_MS
+    );
+  });
 
   if (!candidate) {
     try {
-      localStorage.setItem(SHADE_REMINDER_COOLDOWN_KEY, JSON.stringify(cooldownMap));
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(
+          SHADE_REMINDER_COOLDOWN_KEY,
+          JSON.stringify(cooldownMap)
+        );
+      }
     } catch {
       // ignore
     }
     return;
   }
 
-  cooldownMap[candidate.key] = now;
-  try {
-    localStorage.setItem(SHADE_REMINDER_COOLDOWN_KEY, JSON.stringify(cooldownMap));
-  } catch {
-    // ignore
-  }
+  let dispatched = false;
 
-  const bridge = getNativeAndroidBridge();
   if (bridge?.showPermissionReminderNotification) {
     try {
       bridge.showPermissionReminderNotification(
@@ -647,48 +713,87 @@ export async function checkAndNotifyMissingFeaturePermissions(options: {
         candidate.title,
         candidate.body
       );
-      return;
+      dispatched = true;
     } catch {
       // fallback below
     }
   }
 
-  if (
-    typeof window !== 'undefined' &&
-    'Notification' in window &&
-    Notification.permission === 'granted'
-  ) {
+  if (!dispatched && NotificationCtor && NotificationCtor.permission === 'granted') {
     const tag = `moazen-perm-reminder-${candidate.key}`;
-    try {
-      if ('serviceWorker' in navigator) {
-        const reg = await navigator.serviceWorker.ready;
-        await reg.showNotification(candidate.title, {
-          body: candidate.body,
-          icon: '/assets/icons/settings.png',
-          badge: '/assets/icons/settings.png',
-          tag,
-          renotify: false,
-          data: {
-            action: 'openPermissionPage',
-            permissionKey: candidate.key,
-            url: `${window.location.origin}/?openPermission=${candidate.key}`,
-          },
-        } as NotificationOptions);
-      } else {
-        const n = new Notification(candidate.title, {
+    let swPosted = false;
+    const sw =
+      typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+    if (sw && typeof sw.getRegistration === 'function') {
+      try {
+        const activeReg = await sw.getRegistration();
+        const targetReg =
+          activeReg?.active && typeof activeReg.showNotification === 'function'
+            ? activeReg
+            : sw.ready && typeof sw.ready.then === 'function'
+              ? await Promise.race([
+                  sw.ready,
+                  new Promise<undefined>((resolve) =>
+                    setTimeout(() => resolve(undefined), 300)
+                  ),
+                ])
+              : undefined;
+        if (targetReg && typeof targetReg.showNotification === 'function') {
+          await targetReg.showNotification(candidate.title, {
+            body: candidate.body,
+            icon: '/assets/icons/settings.png',
+            badge: '/assets/icons/settings.png',
+            tag,
+            renotify: false,
+            data: {
+              action: 'openPermissionPage',
+              permissionKey: candidate.key,
+              url: `${
+                typeof window !== 'undefined' ? window.location.origin : ''
+              }/?openPermission=${candidate.key}`,
+            },
+          } as NotificationOptions);
+          swPosted = true;
+          dispatched = true;
+        }
+      } catch {
+        // Fallback to standard Notification constructor below
+      }
+    }
+
+    if (!swPosted) {
+      try {
+        const n = new NotificationCtor(candidate.title, {
           body: candidate.body,
           icon: '/assets/icons/settings.png',
           tag,
         });
         n.onclick = () => {
-          window.focus();
+          if (typeof window !== 'undefined') {
+            window.focus?.();
+          }
           requestOrOpenSpecificPermission(candidate.key);
-          n.close();
+          n.close?.();
         };
+        dispatched = true;
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
+  }
+
+  if (dispatched) {
+    cooldownMap[candidate.key] = now;
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(
+        SHADE_REMINDER_COOLDOWN_KEY,
+        JSON.stringify(cooldownMap)
+      );
+    }
+  } catch {
+    // ignore
   }
 }
 
