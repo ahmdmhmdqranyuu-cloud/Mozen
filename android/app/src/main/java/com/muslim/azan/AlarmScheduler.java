@@ -343,6 +343,7 @@ public class AlarmScheduler {
                             intent.putExtra("alertMode", obj.optString("alertMode", "full_azan"));
                             intent.putExtra("silentDuringPrayer", obj.optBoolean("silentDuringPrayer", false));
                             intent.putExtra("duaAfterPrayerEnabled", obj.optBoolean("duaAfterPrayerEnabled", false));
+                            intent.putExtra("duaAfterVoice", obj.optString("duaAfterVoice", "dua_after_azan"));
                             intent.putExtra("autoPlay", obj.optBoolean("autoPlay", true));
 
                             return PendingIntent.getBroadcast(
@@ -433,6 +434,16 @@ public class AlarmScheduler {
                             + ", mode=" + result.outcome.getPrimaryMode().code,
                     now
             );
+            if (result.failedSections.contains("prayer_azan")) {
+                AlarmScheduleTracker.recordPipelineEvent(
+                        context,
+                        AlarmScheduleTracker.STAGE_FAILED,
+                        "prayer_azan",
+                        "",
+                        result.outcome.lastFailureReason,
+                        now
+                );
+            }
 
             Log.d(TAG, "Schedule updated. Confirmed alarms=" + result.outcome.scheduledCount
                     + ", preservedOld=" + reconcileResult.preservedOldCount

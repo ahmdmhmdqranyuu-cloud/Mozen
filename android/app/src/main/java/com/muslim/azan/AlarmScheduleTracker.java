@@ -320,14 +320,33 @@ public final class AlarmScheduleTracker {
 
             ScheduleMode usedMode = null;
             try {
-                if ("prayer_azan".equals(section) && canExact) {
-                    try {
-                        backend.scheduleAlarmClock(obj, requestCode, triggerEpochMs);
-                        usedMode = ScheduleMode.ALARM_CLOCK;
-                    } catch (SecurityException se) {
-                        backend.scheduleInexactWhileIdle(obj, requestCode, triggerEpochMs);
-                        usedMode = ScheduleMode.INEXACT_WHILE_IDLE;
-                        lastFailureReason = "تم التحويل للجدولة البديلة بعد تعذر AlarmClock: " + safeMsg(se);
+                if ("prayer_azan".equals(section)) {
+                    if (!canExact) {
+                        usedMode = ScheduleMode.FAILED;
+                        failedCount++;
+                        failedSections.add(section);
+                        lastFailureReason = "إذن المنبهات الدقيقة (SCHEDULE_EXACT_ALARM) غير مفعّل — تعذر جدولة أذان الصلاة بشكل دقيق";
+                    } else {
+                        try {
+                            backend.scheduleAlarmClock(obj, requestCode, triggerEpochMs);
+                            usedMode = ScheduleMode.ALARM_CLOCK;
+                        } catch (Exception alarmClockEx) {
+                            try {
+                                if (sdkInt >= Build.VERSION_CODES.M) {
+                                    backend.scheduleExactWhileIdle(obj, requestCode, triggerEpochMs);
+                                    usedMode = ScheduleMode.EXACT_WHILE_IDLE;
+                                } else {
+                                    backend.scheduleExactLegacy(obj, requestCode, triggerEpochMs);
+                                    usedMode = ScheduleMode.EXACT;
+                                }
+                                lastFailureReason = "تم التحويل للجدولة الدقيقة البديلة بعد تعذر AlarmClock: " + safeMsg(alarmClockEx);
+                            } catch (Exception exactEx) {
+                                usedMode = ScheduleMode.FAILED;
+                                failedCount++;
+                                failedSections.add(section);
+                                lastFailureReason = safeMsg(exactEx);
+                            }
+                        }
                     }
                 } else if (sdkInt >= Build.VERSION_CODES.M) {
                     if (canExact) {
@@ -344,8 +363,19 @@ public final class AlarmScheduleTracker {
                         usedMode = ScheduleMode.INEXACT_WHILE_IDLE;
                     }
                 } else {
-                    backend.scheduleExactLegacy(obj, requestCode, triggerEpochMs);
-                    usedMode = ScheduleMode.EXACT;
+                    if (canExact) {
+                        try {
+                            backend.scheduleExactLegacy(obj, requestCode, triggerEpochMs);
+                            usedMode = ScheduleMode.EXACT;
+                        } catch (SecurityException se) {
+                            backend.scheduleInexactWhileIdle(obj, requestCode, triggerEpochMs);
+                            usedMode = ScheduleMode.INEXACT_WHILE_IDLE;
+                            lastFailureReason = "تم التحويل للجدولة البديلة بعد رفض ExactAlarm: " + safeMsg(se);
+                        }
+                    } else {
+                        backend.scheduleInexactWhileIdle(obj, requestCode, triggerEpochMs);
+                        usedMode = ScheduleMode.INEXACT_WHILE_IDLE;
+                    }
                 }
             } catch (Exception ex) {
                 usedMode = ScheduleMode.FAILED;

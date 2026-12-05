@@ -221,6 +221,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK
+        id: upload-debug-apk
         if: ${{ !cancelled() && steps.verify-debug-apk.outputs.debug_apk_ready == 'true' }}
         uses: actions/upload-artifact@v4
         with:
@@ -261,6 +262,37 @@ jobs:
               echo "- Debug APK was built independently with \`:app:assembleDebug\` and uploaded."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Consolidated Debug & Verification Summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### Consolidated Verification & Debug APK Summary"
+            if [ "${{ steps.ts-tests.outputs.tests_passed }}" = "true" ] && [ "${{ steps.gradle-debug.outputs.checks_passed }}" = "true" ]; then
+              echo "- **Tests & Lint**: PASSED (TypeScript, \`testDebugUnitTest\`, and \`lintDebug\`)."
+            else
+              echo "- **Tests & Lint**: FAILED (ts_passed=${{ steps.ts-tests.outputs.tests_passed }}, gradle_checks_passed=${{ steps.gradle-debug.outputs.checks_passed }})."
+            fi
+            if [ "${{ steps.verify-debug-apk.outputs.debug_apk_ready }}" = "true" ]; then
+              echo "- **Debug APK Built**: YES (\`:app:assembleDebug\` verified cleanly)."
+            elif [ "${{ steps.gradle-debug.outputs.debug_apk_built }}" = "true" ]; then
+              echo "- **Debug APK Built**: ASSEMBLED (verification step did not complete)."
+            else
+              echo "- **Debug APK Built**: NO."
+            fi
+            if [ "${{ steps.upload-debug-apk.outcome }}" = "success" ]; then
+              echo "- **Debug APK Uploaded**: YES (Artifact: \`MuslimPlus-Debug-APK\`)."
+            else
+              echo "- **Debug APK Uploaded**: NO (outcome=${{ steps.upload-debug-apk.outcome }})."
+            fi
+            if [ "${{ steps.signing-check.outputs.signing_ready }}" = "true" ]; then
+              echo "- **Release APK Status**: Gated checks & signing secrets ready — proceeding to \`build-release\`."
+            elif [ "${{ steps.ts-tests.outputs.tests_passed }}" != "true" ] || [ "${{ steps.gradle-debug.outputs.checks_passed }}" != "true" ]; then
+              echo "- **Release APK Status**: SKIPPED (required tests or lint checks failed)."
+            else
+              echo "- **Release APK Status**: SKIPPED (official release signing secrets not configured)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Enforce Required Web, Unit & Lint Verification Results
         if: ${{ steps.ts-tests.outputs.tests_passed != 'true' || steps.gradle-debug.outputs.checks_passed != 'true' }}
@@ -484,3 +516,15 @@ jobs:
               --title "Muslim Plus Release APK ($TAG_NAME)" \
               --notes "$NOTES"
           fi
+
+      - name: Consolidated Release APK Status Summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "### Final Release APK Job Outcome"
+            if [ -n "${APP_RELEASE_APK_PATH:-}" ] && [ -s "${APP_RELEASE_APK_PATH:-}" ]; then
+              echo "- **Release APK Status**: BUILT & VERIFIED (\`$(basename "$APP_RELEASE_APK_PATH")\`, artifact: \`MuslimPlus-Release-APK\`)."
+            else
+              echo "- **Release APK Status**: FAILED (Release APK was not produced or failed verification)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -212,4 +212,50 @@ public class AlarmScheduleTrackerTest {
         assertEquals(0, reconciled.persistedScheduleArray.length());
         assertEquals(1, reconciled.alarmsToCancel.size());
     }
+
+    @Test
+    public void executeScheduleBatch_prayerAzanFailsWhenCanExactIsFalse_whileNonAzanUsesInexact() throws Exception {
+        long now = 1_700_000_000_000L;
+        JSONArray candidates = new JSONArray();
+        candidates.put(makeAlarm("prayer_azan", now + 60_000L));
+        candidates.put(makeAlarm("eveningAzkar", now + 120_000L));
+
+        Set<String> inexactCalled = new HashSet<>();
+        Set<String> exactCalled = new HashSet<>();
+        AlarmScheduleTracker.AlarmBackend recordingBackend = new AlarmScheduleTracker.AlarmBackend() {
+            @Override
+            public void scheduleAlarmClock(JSONObject item, int requestCode, long triggerEpochMs) {
+                exactCalled.add("alarmClock_" + item.optString("section"));
+            }
+
+            @Override
+            public void scheduleExactWhileIdle(JSONObject item, int requestCode, long triggerEpochMs) {
+                exactCalled.add("exactWhileIdle_" + item.optString("section"));
+            }
+
+            @Override
+            public void scheduleExactLegacy(JSONObject item, int requestCode, long triggerEpochMs) {
+                exactCalled.add("exactLegacy_" + item.optString("section"));
+            }
+
+            @Override
+            public void scheduleInexactWhileIdle(JSONObject item, int requestCode, long triggerEpochMs) {
+                inexactCalled.add(item.optString("section") + "_" + triggerEpochMs);
+            }
+        };
+
+        AlarmScheduleTracker.ExecutionResult res = AlarmScheduleTracker.executeScheduleBatch(
+                candidates, now, 100, false, 33, recordingBackend
+        );
+
+        assertEquals(0, exactCalled.size());
+        assertEquals(1, res.outcome.scheduledCount);
+        assertEquals(1, res.outcome.inexactCount);
+        assertEquals(1, res.outcome.failedCount);
+        assertTrue(res.failedSections.contains("prayer_azan"));
+        assertFalse(res.confirmedAlarmIds.contains("prayer_azan_" + (now + 60_000L)));
+        assertTrue(res.confirmedAlarmIds.contains("eveningAzkar_" + (now + 120_000L)));
+        assertEquals(1, inexactCalled.size());
+        assertTrue(inexactCalled.contains("eveningAzkar_" + (now + 120_000L)));
+    }
 }

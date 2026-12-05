@@ -128,6 +128,8 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
     private float currentScalarVolume = 1.0f;
 
     private boolean currentDuaAfterPrayerEnabled = false;
+    private String currentDuaAfterVoice = "dua_after_azan";
+    private int currentVolumePercent = 100;
     private String currentPrayerName = "";
     private String currentPrayerKey = "";
 
@@ -445,8 +447,11 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         if (alertMode == null || alertMode.isEmpty()) alertMode = "full_azan";
         boolean silentDuringPrayer = intent.getBooleanExtra("silentDuringPrayer", false);
         boolean duaAfterPrayerEnabled = intent.getBooleanExtra("duaAfterPrayerEnabled", false);
+        String duaAfterVoice = intent.getStringExtra("duaAfterVoice");
         boolean autoPlay = intent.getBooleanExtra("autoPlay", true);
 
+        currentVolumePercent = volumePercent;
+        currentDuaAfterVoice = (duaAfterVoice != null && !duaAfterVoice.trim().isEmpty()) ? duaAfterVoice.trim() : "dua_after_azan";
         currentDuaAfterPrayerEnabled = duaAfterPrayerEnabled && ("prayer_azan".equals(section) || "iqama".equals(section));
         currentPrayerName = prayerName != null ? prayerName : "";
 
@@ -765,7 +770,8 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             String[] assetPaths = {
                     "audio/" + resolvedFileName,
                     resolvedFileName,
-                    "webapp/audio/" + resolvedFileName
+                    "webapp/audio/" + resolvedFileName,
+                    "webapp/assets/aistudio/" + resolvedFileName
             };
             for (String candidatePath : assetPaths) {
                 AssetFileDescriptor afd = null;
@@ -970,7 +976,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     private boolean assetExistsInAudio(String fileName) {
         if (fileName == null || fileName.isEmpty()) return false;
-        String[] candidates = {"audio/" + fileName, fileName, "webapp/audio/" + fileName};
+        String[] candidates = {"audio/" + fileName, fileName, "webapp/audio/" + fileName, "webapp/assets/aistudio/" + fileName};
         for (String path : candidates) {
             try {
                 InputStream is = getAssets().open(path);
@@ -1035,11 +1041,21 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             if ("ibrahim_madani.mp3".equals(normalized) && audioSourceExists("madinah.mp3")) {
                 return "madinah.mp3";
             }
-            if ("duha_surah.mp3".equals(normalized) && audioSourceExists("qiyam_first_third.mp3")) {
-                return "qiyam_first_third.mp3";
+            if ("duha_surah.mp3".equals(normalized)) {
+                if (audioSourceExists("AudioCutter__48k__3__809214b6.mp3")) {
+                    return "AudioCutter__48k__3__809214b6.mp3";
+                }
+                if (audioSourceExists("qiyam_first_third.mp3")) {
+                    return "qiyam_first_third.mp3";
+                }
             }
-            if ("dua_after_azan.mp3".equals(normalized) && audioSourceExists("salawat_1.mp3")) {
-                return "salawat_1.mp3";
+            if ("dua_after_azan.mp3".equals(normalized)) {
+                if (audioSourceExists("AudioCutter__48k__4__6d73c073.mp3")) {
+                    return "AudioCutter__48k__4__6d73c073.mp3";
+                }
+                if (audioSourceExists("salawat_1.mp3")) {
+                    return "salawat_1.mp3";
+                }
             }
             return normalized;
         }
@@ -1276,6 +1292,23 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         if (currentDuaAfterPrayerEnabled) {
             postDuaAfterPrayerNotification(currentPrayerName);
             currentDuaAfterPrayerEnabled = false;
+            if ("prayer_azan".equals(currentSection)
+                    && !currentIsTestAlarm
+                    && currentDuaAfterVoice != null
+                    && !currentDuaAfterVoice.isEmpty()
+                    && !"none".equals(currentDuaAfterVoice)) {
+                Intent duaIntent = new Intent(this, AzkarAudioService.class);
+                duaIntent.putExtra("section", "dua_after");
+                duaIntent.putExtra("prayerKey", currentPrayerKey);
+                duaIntent.putExtra("prayerName", currentPrayerName);
+                duaIntent.putExtra("audioTrackId", currentDuaAfterVoice);
+                duaIntent.putExtra("volumePercent", currentVolumePercent);
+                duaIntent.putExtra("autoPlay", true);
+                pendingAudioQueue.enqueue(
+                        "dua_after_" + currentPrayerKey + "_" + System.currentTimeMillis() + "_" + QUEUE_SEQ.incrementAndGet(),
+                        duaIntent
+                );
+            }
         }
         Intent nextQueued = pendingAudioQueue.pollNext();
         if (nextQueued != null) {

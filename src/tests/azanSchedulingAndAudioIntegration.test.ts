@@ -762,6 +762,30 @@ function runIntegrationTests() {
         90,
         'EGAS 17.5° Cairo summer Isha must not use Umm Al-Qura 90-minute fixed interval'
       );
+
+      // Prayer Azan exact-only policy in AlarmScheduleTracker.java & duaAfterVoice chaining
+      const prayerAzanBranchMatch = trackerJava.match(
+        /if\s*\("prayer_azan"\.equals\(section\)\)\s*\{([\s\S]*?)\}\s*else if\s*\(sdkInt\s*>=\s*Build\.VERSION_CODES\.M\)/
+      );
+      assert.ok(prayerAzanBranchMatch, 'AlarmScheduleTracker must isolate "prayer_azan" exact-scheduling branch');
+      const prayerAzanBranch = prayerAzanBranchMatch![1];
+      assert.match(prayerAzanBranch, /scheduleAlarmClock/, 'prayer_azan branch must attempt scheduleAlarmClock first');
+      assert.match(prayerAzanBranch, /scheduleExactWhileIdle/, 'prayer_azan branch must fall back to scheduleExactWhileIdle on AlarmClock failure');
+      assert.match(prayerAzanBranch, /ScheduleMode\.FAILED/, 'prayer_azan branch must mark FAILED if exact methods fail or canExact is false');
+      assert.equal(
+        prayerAzanBranch.includes('scheduleInexactWhileIdle'),
+        false,
+        'prayer_azan branch must NEVER downgrade to scheduleInexactWhileIdle'
+      );
+
+      assert.match(alarmSchedulerJava, /putExtra\("duaAfterVoice"/, 'AlarmScheduler must forward duaAfterVoice extra');
+      assert.match(alarmSchedulerJava, /result\.failedSections\.contains\("prayer_azan"\)/, 'AlarmScheduler must log STAGE_FAILED explicitly when prayer_azan fails');
+      assert.match(alarmReceiverJava, /putExtra\("duaAfterVoice"/, 'AzkarAlarmReceiver must forward duaAfterVoice extra');
+      assert.match(azanServiceJava, /webapp\/assets\/aistudio\//, 'AzkarAudioService must check webapp/assets/aistudio/ asset path');
+      assert.match(azanServiceJava, /currentDuaAfterVoice/, 'AzkarAudioService must track currentDuaAfterVoice for post-Azan dua chaining');
+      assert.match(workflowBuild, /id:\s*upload-debug-apk/, 'build.yml must identify upload-debug-apk step');
+      assert.match(workflowBuild, /Consolidated Verification & Debug APK Summary/, 'build.yml must emit consolidated Debug & verification summary');
+      assert.match(workflowBuild, /Final Release APK Job Outcome/, 'build.yml must emit consolidated Release APK summary');
     }
   );
 

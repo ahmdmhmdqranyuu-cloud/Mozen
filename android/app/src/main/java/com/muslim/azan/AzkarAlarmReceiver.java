@@ -70,6 +70,7 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
         String alertMode = intent.getStringExtra("alertMode");
         boolean silentDuringPrayer = intent.getBooleanExtra("silentDuringPrayer", false);
         boolean duaAfterPrayerEnabled = intent.getBooleanExtra("duaAfterPrayerEnabled", false);
+        String duaAfterVoice = intent.getStringExtra("duaAfterVoice");
         boolean autoPlay = intent.getBooleanExtra("autoPlay", true);
         boolean isTestAlarm = intent.getBooleanExtra("isTestAlarm", false);
 
@@ -192,6 +193,7 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
         serviceIntent.putExtra("alertMode", alertMode);
         serviceIntent.putExtra("silentDuringPrayer", silentDuringPrayer);
         serviceIntent.putExtra("duaAfterPrayerEnabled", duaAfterPrayerEnabled);
+        serviceIntent.putExtra("duaAfterVoice", duaAfterVoice);
         serviceIntent.putExtra("autoPlay", autoPlay);
         serviceIntent.putExtra("isTestAlarm", isTestAlarm);
 
