@@ -248,6 +248,19 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setStep(1);
+    setPrivacyError(false);
+    setShowManualCityPicker(false);
+    setShowLangSelector(false);
+    setSettings(getExtendedSetupSettings());
+    if (user?.city) setSelectedCity(user.city);
+    setSelectedMethod(
+      resolveCalculationMethodId(
+        user?.calculationMethod || user?.city?.recommendedMethod || 'egypt'
+      )
+    );
+    setManualMethodLocked(Boolean(user?.calculationMethodManuallySelected));
+    if (user?.language) setSelectedLanguage(user.language as AppLanguage);
     refreshPermissions();
 
     const handleResume = () => {
@@ -270,6 +283,28 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
       document.removeEventListener('visibilitychange', handleResume);
     };
   }, [isOpen, refreshPermissions]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleBackDuringSetup = (e: Event) => {
+      if (step > 1) {
+        e.preventDefault();
+        setStep((prev) => Math.max(1, prev - 1));
+      } else if (!user?.onboardingCompleted) {
+        e.preventDefault();
+        setToastMsg(
+          selectedLanguage === 'ar'
+            ? 'يرجى إكمال خطوات الإعداد الأولي للمتابعة'
+            : 'Please complete the initial setup steps first'
+        );
+        setTimeout(() => setToastMsg(null), 2800);
+      }
+    };
+    window.addEventListener('moazenBackRequested', handleBackDuringSetup);
+    return () => {
+      window.removeEventListener('moazenBackRequested', handleBackDuringSetup);
+    };
+  }, [isOpen, step, user?.onboardingCompleted, selectedLanguage]);
 
   if (!isOpen) return null;
 
@@ -497,7 +532,7 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
               settings.prayerAlerts.maghrib && soundConfigs.regularAzan.enabled,
             isha: settings.prayerAlerts.isha && soundConfigs.regularAzan.enabled,
           },
-          onboardingCompleted: markCompleted ? true : prev.onboardingCompleted,
+          onboardingCompleted: markCompleted ? true : Boolean(prev.onboardingCompleted),
         };
       });
     }
@@ -505,6 +540,16 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
     if (markCompleted) {
       markFirstRunPermissionsSeen();
       reminderScheduler.setCompletedFirstTimeSetup(true);
+      try {
+        const winBridge = window as unknown as {
+          AndroidBridge?: { syncAzanDisplayConfig?: (json: string) => void };
+          AndroidPrayerBridge?: { syncAzanDisplayConfig?: (json: string) => void };
+        };
+        const bridge = winBridge.AndroidBridge || winBridge.AndroidPrayerBridge;
+        bridge?.syncAzanDisplayConfig?.(JSON.stringify({ onboardingCompleted: true }));
+      } catch {
+        // ignore
+      }
     }
   };
 

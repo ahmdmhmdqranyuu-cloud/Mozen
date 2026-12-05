@@ -1,5 +1,6 @@
 package com.muslim.azan;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -8,12 +9,14 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.media.RingtoneManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -26,6 +29,7 @@ import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
+import androidx.core.content.ContextCompat;
 
 import com.muslim.azan.service.AudioFocusStateMachine;
 import com.muslim.azan.service.AzanAudioPolicy;
@@ -40,18 +44,22 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Standard Android Foreground Service:
- * - Plays Azan, Iqama, and Azkar audio safely in the background upon AlarmManager triggers or user tests.
- * - Posts high-priority standard notifications routing directly into MainActivity.
- * - Broadcasts live playback/error status via ACTION_AUDIO_STATE_CHANGED for sound-test diagnostics.
+ * - Plays Azan (USAGE_ALARM), Iqama, Salawat, and Azkar (USAGE_NOTIFICATION) audio safely in the background.
+ * - Posts notifications on dedicated Prayer Alarm vs Ordinary Notification channels routing directly into MainActivity.
+ * - Includes bounded MediaPlayer retry recovery, AudioFocus handling, Android 12-16 FGS guards, and structured diagnostics.
  */
 public class AzkarAudioService extends Service implements MediaPlayer.OnCompletionListener, MediaPlayer.OnErrorListener {
     private static final String TAG = "AzkarAudioService";
     private static final String AUDIO_LOG_TAG = "RafeeqAudio";
-    private static final String CHANNEL_ID = "islamic_azan_playback_v2";
-    private static final String ALERT_CHANNEL_ID = "islamic_azan_alert_v2";
+    private static final String CHANNEL_ID = AzanAudioPolicy.CHANNEL_AZAN_PLAYBACK;
+    private static final String ALERT_CHANNEL_ID = AzanAudioPolicy.CHANNEL_AZAN_ALERT;
+    private static final String NOTIF_CHANNEL_ID = AzanAudioPolicy.CHANNEL_NOTIF_PLAYBACK;
+    private static final String NOTIF_ALERT_CHANNEL_ID = AzanAudioPolicy.CHANNEL_NOTIF_ALERT;
     private static final int NOTIFICATION_ID = 1001;
+    private static final int MAX_PLAYBACK_RETRIES = 2;
 
     public static final String ACTION_STOP_AUDIO = "com.muslim.azan.ACTION_STOP_AUDIO";
+    public static final String ACTION_STOP_SECTION = "com.muslim.azan.ACTION_STOP_SECTION";
     public static final String ACTION_MUTE_AUDIO_ONLY = "com.muslim.azan.ACTION_MUTE_AUDIO_ONLY";
     public static final String ACTION_AUDIO_STATE_CHANGED = "com.muslim.azan.AUDIO_STATE_CHANGED";
 
@@ -132,6 +140,8 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
     private int currentVolumePercent = 100;
     private String currentPrayerName = "";
     private String currentPrayerKey = "";
+    private volatile String pendingTrackBody = "";
+    private volatile int retryAttempt = 0;
 
     private MediaPlayer mediaPlayer;
     private PowerManager.WakeLock wakeLock;
@@ -143,6 +153,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     private final Runnable shortToneStopRunnable = this::handleShortToneTimeout;
     private final Runnable delayedFocusFallbackRunnable = this::handleDelayedFocusTimeout;
+    private final Runnable retryPlaybackRunnable = this::executePlaybackRetry;
 
     private final AudioManager.OnAudioFocusChangeListener
             audioFocusChangeListener = this::handleAudioFocusChange;
@@ -180,18 +191,67 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         }
     }
 
+    private void executePlaybackRetry() {
+        if (retryAttempt <= 0 || retryAttempt > MAX_PLAYBACK_RETRIES) {
+            finishWithVisualFallback(pendingTrackTitle, pendingTrackBody, currentSection);
+            return;
+        }
+        String nextTrack = (retryAttempt >= MAX_PLAYBACK_RETRIES)
+                ? AzanAudioPolicy.defaultFallbackForSection(currentSection)
+                : currentAudioTrackId;
+        AlarmScheduleTracker.recordPipelineEvent(
+                this,
+                AlarmScheduleTracker.STAGE_RETRY_ATTEMPT,
+                currentSection,
+                currentPrayerKey,
+                "attempt=" + retryAttempt + "/" + MAX_PLAYBACK_RETRIES + ", track=" + nextTrack,
+                System.currentTimeMillis()
+        );
+        playAudioSafely(
+                nextTrack,
+                currentSection,
+                pendingTrackTitle,
+                pendingTrackBody,
+                currentVolumePercent,
+                pendingShortToneMode
+        );
+    }
+
+    private boolean scheduleBoundedRetry(String reason) {
+        if (retryAttempt >= MAX_PLAYBACK_RETRIES) {
+            return false;
+        }
+        retryAttempt++;
+        Log.w(TAG, "Scheduling bounded audio retry " + retryAttempt + "/" + MAX_PLAYBACK_RETRIES + " for " + currentSection + ": " + reason);
+        AlarmScheduleTracker.recordPipelineEvent(
+                this,
+                AlarmScheduleTracker.STAGE_RETRY_ATTEMPT,
+                currentSection,
+                currentPrayerKey,
+                "scheduledRetry=" + retryAttempt + "/" + MAX_PLAYBACK_RETRIES + ", reason=" + reason,
+                System.currentTimeMillis()
+        );
+        stopAudioAndCleanUp();
+        mainHandler.removeCallbacks(retryPlaybackRunnable);
+        mainHandler.postDelayed(retryPlaybackRunnable, 650L);
+        return true;
+    }
+
     private void handleDelayedFocusTimeout() {
         if (!pendingDelayedAudioFocusStart || mediaPlayer == null) return;
         pendingDelayedAudioFocusStart = false;
-        Log.w(TAG, "Delayed AudioFocus timeout reached; starting critical alarm playback directly");
-        String warn = mergeWarnings(pendingVolumeWarning, "تأخر التركيز الصوتي — تم تشغيل التنبيه بصيغة منبه (USAGE_ALARM)");
+        boolean useAlarm = AzanAudioPolicy.shouldUseAlarmStream(currentSection);
+        String streamLabel = useAlarm ? "USAGE_ALARM" : "USAGE_NOTIFICATION";
+        Log.w(TAG, "Delayed AudioFocus timeout reached; starting playback directly on " + streamLabel);
+        String warn = mergeWarnings(pendingVolumeWarning, "تأخر التركيز الصوتي — تم تشغيل التنبيه على قناة (" + streamLabel + ")");
         try {
             mediaPlayer.setVolume(currentScalarVolume, currentScalarVolume);
             if (!mediaPlayer.isPlaying()) {
                 mediaPlayer.start();
             }
+            retryAttempt = 0;
             Log.i(TAG, "PLAYBACK_STARTED: " + pendingResolvedFileName + " (delayedFocusFallback)");
-            logPlaybackStage("PLAYBACK_STARTED", currentSection, "mode=delayedFocusFallback");
+            logPlaybackStage("PLAYBACK_STARTED", currentSection, "mode=delayedFocusFallback, stream=" + streamLabel);
             AlarmScheduleTracker.recordPipelineEvent(
                     this,
                     AlarmScheduleTracker.STAGE_PLAYBACK_STARTED,
@@ -326,8 +386,8 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         super.onCreate();
         createNotificationChannels();
 
-        Notification initialNotification = buildNotification("رفيق المسلم", "جاري تشغيل تنبيه الأذان والأذكار...", "");
-        startForegroundCompat(initialNotification);
+        Notification initialNotification = buildNotification("رفيق المسلم", "جاري تشغيل التنبيه...", "");
+        startForegroundCompat(initialNotification, "");
 
         PowerManager powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (powerManager != null) {
@@ -340,11 +400,27 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         logPlaybackStage("SERVICE_CREATED", "", "foregroundNotificationAndWakeLockReady");
     }
 
-    private void startForegroundCompat(Notification notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+    private boolean startForegroundCompat(Notification notification, String section) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+            return true;
+        } catch (Exception e) {
+            boolean isFgsRestricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    && e instanceof android.app.ForegroundServiceStartNotAllowedException;
+            Log.e(TAG, "startForegroundCompat blocked (fgsRestricted=" + isFgsRestricted + ")", e);
+            AlarmScheduleTracker.recordPipelineEvent(
+                    this,
+                    AlarmScheduleTracker.STAGE_PERMISSION_FAILURE,
+                    (section != null && !section.isEmpty()) ? section : currentSection,
+                    currentPrayerKey,
+                    "startForegroundCompat failed: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()),
+                    System.currentTimeMillis()
+            );
+            return false;
         }
     }
 
@@ -380,6 +456,26 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         String action = intent.getAction();
         if (ACTION_STOP_AUDIO.equals(action) || ACTION_MUTE_AUDIO_ONLY.equals(action)) {
             stopServiceCleanly();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_STOP_SECTION.equals(action)) {
+            String targetSection = intent.getStringExtra("section");
+            if (targetSection != null && !targetSection.isEmpty()) {
+                int purged = pendingAudioQueue.removeWhere(queued -> targetSection.equals(queued.getStringExtra("section")));
+                AlarmScheduleTracker.recordPipelineEvent(
+                        this,
+                        AlarmScheduleTracker.STAGE_SERVICE_STOPPED,
+                        targetSection,
+                        "manual_stop",
+                        "ACTION_STOP_SECTION purgedQueued=" + purged + ", activeSection=" + currentSection,
+                        System.currentTimeMillis()
+                );
+                if (targetSection.equals(currentSection)) {
+                    stopServiceCleanly();
+                } else if (!isPlayingNow) {
+                    stopSelf();
+                }
+            }
             return START_NOT_STICKY;
         }
 
@@ -432,6 +528,8 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         }
 
         currentIsTestAlarm = isTestAlarm;
+        retryAttempt = 0;
+        mainHandler.removeCallbacks(retryPlaybackRunnable);
         String incomingTrackId = intent.getStringExtra("audioTrackId");
         currentAudioTrackId = incomingTrackId != null ? incomingTrackId : "";
         currentSection = section != null ? section : "";
@@ -561,12 +659,38 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         boolean suppressedByDevicePolicy = shouldSuppressAudioForDeviceSilentOrDnd(section, isTestAlarm);
         boolean shouldPlayAudio = isTestAlarm || (autoPlay && modePlaysSound && sectionGlobalAllowed && !suppressedByDevicePolicy);
 
+        pendingTrackTitle = title != null ? title : "";
+        pendingTrackBody = body != null ? body : "";
+
         if (shouldPlayAudio) {
             Notification notification = buildNotification(title, body, section);
-            startForegroundCompat(notification);
-            NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (manager != null) {
-                manager.notify(NOTIFICATION_ID, notification);
+            boolean fgOk = startForegroundCompat(notification, section);
+            if (!fgOk) {
+                finishWithVisualFallback(title, body, section);
+                return START_NOT_STICKY;
+            }
+            if (hasNotificationPermission()) {
+                NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (manager != null) {
+                    manager.notify(NOTIFICATION_ID, notification);
+                    AlarmScheduleTracker.recordPipelineEvent(
+                            this,
+                            AlarmScheduleTracker.STAGE_NOTIFICATION_DELIVERED,
+                            section != null ? section : "unknown",
+                            currentPrayerKey,
+                            "channel=" + AzanAudioPolicy.playbackChannelIdForSection(section),
+                            System.currentTimeMillis()
+                    );
+                }
+            } else {
+                AlarmScheduleTracker.recordPipelineEvent(
+                        this,
+                        AlarmScheduleTracker.STAGE_PERMISSION_FAILURE,
+                        section != null ? section : "unknown",
+                        currentPrayerKey,
+                        "POST_NOTIFICATIONS denied; foreground notification suppressed by system",
+                        System.currentTimeMillis()
+                );
             }
             playAudioSafely(audioTrackId, section, title, body, volumePercent, "short_tone".equals(alertMode));
         } else {
@@ -711,22 +835,28 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         logPlaybackStage("AUDIO_FILE_RESOLVED", section, "requested=" + audioTrackId + ", fallback=" + usedFallbackFlag[0]);
 
         String volumeWarning = null;
-        if (audioManager != null && audioManager.getStreamVolume(AudioManager.STREAM_ALARM) == 0) {
-            volumeWarning = "تنبيه: مستوى صوت المنبه في الهاتف مضبوط على صفر، ارفع صوت المنبه لسماع الأذان";
+        boolean useAlarmStream = AzanAudioPolicy.shouldUseAlarmStream(section);
+        int targetStream = AzanAudioPolicy.legacyStreamTypeForSection(section);
+        int targetUsage = AzanAudioPolicy.audioUsageForSection(section);
+        String streamName = useAlarmStream ? "USAGE_ALARM" : "USAGE_NOTIFICATION";
+        if (audioManager != null && audioManager.getStreamVolume(targetStream) == 0) {
+            volumeWarning = useAlarmStream
+                    ? "تنبيه: مستوى صوت المنبه في الهاتف مضبوط على صفر، ارفع صوت المنبه لسماع الأذان"
+                    : "تنبيه: مستوى صوت الإشعارات في الهاتف مضبوط على صفر، ارفع صوت الإشعارات لسماع التنبيه";
         }
         if (resolutionWarn[0] != null) {
             volumeWarning = mergeWarnings(volumeWarning, resolutionWarn[0]);
         }
 
-        logPlaybackStage("AUDIO_FOCUS_REQUESTED", section, "usage=USAGE_ALARM");
-        int focusResult = requestAudioFocusResult();
+        logPlaybackStage("AUDIO_FOCUS_REQUESTED", section, "usage=" + streamName);
+        int focusResult = requestAudioFocusResult(section);
         if (focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             Log.i(TAG, "AUDIO_FOCUS_GRANTED: section=" + section);
             logPlaybackStage("AUDIO_FOCUS_GRANTED", section, "immediateFocusGranted");
         }
         String focusWarning = null;
         if (focusResult == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
-            focusWarning = "لم يُمنح التركيز الصوتي من النظام — جارٍ التشغيل بصيغة تنبيه منبه (USAGE_ALARM)";
+            focusWarning = "لم يُمنح التركيز الصوتي من النظام — جارٍ التشغيل على قناة (" + streamName + ")";
             logPlaybackStage("AUDIO_FOCUS_DENIED", section, "result=AUDIOFOCUS_REQUEST_FAILED");
             if (AzanAudioPolicy.shouldAbortOnFocusDenied(section, focusResult)) {
                 Log.e(TAG, "PLAYBACK_FAILED: Audio focus denied and policy aborted track for section=" + section);
@@ -743,25 +873,36 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 finishWithVisualFallback(title, body, section);
                 return;
             }
-            Log.w(TAG, "Audio focus denied; NOT aborting critical alarm/Azan/Azkar playback (" + section + ")");
+            Log.w(TAG, "Audio focus denied; proceeding cleanly for section=" + section + " on " + streamName);
             volumeWarning = mergeWarnings(volumeWarning, focusWarning);
         }
         boolean delayedFocus = (focusResult == AudioManager.AUDIOFOCUS_REQUEST_DELAYED);
         pendingTrackTitle = title != null ? title : "";
+        pendingTrackBody = body != null ? body : "";
         pendingResolvedFileName = resolvedFileName;
         pendingVolumeWarning = volumeWarning;
         pendingShortToneMode = shortToneMode;
 
         try {
+            AlarmScheduleTracker.recordPipelineEvent(
+                    this,
+                    AlarmScheduleTracker.STAGE_PLAYBACK_INIT,
+                    section != null ? section : "unknown",
+                    currentPrayerKey,
+                    "track=" + resolvedFileName + ", stream=" + streamName + ", retryAttempt=" + retryAttempt,
+                    System.currentTimeMillis()
+            );
             float scalarVol = AzanAudioPolicy.computeScalarVolume(volumePercent);
             currentScalarVolume = scalarVol;
             MediaPlayer player = new MediaPlayer();
             mediaPlayer = player;
-            logPlaybackStage("MEDIA_PLAYER_CREATED", section, "volumePercent=" + volumePercent);
+            logPlaybackStage("MEDIA_PLAYER_CREATED", section, "volumePercent=" + volumePercent + ", stream=" + streamName);
             player.setAudioAttributes(
                     new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .setUsage(targetUsage)
+                            .setContentType(useAlarmStream
+                                    ? AudioAttributes.CONTENT_TYPE_SPEECH
+                                    : AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build()
             );
             player.setVolume(scalarVol, scalarVol);
@@ -946,10 +1087,21 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                             volumeWarning, usedFallbackFlag[0], false, false, playErr, System.currentTimeMillis()
                     )
             );
+            if (scheduleBoundedRetry(playErr)) {
+                return;
+            }
             publishAudioState(false, title, playErr);
             publishTestFailureIfNeeded(playErr);
             finishWithVisualFallback(title, body, section);
         }
+    }
+
+    private boolean hasNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return true;
+        }
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
     private void finishWithVisualFallback(String title, String body, String section) {
@@ -962,7 +1114,9 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
     }
 
     private void stopServiceCleanly() {
+        String stoppingSection = currentSection;
         mainHandler.removeCallbacksAndMessages(null);
+        retryAttempt = 0;
         currentSection = "";
         currentIsTestAlarm = false;
         currentAudioTrackId = "";
@@ -970,6 +1124,16 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         stopAudioAndCleanUp();
         releaseWakeLock();
         publishAudioState(false, "", null);
+        if (stoppingSection != null && !stoppingSection.isEmpty()) {
+            AlarmScheduleTracker.recordPipelineEvent(
+                    this,
+                    AlarmScheduleTracker.STAGE_SERVICE_STOPPED,
+                    stoppingSection,
+                    currentPrayerKey,
+                    "stopServiceCleanly",
+                    System.currentTimeMillis()
+            );
+        }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         stopSelf();
     }
@@ -1084,21 +1248,37 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+        String channelId = AzanAudioPolicy.playbackChannelIdForSection(section);
+        String category = AzanAudioPolicy.notificationCategoryForSection(section);
+        boolean isAzan = AzanAudioPolicy.shouldUseAlarmStream(section) || section == null || section.isEmpty();
+        String stopLabel = isAzan ? "إيقاف الأذان" : "إيقاف التنبيه";
+
+        return new NotificationCompat.Builder(this, channelId)
                 .setSmallIcon(R.drawable.ic_notification_muslim_plus)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setCategory(category)
                 .setOngoing(true)
                 .setSilent(true)
                 .setContentIntent(pendingOpenIntent)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "إيقاف الأذان", pendingStopIntent)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, stopLabel, pendingStopIntent)
                 .build();
     }
 
     private void postVisualOnlyNotification(String title, String body, String section) {
+        if (!hasNotificationPermission()) {
+            AlarmScheduleTracker.recordPipelineEvent(
+                    this,
+                    AlarmScheduleTracker.STAGE_PERMISSION_FAILURE,
+                    section != null ? section : "unknown",
+                    currentPrayerKey,
+                    "POST_NOTIFICATIONS denied; visual alert skipped",
+                    System.currentTimeMillis()
+            );
+            return;
+        }
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
 
@@ -1114,19 +1294,29 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        String alertChannel = AzanAudioPolicy.alertChannelIdForSection(section);
+        String category = AzanAudioPolicy.notificationCategoryForSection(section);
         int notifId = 2000 + Math.abs((section != null ? section : "alert").hashCode() % 100);
-        Notification notification = new NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+        Notification notification = new NotificationCompat.Builder(this, alertChannel)
                 .setSmallIcon(R.drawable.ic_notification_muslim_plus)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setPriority(AzanAudioPolicy.shouldUseAlarmStream(section) ? NotificationCompat.PRIORITY_HIGH : NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(category)
                 .setAutoCancel(true)
                 .setContentIntent(pendingOpenIntent)
                 .build();
 
         manager.notify(notifId, notification);
+        AlarmScheduleTracker.recordPipelineEvent(
+                this,
+                AlarmScheduleTracker.STAGE_NOTIFICATION_DELIVERED,
+                section != null ? section : "unknown",
+                currentPrayerKey,
+                "visualAlert channel=" + alertChannel + ", category=" + category,
+                System.currentTimeMillis()
+        );
     }
 
     private void createNotificationChannels() {
@@ -1136,10 +1326,10 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
             NotificationChannel playbackChannel = new NotificationChannel(
                     CHANNEL_ID,
-                    "تشغيل الأذان والأذكار",
+                    "تشغيل الأذان",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            playbackChannel.setDescription("عرض إشعار الأذان والتنبيهات الإسلامية أثناء التشغيل الصوتي");
+            playbackChannel.setDescription("عرض إشعار الأذان أثناء التشغيل الصوتي على قناة المنبه");
             playbackChannel.setSound(null, null);
             playbackChannel.enableVibration(true);
             manager.createNotificationChannel(playbackChannel);
@@ -1149,24 +1339,65 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                     "تنبيهات مواقيت الصلاة",
                     NotificationManager.IMPORTANCE_HIGH
             );
-            alertChannel.setDescription("تنبيهات مرئية عند كتم صوت الأذان");
+            alertChannel.setDescription("تنبيهات مرئية للأذان عند كتم الصوت");
             alertChannel.enableVibration(true);
+            alertChannel.setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                    new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+            );
             manager.createNotificationChannel(alertChannel);
+
+            NotificationChannel notifPlaybackChannel = new NotificationChannel(
+                    NOTIF_CHANNEL_ID,
+                    "تشغيل الأذكار والصلاة على النبي ﷺ",
+                    NotificationManager.IMPORTANCE_DEFAULT
+            );
+            notifPlaybackChannel.setDescription("عرض إشعارات الأذكار والإقامة والصلاة على النبي ﷺ أثناء التشغيل");
+            notifPlaybackChannel.setSound(null, null);
+            notifPlaybackChannel.enableVibration(true);
+            manager.createNotificationChannel(notifPlaybackChannel);
+
+            NotificationChannel notifAlertChannel = new NotificationChannel(
+                    NOTIF_ALERT_CHANNEL_ID,
+                    "إشعارات الأذكار والعبادات",
+                    NotificationManager.IMPORTANCE_DEFAULT
+            );
+            notifAlertChannel.setDescription("تنبيهات الأذكار والصلاة على النبي ﷺ والإقامة بصوت الإشعارات");
+            notifAlertChannel.enableVibration(true);
+            notifAlertChannel.setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+            );
+            manager.createNotificationChannel(notifAlertChannel);
         }
     }
 
-    private int requestAudioFocusResult() {
+    private int requestAudioFocusResult(String section) {
         if (audioManager == null) {
             audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         }
         if (audioManager == null) return AudioManager.AUDIOFOCUS_REQUEST_FAILED;
         focusStateMachine.reset();
+        boolean useAlarm = AzanAudioPolicy.shouldUseAlarmStream(section);
+        int usage = AzanAudioPolicy.audioUsageForSection(section);
+        int streamType = AzanAudioPolicy.legacyStreamTypeForSection(section);
+        int focusGain = useAlarm
+                ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            audioFocusRequest = new AudioFocusRequest.Builder(focusGain)
                     .setAudioAttributes(
                             new AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .setUsage(usage)
+                                    .setContentType(useAlarm
+                                            ? AudioAttributes.CONTENT_TYPE_SPEECH
+                                            : AudioAttributes.CONTENT_TYPE_SONIFICATION)
                                     .build()
                     )
                     .setAcceptsDelayedFocusGain(true)
@@ -1177,8 +1408,8 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             @SuppressWarnings("deprecation")
             int legacyResult = audioManager.requestAudioFocus(
                     audioFocusChangeListener,
-                    AudioManager.STREAM_ALARM,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                    streamType,
+                    focusGain
             );
             return legacyResult;
         }
@@ -1205,6 +1436,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         pendingDelayedAudioFocusStart = false;
         mainHandler.removeCallbacks(delayedFocusFallbackRunnable);
         mainHandler.removeCallbacks(shortToneStopRunnable);
+        mainHandler.removeCallbacks(retryPlaybackRunnable);
         MediaPlayer mp = mediaPlayer;
         mediaPlayer = null;
         if (mp != null) {
@@ -1338,9 +1570,12 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 errText,
                 System.currentTimeMillis()
         );
+        if (scheduleBoundedRetry(errText)) {
+            return true;
+        }
         publishAudioState(false, "", errText);
         publishTestFailureIfNeeded(errText);
-        stopServiceCleanly();
+        finishWithVisualFallback(pendingTrackTitle, pendingTrackBody, currentSection);
         return true;
     }
 

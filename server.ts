@@ -904,6 +904,267 @@ app.post('/api/sheikh/evaluate-raw', async (req: Request, res: Response): Promis
   }
 });
 
+const SUPPORTED_DOC_MIME_MAP: Record<string, string> = {
+  'application/pdf': 'application/pdf',
+  'text/plain': 'text/plain',
+  'image/jpeg': 'image/jpeg',
+  'image/jpg': 'image/jpeg',
+  'image/png': 'image/png',
+  'image/webp': 'image/webp',
+  'image/gif': 'image/gif',
+};
+
+function detectStudyDocumentMime(buf: Buffer, rawMime?: string, fileName?: string): string | null {
+  if (!buf || buf.length < 1) return null;
+  if (
+    buf.length >= 5 &&
+    buf[0] === 0x25 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x44 &&
+    buf[3] === 0x46 &&
+    buf[4] === 0x2d
+  ) {
+    return 'application/pdf';
+  }
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (
+    buf.length >= 6 &&
+    (buf.subarray(0, 6).toString('ascii') === 'GIF87a' ||
+      buf.subarray(0, 6).toString('ascii') === 'GIF89a')
+  ) {
+    return 'image/gif';
+  }
+  const cleanMime = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  const ext = String(fileName || '').split('.').pop()?.toLowerCase() || '';
+  if (cleanMime === 'text/plain' || ext === 'txt') {
+    return 'text/plain';
+  }
+  return SUPPORTED_DOC_MIME_MAP[cleanMime] || null;
+}
+
+/**
+ * Sheikh Document/Image API: Evaluates uploaded PDF, TXT, or image files via Gemini
+ */
+app.post('/api/sheikh/evaluate-document', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const {
+      fileName = 'document',
+      mimeType = '',
+      kind = '',
+      fileBase64 = '',
+      textContent = '',
+      expectedText,
+      surahName = '',
+      surahNumber = '',
+      ayahNumber = '',
+      pageNumber,
+      unitType = 'ayah',
+      dialect = 'fusha',
+      mode = 'recitation',
+      analysisSpeed = 'balanced',
+    } = req.body || {};
+
+    if (!expectedText || typeof expectedText !== 'string' || !expectedText.trim()) {
+      res.status(400).json({
+        success: false,
+        error: 'النص القرآني المعتمد مطلوب للمقارنة والتحليل.',
+      });
+      return;
+    }
+
+    let docBuffer: Buffer;
+    let resolvedMime: string | null = null;
+    let plainTextBody = '';
+
+    if ((kind === 'txt' || mimeType === 'text/plain') && typeof textContent === 'string' && textContent.trim()) {
+      plainTextBody = textContent.slice(0, 60000);
+      docBuffer = Buffer.from(plainTextBody, 'utf8');
+      resolvedMime = 'text/plain';
+    } else if (typeof fileBase64 === 'string' && fileBase64.trim()) {
+      const cleanBase64 = fileBase64.replace(/^data:[^;]+;base64,/, '').trim();
+      docBuffer = Buffer.from(cleanBase64, 'base64');
+      resolvedMime = detectStudyDocumentMime(docBuffer, mimeType, fileName);
+      if (resolvedMime === 'text/plain') {
+        plainTextBody = docBuffer.toString('utf8').slice(0, 60000);
+      }
+    } else {
+      res.status(400).json({
+        success: false,
+        error: 'لم يتم استلام محتوى الملف المختار.',
+      });
+      return;
+    }
+
+    if (!docBuffer.length || docBuffer.length > 16 * 1024 * 1024) {
+      res.status(400).json({
+        success: false,
+        error: 'حجم الملف غير صالح أو يتجاوز الحد المسموح (15 ميجابايت).',
+      });
+      return;
+    }
+
+    if (!resolvedMime) {
+      res.status(400).json({
+        success: false,
+        error: 'صيغة الملف غير مدعومة. الصيغ المدعومة: PDF وTXT والصور (JPG, PNG, WEBP, GIF).',
+      });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(503).json({
+        success: false,
+        error: 'خدمة التحليل الذكي غير مهيأة حالياً (مفتاح الذكاء الاصطناعي غير متوفر على الخادم).',
+      });
+      return;
+    }
+
+    const isFullPage = unitType === 'page' || Boolean(pageNumber);
+    const targetLabel = isFullPage
+      ? `صفحة مصحف كاملة رقم ${pageNumber || ayahNumber} (سورة ${surahName})`
+      : `سورة ${surahName} رقم ${surahNumber}، الآية ${ayahNumber}`;
+
+    const systemInstruction = `أنت «الشيخ الذكي» — معلم قرآن وتفسير وتجويد متقن.
+المستخدم رفع ملفاً (${fileName} • ${resolvedMime}) قد يحتوي على كتابة قرآنية (تسميع كتابي في ملف نصي أو صورة صفحة/ورقة أو PDF) أو ملاحظات دراسية متعلقة بالموضع القرآني المحدد (${targetLabel}).
+قواعد صارمة:
+1. إذا احتوى الملف على نص قرآني أو صورة لآيات قرآنية، استخرجه في transcribedText وقارنه كلمةً بكلمة بالنص القرآني المعتمد: "${expectedText}" وحدد الأخطاء الإملائية أو الكلمات الناقصة أو المبدّلة بدقة في wordResults.
+2. إذا احتوى الملف على أسئلة، شرح، أو ملاحظات دراسية دينية، لخّص إجابتك العلمية وتوجيهاتك الواضحة في mistakeSummary وcorrectionHint وsheikhScript وtajweedTips بلهجة (${dialect === 'egyptian' ? 'مصرية وقورة ومشجعة' : 'عربية فصحى واضحة'}).
+3. لا تخترع آيات قرآنية غير موجودة؛ التزم في expectedWord بالكلمة القرآنية الأصلية.`;
+
+    const promptParts: Array<Record<string, unknown>> = [];
+    if (resolvedMime === 'text/plain') {
+      promptParts.push({
+        text: `محتوى الملف النصي (${fileName}):\n"""\n${plainTextBody}\n"""\n\nقارن/حلّل هذا المحتوى مقابل ${targetLabel}: "${expectedText}" في وضع (${mode}) وأرجع JSON بالصيغة المعتمدة.`,
+      });
+    } else {
+      const cleanBase64 = docBuffer.toString('base64');
+      promptParts.push({
+        inlineData: {
+          mimeType: resolvedMime,
+          data: cleanBase64,
+        },
+      });
+      promptParts.push({
+        text: `اقرأ الملف المرفق (${fileName} • ${resolvedMime}) وحلّل محتواه مقابل ${targetLabel}: "${expectedText}" في وضع (${mode}) وأرجع JSON بالصيغة المعتمدة.`,
+      });
+    }
+
+    const response = await withGeminiRetry(() =>
+      getAiClient().models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          {
+            role: 'user',
+            parts: promptParts,
+          },
+        ],
+        config: {
+          systemInstruction,
+          thinkingConfig: {
+            thinkingLevel: analysisSpeed === 'accurate' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
+          },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              transcribedText: { type: Type.STRING },
+              status: { type: Type.STRING, enum: ['perfect', 'minor_issue', 'error', 'not_recited'] },
+              score: { type: Type.INTEGER },
+              wordResults: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    expectedWord: { type: Type.STRING },
+                    spokenWord: { type: Type.STRING },
+                    status: { type: Type.STRING, enum: ['correct', 'error', 'missing', 'uncertain'] },
+                    positionIndex: { type: Type.INTEGER },
+                    correctionNote: { type: Type.STRING },
+                  },
+                  required: ['expectedWord', 'status', 'positionIndex'],
+                },
+              },
+              mistakeSummary: { type: Type.STRING },
+              correctionHint: { type: Type.STRING },
+              sheikhScript: { type: Type.STRING },
+              tajweedTips: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: ['transcribedText', 'status', 'score', 'wordResults', 'sheikhScript', 'mistakeSummary'],
+          },
+        },
+      })
+    );
+
+    let rawText = (response.text || '').trim();
+    if (!rawText) {
+      res.status(502).json({
+        success: false,
+        error: 'لم يُرجِع محرك التحليل الذكي نتيجة للملف المرفق.',
+      });
+      return;
+    }
+
+    rawText = rawText
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    let resultJson: any;
+    try {
+      resultJson = JSON.parse(rawText);
+    } catch {
+      const startIdx = rawText.indexOf('{');
+      const endIdx = rawText.lastIndexOf('}');
+      if (startIdx >= 0 && endIdx > startIdx) {
+        resultJson = JSON.parse(rawText.slice(startIdx, endIdx + 1));
+      } else {
+        throw new Error('استجابة غير قابلة للقراءة من محرك التحليل');
+      }
+    }
+
+    res.json({
+      success: true,
+      bytesReceived: docBuffer.length,
+      mimeType: resolvedMime,
+      evaluation: resultJson,
+    });
+  } catch (error: any) {
+    console.error('Sheikh evaluate-document error:', error);
+    const statusCode = typeof error?.status === 'number' && error.status >= 400 ? error.status : 500;
+    res.status(statusCode).json({
+      success: false,
+      error: 'تعذر تحليل الملف المرفق عبر الشيخ الذكي، تأكد من صلاحية الملف والاتصال وأعد المحاولة.',
+      details: error?.message || String(error),
+    });
+  }
+});
+
 /**
  * Sheikh Voice API: Generate realistic natural male voice explanations
  * using gemini-3.8-flash-lite-tts
@@ -1136,6 +1397,7 @@ async function startServer() {
         '/api/sheikh/health',
         '/api/sheikh/evaluate',
         '/api/sheikh/evaluate-raw',
+        '/api/sheikh/evaluate-document',
         '/api/sheikh/speak',
         '/api/sheikh/quiz-challenge',
         '/api/zakat/metals',

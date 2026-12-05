@@ -73,7 +73,7 @@ interface QuranModalProps {
   onClose: () => void;
   initialPage?: number;
   initialSurah?: number;
-  initialTab?: 'surah' | 'juz' | 'tafseer' | 'search' | 'sheikh';
+  initialTab?: 'hub' | 'surah' | 'juz' | 'bookmarks' | 'tafseer' | 'tafsir' | 'search' | 'sheikh';
   user: UserProfile;
   onUpdateLastReadPage?: (pageNumber: number, surahName: string) => void;
 }
@@ -436,13 +436,32 @@ export const QuranModal: React.FC<QuranModalProps> = ({
       if (initialPage && initialPage >= 1 && initialPage <= 604) {
         setCurrentPage(initialPage);
       }
+      setActiveTafseerAyah(null);
+      setShowSettings(false);
+      setShowJumpDialog(false);
       setShowIndex(true);
-      if (initialTab === 'juz') setIndexView('juzs');
-      else if (initialTab === 'surah') setIndexView('surahs');
-      else if (initialTab === 'tafseer') setIndexView('tafseer');
-      else if (initialTab === 'sheikh') setIndexView('sheikh');
-      else if (initialTab === 'search') setIndexView('search');
-      else setIndexView('hub');
+      if (initialTab === 'juz') {
+        setShowBookmarks(false);
+        setIndexView('juzs');
+      } else if (initialTab === 'surah') {
+        setShowBookmarks(false);
+        setIndexView('surahs');
+      } else if (initialTab === 'bookmarks') {
+        setIndexView('hub');
+        setShowBookmarks(true);
+      } else if (initialTab === 'tafseer' || initialTab === 'tafsir') {
+        setShowBookmarks(false);
+        setIndexView('tafseer');
+      } else if (initialTab === 'sheikh') {
+        setShowBookmarks(false);
+        setIndexView('sheikh');
+      } else if (initialTab === 'search') {
+        setShowBookmarks(false);
+        setIndexView('search');
+      } else {
+        setShowBookmarks(false);
+        setIndexView('hub');
+      }
     }
   }, [isOpen, initialPage, initialTab]);
 

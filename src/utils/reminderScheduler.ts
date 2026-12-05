@@ -671,8 +671,8 @@ class ReminderScheduler {
 
         let current = new Date(currentMs);
         let iteration = 0;
-        // Generate discrete slots ahead strictly within [startDate, endDate]
-        while (current.getTime() <= endDate.getTime() && iteration < 120) {
+        // Generate discrete slots ahead within [startDate, endDate] (zero hardcoded quiet hours; honors user window only)
+        while (current.getTime() <= endDate.getTime() && iteration < 400) {
           if (current.getTime() >= startDate.getTime() && current.getTime() > referenceDate.getTime()) {
             results.push({
               section,
@@ -1012,11 +1012,23 @@ class ReminderScheduler {
     });
   }
 
+  private logSalawatDiag(stage: string, detail: string) {
+    const ts = new Date().toISOString();
+    const eventId = `salawat_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    console.info(`[SALAWAT_LOG] ts=${ts} eventId=${eventId} stage=${stage} detail=${detail}`);
+  }
+
   /**
    * Fires the full selected audio file and shows notification
    */
   public triggerSlot(slot: ScheduledSlot) {
     console.log(`[ReminderScheduler] Triggering reminder for ${slot.section}:`, slot.title);
+    if (slot.section === 'salawat') {
+      this.logSalawatDiag(
+        'ALARM_TRIGGERED',
+        `track=${slot.audioTrackId} scheduledFor=${slot.triggerTime.toISOString()}`
+      );
+    }
 
     const isNativeAndroid =
       typeof window !== 'undefined' &&
@@ -1072,8 +1084,16 @@ class ReminderScheduler {
 
     switch (section) {
       case 'salawat':
-        if (!otherEnabled) return;
-        soundService.playSalawat(audioTrackId, undefined, otherVol);
+        if (!otherEnabled) {
+          this.logSalawatDiag('PLAYBACK_SUPPRESSED', 'otherAlerts audio disabled by user');
+          return;
+        }
+        this.logSalawatDiag('PLAYBACK_INIT', `track=${audioTrackId} vol=${otherVol}`);
+        soundService.playSalawat(
+          audioTrackId,
+          () => this.logSalawatDiag('PLAYBACK_COMPLETED', `track=${audioTrackId}`),
+          otherVol
+        );
         break;
       case 'morningAzkar':
         if (!azkarEnabled) return;
@@ -1143,6 +1163,9 @@ class ReminderScheduler {
               renotify: true,
               data: { section, url: window.location.href },
             } as NotificationOptions);
+            if (section === 'salawat') {
+              this.logSalawatDiag('NOTIFICATION_DELIVERED', 'channel=web_sw');
+            }
           });
         } else {
           new Notification(title, {
@@ -1150,10 +1173,18 @@ class ReminderScheduler {
             icon: '/favicon.ico',
             tag: `azan-${section}`,
           });
+          if (section === 'salawat') {
+            this.logSalawatDiag('NOTIFICATION_DELIVERED', 'channel=web_notification');
+          }
         }
       } catch (e) {
         console.warn('Failed to dispatch notification:', e);
+        if (section === 'salawat') {
+          this.logSalawatDiag('NOTIFICATION_FAILED', String(e));
+        }
       }
+    } else if (section === 'salawat') {
+      this.logSalawatDiag('PERMISSION_FAILURE', `webNotificationPermission=${Notification.permission}`);
     }
   }
 
@@ -1198,7 +1229,7 @@ class ReminderScheduler {
             repeatIntervalMs: s.repeatIntervalMs || 0,
           };
           if (s.section === 'salawat') {
-            if (triggerMs <= salawatCutoffMs && salawatPayload.length < 60) {
+            if (triggerMs <= salawatCutoffMs && salawatPayload.length < 200) {
               salawatPayload.push(mapped);
             }
           } else {
@@ -1407,9 +1438,18 @@ class ReminderScheduler {
           });
         }
 
-        const payload = [...priorityPayload, ...salawatPayload].slice(0, 320);
+        const payload = [...priorityPayload, ...salawatPayload].slice(0, 360);
 
-        // Send priority 7-day prayers + bounded Salawat schedule to Android AlarmManager
+        if (!this.settings.salawat.enabled) {
+          try {
+            const extBridge = targetBridge as unknown as { stopSectionPlayback?: (sec: string) => void };
+            extBridge.stopSectionPlayback?.('salawat');
+          } catch {
+            // ignore
+          }
+        }
+
+        // Send priority 7-day prayers + expanded 48h Salawat schedule to Android AlarmManager
         targetBridge.scheduleAlarm(JSON.stringify(payload));
 
         // Also permanently sync base config with Android so BootReceiver can recalculate autonomously
@@ -1435,7 +1475,9 @@ class ReminderScheduler {
             city_name: this.currentCity?.name || 'القاهرة',
             city_timezone_id: this.currentCity?.timezone || 'Africa/Cairo',
             app_language: resolvedProf?.language || 'ar',
-            onboarding_completed: true,
+            onboarding_completed: Boolean(
+              resolvedProf?.onboardingCompleted ?? this.settings.hasCompletedFirstTimeSetup
+            ),
             calc_method: userCalcMethod,
             calc_method_manually_set: Boolean(resolvedProf?.calculationMethodManuallySelected),
             asr_method: userAsrMethod,

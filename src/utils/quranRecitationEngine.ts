@@ -56,6 +56,19 @@ export interface RecordedAudioClip {
   playbackDataUrl?: string;
 }
 
+export type StudyFileKind = 'audio' | 'pdf' | 'txt' | 'image';
+
+export interface PreparedStudyUpload {
+  kind: StudyFileKind;
+  fileName: string;
+  mimeType: string;
+  byteLength: number;
+  audioClip?: RecordedAudioClip & { fileName: string };
+  documentBase64?: string;
+  textContent?: string;
+  previewDataUrl?: string;
+}
+
 export interface DailyMemorizationStats {
   date: string; // YYYY-MM-DD
   masteredCount: number;
@@ -826,6 +839,181 @@ export async function prepareUploadedAudioFile(
   };
 }
 
+export const MAX_STUDY_DOCUMENT_BYTES = 15 * 1024 * 1024;
+export const MAX_STUDY_TEXT_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Inspects file magic bytes, declared MIME, and extension to validate PDF, TXT, image, or audio files.
+ */
+export function inspectUploadedStudyMime(
+  bytes: Uint8Array,
+  fallbackMime?: string,
+  fileName?: string
+): { kind: StudyFileKind; mimeType: string } | null {
+  if (!bytes || bytes.byteLength < 1) return null;
+
+  // 1. PDF (%PDF-)
+  if (
+    bytes.byteLength >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  ) {
+    return { kind: 'pdf', mimeType: 'application/pdf' };
+  }
+
+  // 2. Supported raster image signatures
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { kind: 'image', mimeType: 'image/png' };
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { kind: 'image', mimeType: 'image/jpeg' };
+  }
+  if (
+    bytes.byteLength >= 12 &&
+    String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) === 'RIFF' &&
+    String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]) === 'WEBP'
+  ) {
+    return { kind: 'image', mimeType: 'image/webp' };
+  }
+  if (
+    bytes.byteLength >= 6 &&
+    (String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]) === 'GIF87a' ||
+      String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]) === 'GIF89a')
+  ) {
+    return { kind: 'image', mimeType: 'image/gif' };
+  }
+
+  // 3. Audio signatures/extensions
+  const audioMime = inspectAudioMagicMime(bytes, fallbackMime, fileName);
+  if (audioMime) {
+    return { kind: 'audio', mimeType: audioMime };
+  }
+
+  // 4. Plain text (.txt or text/plain without binary NUL bytes)
+  const cleanMime = String(fallbackMime || '').split(';')[0].trim().toLowerCase();
+  const ext = String(fileName || '').split('.').pop()?.toLowerCase() || '';
+  if (cleanMime === 'text/plain' || ext === 'txt') {
+    const sampleLimit = Math.min(bytes.byteLength, 4096);
+    let hasNul = false;
+    for (let i = 0; i < sampleLimit; i++) {
+      if (bytes[i] === 0x00) {
+        hasNul = true;
+        break;
+      }
+    }
+    const isUtf16Bom =
+      bytes.byteLength >= 2 &&
+      ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff));
+    if (!hasNul || isUtf16Bom) {
+      return { kind: 'txt', mimeType: 'text/plain' };
+    }
+    return null;
+  }
+
+  // Reject HTML / script payloads masquerading as uploads
+  if (cleanMime.startsWith('image/')) {
+    const allowedImages = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
+    if (allowedImages.has(cleanMime)) {
+      return {
+        kind: 'image',
+        mimeType: cleanMime === 'image/jpg' ? 'image/jpeg' : cleanMime,
+      };
+    }
+  }
+  if (cleanMime === 'application/pdf' || ext === 'pdf') {
+    return null; // PDF without %PDF- magic header is corrupted/invalid
+  }
+
+  return null;
+}
+
+/**
+ * Validates and prepares PDF, TXT, image, or audio uploads for Sheikh Al-Thaki.
+ */
+export async function prepareUploadedStudyFile(
+  file: File,
+  options?: { noiseGateLevel?: NoiseGateLevel }
+): Promise<PreparedStudyUpload> {
+  if (!file || file.size <= 0) {
+    throw new Error('الملف المختار فارغ ولا يحتوي على بيانات.');
+  }
+
+  const rawBuf = new Uint8Array(await file.arrayBuffer());
+  const detected = inspectUploadedStudyMime(rawBuf, file.type, file.name);
+  if (!detected) {
+    throw new Error(
+      `تعذر قبول الملف «${file.name}». الصيغ المدعومة: PDF وTXT والصور (JPG, PNG, WEBP, GIF) والتسجيلات الصوتية.`
+    );
+  }
+
+  if (detected.kind === 'audio') {
+    const audioClip = await prepareUploadedAudioFile(file, options);
+    return {
+      kind: 'audio',
+      fileName: file.name,
+      mimeType: audioClip.mimeType,
+      byteLength: audioClip.byteLength,
+      audioClip,
+      previewDataUrl: audioClip.playbackDataUrl,
+    };
+  }
+
+  if (detected.kind === 'txt') {
+    if (rawBuf.byteLength > MAX_STUDY_TEXT_BYTES) {
+      throw new Error('حجم ملف النص يتجاوز الحد الأقصى المسموح (2 ميجابايت).');
+    }
+    let decodedText = '';
+    try {
+      const hasUtf16Le = rawBuf.byteLength >= 2 && rawBuf[0] === 0xff && rawBuf[1] === 0xfe;
+      const hasUtf16Be = rawBuf.byteLength >= 2 && rawBuf[0] === 0xfe && rawBuf[1] === 0xff;
+      const encoding = hasUtf16Le ? 'utf-16le' : hasUtf16Be ? 'utf-16be' : 'utf-8';
+      decodedText = new TextDecoder(encoding, { fatal: false }).decode(rawBuf).replace(/^\uFEFF/, '');
+    } catch {
+      throw new Error('تعذر قراءة محتوى الملف النصي بترميز UTF-8/UTF-16 صالح.');
+    }
+    if (!decodedText.trim()) {
+      throw new Error('الملف النصي فارغ ولا يحتوي على نص مقروء.');
+    }
+    return {
+      kind: 'txt',
+      fileName: file.name,
+      mimeType: 'text/plain',
+      byteLength: rawBuf.byteLength,
+      textContent: decodedText.slice(0, 60000),
+    };
+  }
+
+  if (rawBuf.byteLength > MAX_STUDY_DOCUMENT_BYTES) {
+    throw new Error(
+      `حجم الملف يتجاوز الحد الأقصى المسموح (${Math.round(MAX_STUDY_DOCUMENT_BYTES / (1024 * 1024))} ميجابايت).`
+    );
+  }
+
+  const base64 = uint8ToBase64(rawBuf);
+  return {
+    kind: detected.kind,
+    fileName: file.name,
+    mimeType: detected.mimeType,
+    byteLength: rawBuf.byteLength,
+    documentBase64: base64,
+    previewDataUrl:
+      detected.kind === 'image' ? `data:${detected.mimeType};base64,${base64}` : undefined,
+  };
+}
+
 /**
  * Browser Microphone Recorder with real-time RMS level monitoring,
  * guaranteed AudioContext sink routing, track cleanup, and 16kHz WAV transcoding.
@@ -1314,6 +1502,143 @@ export async function submitRecitationForAnalysis(
   }
 
   throw lastError || new Error('تعذر إرسال التلاوة للتحليل.');
+}
+
+export interface DocumentEvaluateRequestPayload {
+  upload: PreparedStudyUpload;
+  expectedText: string;
+  surahName: string;
+  surahNumber: number;
+  ayahNumber: number;
+  pageNumber?: number;
+  unitType?: 'ayah' | 'page';
+  dialect: 'egyptian' | 'fusha';
+  mode: 'talqeen' | 'recitation' | 'memorization_test';
+  analysisSpeed?: AnalysisSpeedMode;
+}
+
+/**
+ * Uploads validated PDF, TXT, or image files to /api/sheikh/evaluate-document
+ * with progress callback support, retry handling, and word-level comparison.
+ */
+export async function submitDocumentForAnalysis(
+  payload: DocumentEvaluateRequestPayload,
+  onProgress?: (percent: number) => void
+): Promise<RecitationEvaluationResult> {
+  const {
+    upload,
+    expectedText,
+    surahName,
+    surahNumber,
+    ayahNumber,
+    pageNumber,
+    unitType = 'ayah',
+    dialect,
+    mode,
+    analysisSpeed = 'balanced',
+  } = payload;
+
+  if (!expectedText || !expectedText.trim()) {
+    throw new Error('النص القرآني المراد المقارنة به غير جاهز بعد.');
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('لا يوجد اتصال بالإنترنت حالياً لتحليل الملف المرفوع.');
+  }
+
+  const bodyObj = {
+    fileName: upload.fileName,
+    mimeType: upload.mimeType,
+    kind: upload.kind,
+    fileBase64: upload.documentBase64,
+    textContent: upload.textContent,
+    expectedText,
+    surahName,
+    surahNumber,
+    ayahNumber,
+    pageNumber: unitType === 'page' ? pageNumber : undefined,
+    unitType,
+    dialect,
+    mode,
+    analysisSpeed,
+  };
+
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 50000);
+    onProgress?.(attempt === 0 ? 35 : 50);
+
+    try {
+      const res = await fetch(resolveApiUrl('/api/sheikh/evaluate-document'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify(bodyObj),
+      });
+      onProgress?.(85);
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().includes('application/json')) {
+        if (attempt === 0) continue;
+        throw new Error(`استجاب الخادم بصيغة غير متوقعة (${res.status}).`);
+      }
+
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !data.success || !data.evaluation) {
+        const retryable = res.status === 502 || res.status === 503 || res.status === 504 || res.status === 429;
+        const msg =
+          data?.error || `تعذر تحليل الملف المرفق عبر الشيخ الذكي (رمز ${res.status})`;
+        if (retryable && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 700));
+          continue;
+        }
+        throw new Error(msg);
+      }
+
+      const ev = data.evaluation;
+      const extractedText = String(ev.transcribedText || '').trim();
+      const aligned = alignRecitationWords(expectedText, extractedText, ev.wordResults);
+      const finalScore =
+        typeof ev.score === 'number' && ev.score >= 0 && ev.score <= 100
+          ? ev.score
+          : aligned.computedScore;
+      onProgress?.(100);
+
+      return {
+        transcribedText: extractedText,
+        status: ev.status || (finalScore >= 85 ? 'perfect' : finalScore >= 60 ? 'minor_issue' : 'error'),
+        score: finalScore,
+        paceStyle: ev.paceStyle,
+        acceptedQiraatVariant: Boolean(ev.acceptedQiraatVariant),
+        jumpedToOtherAyah: Boolean(ev.jumpedToOtherAyah),
+        jumpedAyahNote: ev.jumpedAyahNote || '',
+        extraOrRepeatedWords: Array.isArray(ev.extraOrRepeatedWords) ? ev.extraOrRepeatedWords : [],
+        unclearAudioWarning: ev.unclearAudioWarning || undefined,
+        wordResults: aligned.wordResults,
+        mistakeSummary: ev.mistakeSummary || '',
+        correctionHint: ev.correctionHint || '',
+        sheikhScript: ev.sheikhScript || '',
+        tajweedTips: Array.isArray(ev.tajweedTips) ? ev.tajweedTips : [],
+        audioBytesSent: data.bytesReceived || upload.byteLength,
+      };
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        lastError = new Error('انتهت مهلة الاتصال بالخادم أثناء تحليل الملف. اضغط «إعادة المحاولة».');
+      } else {
+        lastError = err instanceof Error ? err : new Error(String(err));
+      }
+      if (attempt === 0 && /network|fetch|ECONN|مهلة/i.test(lastError.message)) {
+        await new Promise((r) => setTimeout(r, 600));
+        continue;
+      }
+      throw lastError;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  throw lastError || new Error('تعذر رفع أو تحليل الملف المختار.');
 }
 
 /**

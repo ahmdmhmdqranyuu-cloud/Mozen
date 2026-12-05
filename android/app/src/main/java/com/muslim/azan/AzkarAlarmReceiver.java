@@ -18,6 +18,9 @@ import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
+import com.muslim.azan.service.AzanAudioPolicy;
+
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
@@ -33,7 +36,8 @@ import java.util.concurrent.Executors;
  */
 public class AzkarAlarmReceiver extends BroadcastReceiver {
     private static final String TAG = "AzkarAlarmReceiver";
-    private static final String FALLBACK_CHANNEL_ID = "islamic_azan_fallback_v2";
+    private static final String FALLBACK_CHANNEL_ID = AzanAudioPolicy.CHANNEL_AZAN_FALLBACK;
+    private static final String FALLBACK_NOTIF_CHANNEL_ID = AzanAudioPolicy.CHANNEL_NOTIF_FALLBACK;
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -208,13 +212,19 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             Log.i(TAG, "Audio service start request accepted for section: " + section);
         } catch (Exception e) {
             serviceStartSucceeded = false;
-            Log.e(TAG, "Failed to start foreground service from receiver, posting fallback alarm notification", e);
+            boolean isFgsRestricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    && e instanceof android.app.ForegroundServiceStartNotAllowedException;
+            boolean isSecurityRestricted = e instanceof SecurityException;
+            Log.e(TAG, "Failed to start foreground service from receiver (fgsRestricted=" + isFgsRestricted + "), posting fallback notification", e);
             AlarmScheduleTracker.recordPipelineEvent(
                     context,
-                    AlarmScheduleTracker.STAGE_FAILED,
+                    (isFgsRestricted || isSecurityRestricted)
+                            ? AlarmScheduleTracker.STAGE_PERMISSION_FAILURE
+                            : AlarmScheduleTracker.STAGE_FAILED,
                     section != null ? section : "unknown",
                     prayerKey != null ? prayerKey : "",
-                    "startForegroundService failed: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()),
+                    "startForegroundService failed (fgsRestricted=" + isFgsRestricted + "): "
+                            + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName()),
                     nowMs
             );
             if (isTestAlarm) {
@@ -253,13 +263,24 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
         // Rolling schedule maintenance protected by goAsync() on a bounded executor so Android 12-16 does not kill work prematurely
         final PendingResult pendingResult = goAsync();
         final Context appContext = context.getApplicationContext();
+        final String triggeredSection = section;
         final ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
             executor.execute(() -> {
                 try {
                     long lastRecalc = prefs.getLong("last_recalculated_epoch_ms", 0L);
-                    if (nowMs - lastRecalc > 6 * 3600 * 1000L) {
-                        Log.d(TAG, "Rolling schedule recalculation triggered by alarm receiver");
+                    boolean needsPeriodicRecalc = (nowMs - lastRecalc > 6 * 3600 * 1000L);
+                    boolean needsSalawatReplenish = false;
+                    if ("salawat".equals(triggeredSection) && prefs.getBoolean("salawat_enabled", true)) {
+                        int remainingSalawat = countRemainingSalawatAlarms(prefs, nowMs);
+                        if (remainingSalawat < 15) {
+                            needsSalawatReplenish = true;
+                            Log.i(TAG, "Salawat low-water mark reached (" + remainingSalawat + " remaining); replenishing 48h schedule");
+                        }
+                    }
+                    if (needsPeriodicRecalc || needsSalawatReplenish) {
+                        Log.d(TAG, "Rolling schedule recalculation triggered by alarm receiver (periodic="
+                                + needsPeriodicRecalc + ", salawatReplenish=" + needsSalawatReplenish + ")");
                         BootReceiver.recalculateAndScheduleAll(appContext);
                     }
                 } catch (Throwable e) {
@@ -294,6 +315,26 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
         }
     }
 
+    private int countRemainingSalawatAlarms(SharedPreferences prefs, long nowMs) {
+        if (prefs == null) return 0;
+        String raw = prefs.getString("active_schedule_json", null);
+        if (raw == null || raw.trim().isEmpty()) return 0;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            int count = 0;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                if ("salawat".equals(obj.optString("section", "")) && obj.optLong("triggerEpochMs", 0L) > nowMs) {
+                    count++;
+                }
+            }
+            return count;
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
     private void postFallbackNotification(
             Context context,
             String section,
@@ -304,21 +345,41 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             String title,
             String body
     ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                AlarmScheduleTracker.recordPipelineEvent(
+                        context,
+                        AlarmScheduleTracker.STAGE_PERMISSION_FAILURE,
+                        section != null ? section : "unknown",
+                        "",
+                        "POST_NOTIFICATIONS denied; fallback notification skipped",
+                        System.currentTimeMillis()
+                );
+                return;
+            }
+        }
         try {
             NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return;
 
+            boolean useAlarmStream = AzanAudioPolicy.shouldUseAlarmStream(section);
+            String channelId = useAlarmStream ? FALLBACK_CHANNEL_ID : FALLBACK_NOTIF_CHANNEL_ID;
+            int ringtoneType = useAlarmStream ? RingtoneManager.TYPE_ALARM : RingtoneManager.TYPE_NOTIFICATION;
+            int audioUsage = AzanAudioPolicy.audioUsageForSection(section);
+            String category = AzanAudioPolicy.notificationCategoryForSection(section);
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 NotificationChannel channel = new NotificationChannel(
-                        FALLBACK_CHANNEL_ID,
-                        "تنبيهات الأذان الاحتياطية",
-                        NotificationManager.IMPORTANCE_HIGH
+                        channelId,
+                        useAlarmStream ? "تنبيهات الأذان الاحتياطية" : "تنبيهات الأذكار والصلوات",
+                        useAlarmStream ? NotificationManager.IMPORTANCE_HIGH : NotificationManager.IMPORTANCE_DEFAULT
                 );
                 channel.enableVibration(true);
                 channel.setSound(
-                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                        RingtoneManager.getDefaultUri(ringtoneType),
                         new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setUsage(audioUsage)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                                 .build()
                 );
@@ -347,18 +408,26 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             );
 
             int notifId = 3000 + Math.abs((section != null ? section : "fallback").hashCode() % 100);
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, FALLBACK_CHANNEL_ID)
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channelId)
                     .setSmallIcon(R.drawable.ic_notification_muslim_plus)
                     .setContentTitle(resolvedTitle)
                     .setContentText(resolvedBody)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(resolvedBody))
-                    .setPriority(NotificationCompat.PRIORITY_MAX)
-                    .setCategory(NotificationCompat.CATEGORY_ALARM)
-                    .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
+                    .setPriority(useAlarmStream ? NotificationCompat.PRIORITY_MAX : NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(category)
+                    .setSound(RingtoneManager.getDefaultUri(ringtoneType), AzanAudioPolicy.legacyStreamTypeForSection(section))
                     .setAutoCancel(true)
                     .setContentIntent(pendingOpenIntent);
 
             manager.notify(notifId, builder.build());
+            AlarmScheduleTracker.recordPipelineEvent(
+                    context,
+                    AlarmScheduleTracker.STAGE_NOTIFICATION_DELIVERED,
+                    section != null ? section : "unknown",
+                    "",
+                    "fallbackChannel=" + channelId + ", usage=" + (useAlarmStream ? "USAGE_ALARM" : "USAGE_NOTIFICATION"),
+                    System.currentTimeMillis()
+            );
         } catch (Exception ex) {
             Log.e(TAG, "Failed posting fallback notification", ex);
         }

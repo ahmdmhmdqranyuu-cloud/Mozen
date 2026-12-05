@@ -1,20 +1,80 @@
 package com.muslim.azan.service
 
+import android.media.AudioAttributes
 import android.media.AudioManager
+import androidx.core.app.NotificationCompat
 
 /**
  * Pure JVM-testable audio policy covering:
  * - Audio track alias normalization and guaranteed section fallback resolution
  * - Non-abort policy for critical alarm/Azan audio when AudioFocus is denied
  * - Safe scalar volume normalization
+ * - Strict audio stream & notification channel separation (Prayer Azan = ALARM stream;
+ *   all other notifications including Salawat, Azkar, Pre-Prayer, Iqama = NOTIFICATION stream)
  */
 object AzanAudioPolicy {
+
+    const val CHANNEL_AZAN_PLAYBACK = "islamic_azan_playback_v2"
+    const val CHANNEL_AZAN_ALERT = "islamic_azan_alert_v2"
+    const val CHANNEL_AZAN_FALLBACK = "islamic_azan_fallback_v2"
+
+    // Dedicated v3 channels so Android 8+ never reuses cached USAGE_ALARM channel metadata
+    const val CHANNEL_NOTIF_PLAYBACK = "islamic_notif_playback_v3"
+    const val CHANNEL_NOTIF_ALERT = "islamic_notif_alert_v3"
+    const val CHANNEL_NOTIF_FALLBACK = "islamic_notif_fallback_v3"
 
     data class AudioResolution(
         val resolvedFileName: String,
         val usedFallback: Boolean,
         val diagnosticNote: String? = null
     )
+
+    @JvmStatic
+    fun shouldUseAlarmStream(section: String?): Boolean {
+        return section == "prayer_azan"
+    }
+
+    @JvmStatic
+    fun audioUsageForSection(section: String?): Int {
+        return if (shouldUseAlarmStream(section)) {
+            AudioAttributes.USAGE_ALARM
+        } else {
+            AudioAttributes.USAGE_NOTIFICATION
+        }
+    }
+
+    @JvmStatic
+    fun legacyStreamTypeForSection(section: String?): Int {
+        return if (shouldUseAlarmStream(section)) {
+            AudioManager.STREAM_ALARM
+        } else {
+            AudioManager.STREAM_NOTIFICATION
+        }
+    }
+
+    @JvmStatic
+    fun notificationCategoryForSection(section: String?): String {
+        return if (shouldUseAlarmStream(section)) {
+            NotificationCompat.CATEGORY_ALARM
+        } else {
+            NotificationCompat.CATEGORY_REMINDER
+        }
+    }
+
+    @JvmStatic
+    fun playbackChannelIdForSection(section: String?): String {
+        return if (shouldUseAlarmStream(section)) CHANNEL_AZAN_PLAYBACK else CHANNEL_NOTIF_PLAYBACK
+    }
+
+    @JvmStatic
+    fun alertChannelIdForSection(section: String?): String {
+        return if (shouldUseAlarmStream(section)) CHANNEL_AZAN_ALERT else CHANNEL_NOTIF_ALERT
+    }
+
+    @JvmStatic
+    fun fallbackChannelIdForSection(section: String?): String {
+        return if (shouldUseAlarmStream(section)) CHANNEL_AZAN_FALLBACK else CHANNEL_NOTIF_FALLBACK
+    }
 
     @JvmStatic
     fun defaultFallbackForSection(section: String?): String {
@@ -109,7 +169,7 @@ object AzanAudioPolicy {
     }
 
     /**
-     * Critical alarm/Azan/Iqama/Azkar/Salawat/Ramadan alerts played with AudioAttributes.USAGE_ALARM
+     * Critical prayer Azan (USAGE_ALARM) and core Islamic reminders (USAGE_NOTIFICATION)
      * must NEVER be aborted silently when requestAudioFocus returns AUDIOFOCUS_REQUEST_FAILED.
      */
     @JvmStatic

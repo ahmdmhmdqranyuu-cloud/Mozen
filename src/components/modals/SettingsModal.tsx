@@ -184,10 +184,164 @@ const AutoFitBannerTitle: React.FC<{ text: string; isRootTitle?: boolean }> = ({
   );
 };
 
+type PendingExitAction =
+  | { type: 'close' }
+  | { type: 'subpage_back' }
+  | { type: 'switch_widget'; widgetId: string; expandedGroup?: string | null }
+  | { type: 'open_prayer_settings'; prayerKey: PrayerKey }
+  | { type: 'open_first_time_setup' };
+
+interface SettingsBaselineSnapshot {
+  user: UserProfile;
+  reminders: ComprehensiveRemindersSettings;
+  extSetup: ExtendedSetupSettings;
+  smartWidgetEnabled: boolean;
+  lang: AppLanguage;
+  dstMode: DstMode;
+  profileName: string;
+  salawatIntervalInput: string;
+  musaharatiAudio: string;
+}
+
+function buildNormalizedAppSounds(
+  sourceUser: UserProfile,
+  sourceReminders: ComprehensiveRemindersSettings
+): AppSoundPreferences {
+  return {
+    fajrAzan: sourceUser.appSounds?.fajrAzan || {
+      enabled: sourceUser.prayerAzanEnabled?.fajr !== false,
+      trackId: sourceUser.fajrAzanVoice || 'abdulbasit_fajr',
+      volumePercent: 100,
+    },
+    regularAzan: sourceUser.appSounds?.regularAzan || {
+      enabled: sourceUser.autoPlayAzan !== false,
+      trackId: sourceUser.azanVoice || 'makkah',
+      volumePercent: 100,
+    },
+    prePrayer: sourceUser.appSounds?.prePrayer || {
+      enabled: sourceReminders.prePrayerAlert?.enabled !== false,
+      trackId: 'pre_prayer_15m',
+      volumePercent: 90,
+    },
+    azkar: sourceUser.appSounds?.azkar || {
+      enabled: sourceReminders.morningAzkar.enabled || sourceReminders.eveningAzkar.enabled,
+      trackId: sourceReminders.morningAzkar.audioFile || 'azkar_sabah_1',
+      secondaryTrackId: sourceReminders.eveningAzkar.audioFile || 'azkar_massa_1',
+      volumePercent: sourceReminders.azkarVolumePercent ?? 100,
+    },
+    tasbihDua: sourceUser.appSounds?.tasbihDua || {
+      enabled: true,
+      trackId: 'salawat_1',
+      volumePercent: 85,
+    },
+    quran: sourceUser.appSounds?.quran || {
+      enabled: true,
+      trackId: 'alafasy',
+      volumePercent: 100,
+    },
+    otherAlerts: sourceUser.appSounds?.otherAlerts || {
+      enabled: sourceUser.iqamaEnabled !== false,
+      trackId: sourceUser.iqamaVoice || 'iqama_1',
+      secondaryTrackId: sourceReminders.salawat.audioFile || 'salawat_1',
+      volumePercent: sourceReminders.salawat.volumePercent ?? 85,
+    },
+  };
+}
+
+function buildNormalizedSnapshot(
+  sourceUser: UserProfile,
+  sourceReminders: ComprehensiveRemindersSettings,
+  sourceExtSetup: ExtendedSetupSettings,
+  sourceSmartWidget: boolean
+): SettingsBaselineSnapshot {
+  const resolvedLang = sourceUser.language || getSavedLanguage();
+  const resolvedDst = sourceUser.dstMode || getSavedDstMode();
+  const resolvedName = sourceUser.name || 'أحمد محمد';
+  const normalizedReminders: ComprehensiveRemindersSettings = JSON.parse(
+    JSON.stringify(sourceReminders)
+  );
+  const normalizedExt: ExtendedSetupSettings = JSON.parse(JSON.stringify(sourceExtSetup));
+  const normalizedUser: UserProfile = {
+    ...sourceUser,
+    name: resolvedName,
+    language: resolvedLang,
+    dstMode: resolvedDst,
+    calculationMethod: resolveCalculationMethodId(sourceUser.calculationMethod || 'egypt'),
+    calculationMethodManuallySelected: Boolean(sourceUser.calculationMethodManuallySelected),
+    asrJuristicMethod: sourceUser.asrJuristicMethod || 'standard',
+    highLatitudeRule: sourceUser.highLatitudeRule || 'angle_based',
+    autoPlayAzan: sourceUser.autoPlayAzan !== false,
+    soundEnabled: sourceUser.soundEnabled !== false,
+    azanVoice: sourceUser.azanVoice || 'makkah',
+    fajrAzanVoice: sourceUser.fajrAzanVoice || 'abdulbasit_fajr',
+    iqamaVoice: sourceUser.iqamaVoice || 'iqama_1',
+    iqamaEnabled: sourceUser.iqamaEnabled !== false,
+    iqamaSoundEnabled: sourceUser.iqamaSoundEnabled !== false,
+    prePrayerReminderEnabled: sourceUser.prePrayerReminderEnabled !== false,
+    appSounds: buildNormalizedAppSounds(sourceUser, normalizedReminders),
+    city: { ...sourceUser.city },
+  };
+  return {
+    user: normalizedUser,
+    reminders: normalizedReminders,
+    extSetup: normalizedExt,
+    smartWidgetEnabled: Boolean(sourceSmartWidget),
+    lang: resolvedLang,
+    dstMode: resolvedDst,
+    profileName: resolvedName,
+    salawatIntervalInput: String(normalizedReminders.salawat.repeatInterval || 15),
+    musaharatiAudio: normalizedReminders.musaharati?.audioFile || 'musaharati_1',
+  };
+}
+
+function serializeSettingsSnapshot(snap: SettingsBaselineSnapshot): string {
+  return JSON.stringify({
+    name: snap.profileName,
+    city: {
+      id: snap.user.city?.id || '',
+      name: snap.user.city?.name || '',
+      country: snap.user.city?.country || '',
+      latitude: Number(snap.user.city?.latitude ?? 0),
+      longitude: Number(snap.user.city?.longitude ?? 0),
+      timezone: snap.user.city?.timezone || '',
+      district: snap.user.city?.district || '',
+      neighborhood: snap.user.city?.neighborhood || '',
+      street: snap.user.city?.street || '',
+      state: snap.user.city?.state || '',
+      source: snap.user.city?.source || '',
+    },
+    calculationMethod: resolveCalculationMethodId(snap.user.calculationMethod || 'egypt'),
+    calculationMethodManuallySelected: Boolean(snap.user.calculationMethodManuallySelected),
+    asrJuristicMethod: snap.user.asrJuristicMethod || 'standard',
+    highLatitudeRule: snap.user.highLatitudeRule || 'angle_based',
+    language: snap.lang,
+    dstMode: snap.dstMode,
+    autoPlayAzan: snap.user.autoPlayAzan !== false,
+    soundEnabled: snap.user.soundEnabled !== false,
+    azanVoice: snap.user.azanVoice || 'makkah',
+    fajrAzanVoice: snap.user.fajrAzanVoice || 'abdulbasit_fajr',
+    iqamaVoice: snap.user.iqamaVoice || 'iqama_1',
+    iqamaEnabled: snap.user.iqamaEnabled !== false,
+    iqamaSoundEnabled: snap.user.iqamaSoundEnabled !== false,
+    prePrayerReminderEnabled: snap.user.prePrayerReminderEnabled !== false,
+    appSounds: snap.user.appSounds,
+    reminders: {
+      ...snap.reminders,
+      musaharati: {
+        ...snap.reminders.musaharati,
+        audioFile: snap.musaharatiAudio,
+      },
+    },
+    salawatIntervalInput: snap.salawatIntervalInput,
+    extSetup: snap.extSetup,
+    smartWidgetEnabled: snap.smartWidgetEnabled,
+  });
+}
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
-  user,
+  user: savedUserProp,
   onUpdateCity,
   onUpdateCalculationMethod,
   onUpdateAzanVoice,
@@ -206,35 +360,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Inside dedicated subpage: collapsed by default, expandable on click
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
 
-  const [smartWidgetEnabled, setSmartWidgetEnabled] = useState<boolean>(() =>
-    isSmartAzanWidgetEnabled()
-  );
-  const [extSetup, setExtSetup] = useState<ExtendedSetupSettings>(() =>
-    getExtendedSetupSettings()
-  );
-
-  // Language & DST states
-  const [currentLang, setCurrentLang] = useState<AppLanguage>(
-    () => user.language || getSavedLanguage()
-  );
-  useEffect(() => {
-    const resolved = user.language || getSavedLanguage();
-    if (resolved !== currentLang) {
-      setCurrentLang(resolved);
-    }
-  }, [user.language, isOpen]);
-  const [dstMode, setDstMode] = useState<DstMode>(
-    () => user.dstMode || getSavedDstMode()
+  const initialSnapshot = useMemo(
+    () =>
+      buildNormalizedSnapshot(
+        savedUserProp,
+        reminderScheduler.getSettings(),
+        getExtendedSetupSettings(),
+        isSmartAzanWidgetEnabled()
+      ),
+    // Initial seed only
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
   );
 
-  // Reminders Settings
-  const [reminderSettings, setReminderSettings] = useState<ComprehensiveRemindersSettings>(() =>
-    reminderScheduler.getSettings()
+  const [baselineSnapshot, setBaselineSnapshot] =
+    useState<SettingsBaselineSnapshot>(initialSnapshot);
+  const [draftUser, setDraftUser] = useState<UserProfile>(initialSnapshot.user);
+  const [smartWidgetEnabled, setSmartWidgetEnabled] = useState<boolean>(
+    initialSnapshot.smartWidgetEnabled
   );
+  const [extSetup, setExtSetup] = useState<ExtendedSetupSettings>(initialSnapshot.extSetup);
+  const [currentLang, setCurrentLang] = useState<AppLanguage>(initialSnapshot.lang);
+  const [dstMode, setDstMode] = useState<DstMode>(initialSnapshot.dstMode);
+  const [reminderSettings, setReminderSettings] = useState<ComprehensiveRemindersSettings>(
+    initialSnapshot.reminders
+  );
+
   const [playingReminderTrack, setPlayingReminderTrack] = useState<string | null>(null);
   const [azkarSaveToast, setAzkarSaveToast] = useState(false);
   const [toastMessage, setToastMessage] = useState<string>(
-    '✓ تم حفظ التعديلات وتحديث الإعدادات تلقائياً'
+    '✓ تم حفظ التعديلات وتحديث الإعدادات بنجاح'
   );
 
   // Audition voices
@@ -270,7 +425,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // City & Country & Offline Egypt Governorate search
   const [selectedEgyptGovId, setSelectedEgyptGovId] = useState<string>('gov_cairo');
   const [egyptSearchQuery, setEgyptSearchQuery] = useState<string>('');
-  const [selectedCountry, setSelectedCountry] = useState<string>(user.city?.country || '');
+  const [selectedCountry, setSelectedCountry] = useState<string>(savedUserProp.city?.country || '');
   const [selectedState, setSelectedState] = useState<string>('');
   const [citySearch, setCitySearch] = useState('');
   const [onlineSearchResults, setOnlineSearchResults] = useState<WorldCity[]>([]);
@@ -284,36 +439,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     getLastSuccessfulGpsLocation()
   );
   const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
-  const [profileNameInput, setProfileNameInput] = useState(user.name || 'أحمد محمد');
+  const [profileNameInput, setProfileNameInput] = useState(initialSnapshot.profileName);
   const [saveStatusBanner, setSaveStatusBanner] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
-  const [salawatIntervalInput, setSalawatIntervalInput] = useState<string>(() =>
-    String(reminderScheduler.getSettings().salawat.repeatInterval || 15)
+  const [salawatIntervalInput, setSalawatIntervalInput] = useState<string>(
+    initialSnapshot.salawatIntervalInput
   );
   const [manualLatInput, setManualLatInput] = useState<string>(() =>
-    String(user.city?.latitude ?? 30.0444)
+    String(savedUserProp.city?.latitude ?? 30.0444)
   );
   const [manualLngInput, setManualLngInput] = useState<string>(() =>
-    String(user.city?.longitude ?? 31.2357)
+    String(savedUserProp.city?.longitude ?? 31.2357)
   );
-  const [manualCityNameInput, setManualCityNameInput] = useState<string>(() =>
-    user.city?.name || ''
+  const [manualCityNameInput, setManualCityNameInput] = useState<string>(
+    () => savedUserProp.city?.name || ''
   );
   const [manualCoordError, setManualCoordError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setSalawatIntervalInput(String(reminderSettings.salawat.repeatInterval || 15));
-  }, [reminderSettings.salawat.repeatInterval]);
-
-  useEffect(() => {
-    if (user.city) {
-      setManualLatInput(String(user.city.latitude));
-      setManualLngInput(String(user.city.longitude));
-      setManualCityNameInput(user.city.name || '');
-    }
-  }, [user.city?.latitude, user.city?.longitude, user.city?.name]);
+  // Unsaved Changes Dialog & Saving State
+  const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
+  const [pendingExitAction, setPendingExitAction] = useState<PendingExitAction | null>(null);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
 
   // Azkar Read-Only Preview & Musaharati Audio Preview State
   const [azkarPreviewCategory, setAzkarPreviewCategory] = useState<'sabah' | 'masaa' | null>(null);
@@ -322,13 +470,94 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return AZKAR_LIST.filter((item) => item.category === azkarPreviewCategory);
   }, [azkarPreviewCategory]);
 
-  const savedMusaharatiAudio = reminderSettings.musaharati?.audioFile || 'musaharati_1';
+  const savedMusaharatiAudio = baselineSnapshot.musaharatiAudio;
   const [pendingMusaharatiAudio, setPendingMusaharatiAudio] = useState<string>(
-    () => reminderScheduler.getSettings().musaharati?.audioFile || 'musaharati_1'
+    initialSnapshot.musaharatiAudio
   );
   const [musaharatiPreviewId, setMusaharatiPreviewId] = useState<string | null>(null);
   const [musaharatiPreviewState, setMusaharatiPreviewState] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [musaharatiDurations, setMusaharatiDurations] = useState<Record<string, string>>({});
+
+  const wasOpenRef = useRef(false);
+  const savedUserRef = useRef(savedUserProp);
+  savedUserRef.current = savedUserProp;
+
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      const snap = buildNormalizedSnapshot(
+        savedUserRef.current,
+        reminderScheduler.getSettings(),
+        getExtendedSetupSettings(),
+        isSmartAzanWidgetEnabled()
+      );
+      setBaselineSnapshot(snap);
+      setDraftUser(snap.user);
+      setReminderSettings(snap.reminders);
+      setExtSetup(snap.extSetup);
+      setSmartWidgetEnabled(snap.smartWidgetEnabled);
+      setCurrentLang(snap.lang);
+      setDstMode(snap.dstMode);
+      setProfileNameInput(snap.profileName);
+      setSalawatIntervalInput(snap.salawatIntervalInput);
+      setPendingMusaharatiAudio(snap.musaharatiAudio);
+      setManualLatInput(String(snap.user.city?.latitude ?? 30.0444));
+      setManualLngInput(String(snap.user.city?.longitude ?? 31.2357));
+      setManualCityNameInput(snap.user.city?.name || '');
+      setSelectedCountry(snap.user.city?.country || '');
+      setSelectedState('');
+      setActiveWidgetId(null);
+      setExpandedGroup(null);
+      setShowUnsavedDialog(false);
+      setPendingExitAction(null);
+      setSaveStatusBanner(null);
+      setIsSavingSettings(false);
+    } else if (!isOpen) {
+      wasOpenRef.current = false;
+      soundService.stopAudio();
+      setMusaharatiPreviewId(null);
+      setMusaharatiPreviewState('idle');
+    }
+  }, [isOpen]);
+
+  const currentDraftSnapshot: SettingsBaselineSnapshot = useMemo(
+    () => ({
+      user: {
+        ...draftUser,
+        name: profileNameInput,
+        language: currentLang,
+        dstMode,
+        appSounds: buildNormalizedAppSounds(draftUser, reminderSettings),
+      },
+      reminders: reminderSettings,
+      extSetup,
+      smartWidgetEnabled,
+      lang: currentLang,
+      dstMode,
+      profileName: profileNameInput,
+      salawatIntervalInput,
+      musaharatiAudio: pendingMusaharatiAudio,
+    }),
+    [
+      draftUser,
+      profileNameInput,
+      currentLang,
+      dstMode,
+      reminderSettings,
+      extSetup,
+      smartWidgetEnabled,
+      salawatIntervalInput,
+      pendingMusaharatiAudio,
+    ]
+  );
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (!isOpen) return false;
+    return (
+      serializeSettingsSnapshot(currentDraftSnapshot) !==
+      serializeSettingsSnapshot(baselineSnapshot)
+    );
+  }, [isOpen, currentDraftSnapshot, baselineSnapshot]);
 
   useEffect(() => {
     if (!isOpen || activeWidgetId !== 'ramadan_fasting') {
@@ -339,7 +568,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
       return;
     }
-    setPendingMusaharatiAudio(reminderSettings.musaharati?.audioFile || 'musaharati_1');
     let cancelled = false;
     MUSAHARATI_AUDIO_OPTIONS.forEach((opt) => {
       if (!musaharatiDurations[opt.id]) {
@@ -355,10 +583,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   }, [isOpen, activeWidgetId]);
 
+  const executeExitAction = useCallback(
+    (action: PendingExitAction) => {
+      soundService.stopAudio();
+      setMusaharatiPreviewId(null);
+      setMusaharatiPreviewState('idle');
+      if (action.type === 'subpage_back') {
+        setActiveWidgetId(null);
+        setExpandedGroup(null);
+      } else if (action.type === 'switch_widget') {
+        setActiveWidgetId(action.widgetId);
+        setExpandedGroup(action.expandedGroup ?? null);
+      } else if (action.type === 'open_prayer_settings') {
+        onClose();
+        onOpenPrayerSettings?.(action.prayerKey);
+      } else if (action.type === 'open_first_time_setup') {
+        onOpenFirstTimeSetup?.();
+      } else {
+        onClose();
+      }
+    },
+    [onClose, onOpenPrayerSettings, onOpenFirstTimeSetup]
+  );
+
+  const requestSettingsNavigation = useCallback(
+    (action: PendingExitAction) => {
+      if (hasUnsavedChanges) {
+        setPendingExitAction(action);
+        setShowUnsavedDialog(true);
+        return;
+      }
+      executeExitAction(action);
+    },
+    [hasUnsavedChanges, executeExitAction]
+  );
+
   useEffect(() => {
     if (!isOpen) return;
     const handleBack = (e: Event) => {
       e.preventDefault();
+      if (showUnsavedDialog) {
+        if (!isSavingSettings) {
+          setShowUnsavedDialog(false);
+          setPendingExitAction(null);
+        }
+        return;
+      }
       if (azkarPreviewCategory) {
         setAzkarPreviewCategory(null);
         return;
@@ -371,15 +641,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setMusaharatiPreviewId(null);
       setMusaharatiPreviewState('idle');
       if (activeWidgetId !== null) {
-        setActiveWidgetId(null);
-        setExpandedGroup(null);
+        requestSettingsNavigation({ type: 'subpage_back' });
       } else {
-        onClose();
+        requestSettingsNavigation({ type: 'close' });
       }
     };
     window.addEventListener('moazenBackRequested', handleBack);
     return () => window.removeEventListener('moazenBackRequested', handleBack);
-  }, [isOpen, azkarPreviewCategory, permissionsModalOpen, activeWidgetId, onClose]);
+  }, [
+    isOpen,
+    showUnsavedDialog,
+    isSavingSettings,
+    azkarPreviewCategory,
+    permissionsModalOpen,
+    activeWidgetId,
+    requestSettingsNavigation,
+  ]);
 
   const worldCountries = useMemo(() => getWorldCountries(), [onlineSearchResults]);
   const worldRegions = useMemo(
@@ -414,7 +691,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const t = getTranslation(currentLang);
   const isRtl = currentLang === 'ar' || currentLang === 'ur';
-  const dstStatus = detectDaylightSavingStatus(new Date(), user.city.timezone);
+  const dstStatus = detectDaylightSavingStatus(new Date(), draftUser.city.timezone);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -422,103 +699,241 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTimeout(() => setAzkarSaveToast(false), 2200);
   };
 
-  const handleSaveCurrentSection = (sectionId: string) => {
-    try {
-      // 1. Flush reminder settings
-      reminderScheduler.updateSettings((prev) => ({ ...prev, ...reminderSettings }));
-      reminderScheduler.rescheduleAll();
+  const buildNativePrayerSyncPayload = (
+    user: UserProfile,
+    remindersToSync: ComprehensiveRemindersSettings,
+    prayerConfigsMap: Record<string, unknown>
+  ) => {
+    const adj = user.manualPrayerAdjustments || {};
+    const azanSoundEnabled = user.autoPlayAzan !== false && user.soundEnabled !== false;
+    return {
+      city_latitude: user.city?.latitude || 30.0444,
+      city_longitude: user.city?.longitude || 31.2357,
+      city_name: user.city?.name || 'القاهرة',
+      city_timezone_id: user.city?.timezone || 'Africa/Cairo',
+      app_language: user.language || 'ar',
+      calc_method: resolveCalculationMethodId(user.calculationMethod || 'egypt'),
+      calc_method_manually_set: Boolean(user.calculationMethodManuallySelected),
+      asr_method: user.asrJuristicMethod || 'standard',
+      high_latitude_rule: user.highLatitudeRule || 'angle_based',
+      azan_voice: user.azanVoice || 'makkah',
+      fajr_voice: user.fajrAzanVoice || 'abdulbasit_fajr',
+      azanSoundEnabled,
+      fajr_sound_enabled: user.appSounds?.fajrAzan?.enabled !== false && azanSoundEnabled,
+      iqama_enabled: user.iqamaEnabled !== false && user.iqamaSoundEnabled !== false,
+      iqama_voice: user.iqamaVoice || 'iqama_1',
+      pre_prayer_minutes: user.prePrayerReminderMinutes || 15,
+      offset_fajr: adj.fajr ?? 0,
+      offset_sunrise: adj.sunrise ?? 0,
+      offset_duha: adj.duha ?? 0,
+      offset_dhuhr: adj.dhuhr ?? 0,
+      offset_asr: adj.asr ?? 0,
+      offset_maghrib: adj.maghrib ?? 0,
+      offset_isha: adj.isha ?? 0,
+      iqama_intervals: user.iqamaIntervals || { fajr: 15, dhuhr: 15, asr: 15, maghrib: 7, isha: 15 },
+      prayer_configs: prayerConfigsMap,
+      pre_prayer_alert_enabled: remindersToSync.prePrayerAlert?.enabled !== false,
+      salawat_enabled: remindersToSync.salawat.enabled,
+      salawat_auto_after_fajr_iqama: remindersToSync.salawat.autoAfterFajrIqama !== false,
+      salawat_time: remindersToSync.salawat.startTime || '06:00',
+      salawat_end_time: remindersToSync.salawat.endTime || '23:59',
+      salawat_repeat_type: remindersToSync.salawat.repeatType || 'repeat',
+      salawat_repeat_interval: remindersToSync.salawat.repeatInterval || 15,
+      salawat_repeat_unit: remindersToSync.salawat.repeatUnit || 'minutes',
+      salawat_audio: remindersToSync.salawat.audioFile || 'salawat_1',
+      salawat_volume_percent: remindersToSync.salawat.volumePercent ?? 85,
+      morning_azkar_enabled: remindersToSync.morningAzkar.enabled,
+      morning_azkar_time: remindersToSync.morningAzkar.startTime || '08:00',
+      evening_azkar_enabled: remindersToSync.eveningAzkar.enabled,
+      evening_azkar_time: remindersToSync.eveningAzkar.startTime || '21:00',
+      azkar_volume_percent:
+        remindersToSync.azkarVolumePercent ??
+        remindersToSync.morningAzkar.volumePercent ??
+        100,
+      musaharati_audio: remindersToSync.musaharati?.audioFile || 'musaharati_1',
+      musaharati_enabled: remindersToSync.musaharati?.enabled ?? false,
+      musaharati_time: remindersToSync.musaharati?.time || '03:30',
+    };
+  };
 
-      // 2. Persist user preferences to localStorage
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('moazen_user_settings', JSON.stringify(user));
+  const resolvedAppSounds: AppSoundPreferences = useMemo(
+    () => buildNormalizedAppSounds(draftUser, reminderSettings),
+    [draftUser, reminderSettings]
+  );
+
+  const commitAllPendingSettings = async (sectionId?: string | null): Promise<boolean> => {
+    const trimmedName = profileNameInput.trim();
+    if (!trimmedName) {
+      setSaveStatusBanner({
+        type: 'error',
+        message: '✕ يرجى إدخال اسم مستخدم صالح قبل حفظ التعديلات.',
+      });
+      return false;
+    }
+
+    let validatedSalawatInterval = reminderSettings.salawat.repeatInterval || 15;
+    if (reminderSettings.salawat.repeatType !== 'once') {
+      const parsedInterval = parseInt(salawatIntervalInput, 10);
+      if (!Number.isFinite(parsedInterval) || parsedInterval < 1 || parsedInterval > 240) {
+        setSaveStatusBanner({
+          type: 'error',
+          message: '✕ يرجى إدخال فاصل زمني صحيح للتذكير بالصلاة على النبي ﷺ (من 1 إلى 240).',
+        });
+        return false;
+      }
+      validatedSalawatInterval = parsedInterval;
+    }
+
+    if (
+      !draftUser.city ||
+      !Number.isFinite(draftUser.city.latitude) ||
+      !Number.isFinite(draftUser.city.longitude)
+    ) {
+      setSaveStatusBanner({
+        type: 'error',
+        message: '✕ بيانات الموقع غير صالحة. يرجى اختيار موقع صحيح قبل الحفظ.',
+      });
+      return false;
+    }
+
+    setIsSavingSettings(true);
+    try {
+      const committedReminders: ComprehensiveRemindersSettings = {
+        ...reminderSettings,
+        salawat: {
+          ...reminderSettings.salawat,
+          repeatInterval: validatedSalawatInterval,
+        },
+        musaharati: {
+          ...reminderSettings.musaharati,
+          audioFile:
+            pendingMusaharatiAudio || reminderSettings.musaharati?.audioFile || 'musaharati_1',
+        },
+      };
+
+      const committedUser: UserProfile = {
+        ...draftUser,
+        name: trimmedName,
+        language: currentLang,
+        dstMode,
+        appSounds: buildNormalizedAppSounds(
+          { ...draftUser, language: currentLang, dstMode },
+          committedReminders
+        ),
+      };
+
+      // 1. Validate storage persistence first before committing React/native state
+      if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+        localStorage.setItem('moazen_user_settings', JSON.stringify(committedUser));
       }
 
-      // 3. Trigger native Android Bridge sync if available
-      const winBridge = typeof window !== 'undefined'
-        ? (window as unknown as { AndroidPrayerBridge?: { syncNativePrayerConfig?: (s: string) => void } }).AndroidPrayerBridge
-        : null;
+      // 2. Apply language, DST, Smart Widget, Extended Qiyam, and persistent city ONLY on Save
+      setSavedLanguage(currentLang);
+      setSavedDstMode(dstMode);
+      setSmartAzanWidgetEnabled(smartWidgetEnabled);
+      const savedExt = saveExtendedSetupSettings(() => extSetup);
+
+      if (
+        JSON.stringify(committedUser.city) !== JSON.stringify(baselineSnapshot.user.city)
+      ) {
+        savePersistentLocation(committedUser.city);
+      }
+
+      // 3. Flush reminder settings & reschedule alarms
+      reminderScheduler.setUserProfile(committedUser);
+      reminderScheduler.updateSettings(() => committedReminders);
+      reminderScheduler.rescheduleAll();
+
+      // 4. Commit React parent state
+      if (onUpdateUser) {
+        onUpdateUser(() => committedUser);
+      } else {
+        onUpdateCity(committedUser.city);
+        onUpdateCalculationMethod(committedUser.calculationMethod);
+        onUpdateAzanVoice(committedUser.azanVoice);
+        if (onUpdateFajrAzanVoice && committedUser.fajrAzanVoice) {
+          onUpdateFajrAzanVoice(committedUser.fajrAzanVoice);
+        }
+        if (onUpdateIqamaVoice && committedUser.iqamaVoice) {
+          onUpdateIqamaVoice(committedUser.iqamaVoice);
+        }
+        if (onToggleAutoPlayAzan) {
+          onToggleAutoPlayAzan(committedUser.autoPlayAzan !== false);
+        }
+        if (onToggleSoundEnabled) {
+          onToggleSoundEnabled(committedUser.soundEnabled !== false);
+        }
+      }
+
+      // 5. Trigger native Android Bridge sync
+      const winBridge =
+        typeof window !== 'undefined'
+          ? (
+              window as unknown as {
+                AndroidPrayerBridge?: { syncNativePrayerConfig?: (s: string) => void };
+              }
+            ).AndroidPrayerBridge
+          : null;
 
       if (winBridge && typeof winBridge.syncNativePrayerConfig === 'function') {
-        const adj = user.manualPrayerAdjustments || {};
         const prayerConfigsMap: Record<string, unknown> = {};
         (['fajr', 'sunrise', 'duha', 'dhuhr', 'asr', 'maghrib', 'isha'] as const).forEach((k) => {
-          prayerConfigsMap[k] = getPrayerConfig(user, k);
+          prayerConfigsMap[k] = getPrayerConfig(committedUser, k);
         });
-        const azanSoundEnabled = user.autoPlayAzan !== false && user.soundEnabled !== false;
-        const payload = {
-          city_latitude: user.city?.latitude || 30.0444,
-          city_longitude: user.city?.longitude || 31.2357,
-          city_name: user.city?.name || 'القاهرة',
-          city_timezone_id: user.city?.timezone || 'Africa/Cairo',
-          app_language: user.language || 'ar',
-          calc_method: resolveCalculationMethodId(user.calculationMethod || 'egypt'),
-          calc_method_manually_set: Boolean(user.calculationMethodManuallySelected),
-          asr_method: user.asrJuristicMethod || 'standard',
-          high_latitude_rule: user.highLatitudeRule || 'angle_based',
-          azan_voice: user.azanVoice || 'makkah',
-          fajr_voice: user.fajrAzanVoice || 'abdulbasit_fajr',
-          azanSoundEnabled,
-          fajr_sound_enabled: user.appSounds?.fajrAzan?.enabled !== false && azanSoundEnabled,
-          iqama_enabled: user.iqamaEnabled !== false && user.iqamaSoundEnabled !== false,
-          iqama_voice: user.iqamaVoice || 'iqama_1',
-          pre_prayer_minutes: user.prePrayerReminderMinutes || 15,
-          offset_fajr: adj.fajr ?? 0,
-          offset_sunrise: adj.sunrise ?? 0,
-          offset_duha: adj.duha ?? 0,
-          offset_dhuhr: adj.dhuhr ?? 0,
-          offset_asr: adj.asr ?? 0,
-          offset_maghrib: adj.maghrib ?? 0,
-          offset_isha: adj.isha ?? 0,
-          iqama_intervals: user.iqamaIntervals || { fajr: 15, dhuhr: 15, asr: 15, maghrib: 7, isha: 15 },
-          prayer_configs: prayerConfigsMap,
-          pre_prayer_alert_enabled: reminderSettings.prePrayerAlert?.enabled !== false,
-          salawat_enabled: reminderSettings.salawat.enabled,
-          salawat_auto_after_fajr_iqama: reminderSettings.salawat.autoAfterFajrIqama !== false,
-          salawat_time: reminderSettings.salawat.startTime || '06:00',
-          salawat_end_time: reminderSettings.salawat.endTime || '23:59',
-          salawat_repeat_type: reminderSettings.salawat.repeatType || 'repeat',
-          salawat_repeat_interval: reminderSettings.salawat.repeatInterval || 15,
-          salawat_repeat_unit: reminderSettings.salawat.repeatUnit || 'minutes',
-          salawat_audio: reminderSettings.salawat.audioFile || 'salawat_1',
-          salawat_volume_percent: reminderSettings.salawat.volumePercent ?? 85,
-          morning_azkar_enabled: reminderSettings.morningAzkar.enabled,
-          morning_azkar_time: reminderSettings.morningAzkar.startTime || '08:00',
-          evening_azkar_enabled: reminderSettings.eveningAzkar.enabled,
-          evening_azkar_time: reminderSettings.eveningAzkar.startTime || '21:00',
-          azkar_volume_percent:
-            reminderSettings.azkarVolumePercent ??
-            reminderSettings.morningAzkar.volumePercent ??
-            100,
-          musaharati_audio: reminderSettings.musaharati?.audioFile || 'musaharati_1',
-        };
+        const payload = buildNativePrayerSyncPayload(
+          committedUser,
+          committedReminders,
+          prayerConfigsMap
+        );
         winBridge.syncNativePrayerConfig(JSON.stringify(payload));
       }
 
-      const widgetTitle = widgetsList.find((w) => w.id === sectionId)?.title || 'هذا القسم';
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('prayerTimesUpdated'));
+      }
+
+      const committedSnapshot = buildNormalizedSnapshot(
+        committedUser,
+        committedReminders,
+        savedExt,
+        smartWidgetEnabled
+      );
+      setBaselineSnapshot(committedSnapshot);
+      setDraftUser(committedSnapshot.user);
+      setReminderSettings(committedSnapshot.reminders);
+      setExtSetup(committedSnapshot.extSetup);
+      setProfileNameInput(committedSnapshot.profileName);
+      setSalawatIntervalInput(committedSnapshot.salawatIntervalInput);
+      setPendingMusaharatiAudio(committedSnapshot.musaharatiAudio);
+
+      const widgetTitle =
+        (sectionId && widgetsList.find((w) => w.id === sectionId)?.title) || 'الإعدادات';
       setSaveStatusBanner({
         type: 'success',
         message: `✓ تم حفظ جميع تعديلات «${widgetTitle}» وتطبيق الجدولة الدائمة في الخلفية بنجاح!`,
       });
       showToast(`✓ تم حفظ تعديلات ${widgetTitle} بنجاح`);
       setTimeout(() => setSaveStatusBanner(null), 4500);
+      return true;
     } catch (err) {
       console.error('Error saving settings:', err);
       setSaveStatusBanner({
         type: 'error',
-        message: '✕ حدث خطأ غير متوقع أثناء حفظ التعديلات. يرجى إعادة المحاولة.',
+        message: '✕ حدث خطأ أثناء حفظ التعديلات. لم يتم فقدان تعديلاتك؛ يرجى إعادة المحاولة.',
       });
-      setTimeout(() => setSaveStatusBanner(null), 4500);
+      return false;
+    } finally {
+      setIsSavingSettings(false);
     }
+  };
+
+  const handleSaveCurrentSection = (sectionId: string) => {
+    void commitAllPendingSettings(sectionId);
   };
 
   const handleSelectLanguage = (lang: AppLanguage) => {
     setCurrentLang(lang);
-    setSavedLanguage(lang);
-    if (onUpdateUser) {
-      onUpdateUser((prev) => ({ ...prev, language: lang }));
-    }
-    const langObj = SUPPORTED_LANGUAGES.find((l) => l.code === lang);
-    showToast(`✓ تم تغيير لغة التطبيق إلى ${langObj?.nativeName || lang}`);
+    setDraftUser((prev) => ({ ...prev, language: lang }));
   };
 
   const handleAutoDetectLanguage = () => {
@@ -528,35 +943,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSelectDstMode = (mode: DstMode) => {
     setDstMode(mode);
-    setSavedDstMode(mode);
-    if (onUpdateUser) {
-      onUpdateUser((prev) => ({ ...prev, dstMode: mode }));
-    }
-    showToast(
-      mode === 'auto'
-        ? '✓ تم تفعيل الاكتشاف التلقائي للتوقيت الصيفي والشتوي حسب الهاتف'
-        : mode === 'summer'
-        ? '✓ تم تفعيل التوقيت الصيفي (+60 دقيقة) وتحديث مواقيت الصلاة'
-        : '✓ تم تفعيل التوقيت الشتوي القياسي وتحديث مواقيت الصلاة'
-    );
+    setDraftUser((prev) => ({ ...prev, dstMode: mode }));
   };
 
   const handleUpdateReminder = (
     updater: (prev: ComprehensiveRemindersSettings) => ComprehensiveRemindersSettings
   ) => {
-    reminderScheduler.updateSettings(updater);
-    setReminderSettings(reminderScheduler.getSettings());
-    showToast('✓ تم حفظ إعدادات التنبيهات وجدولتها بنجاح');
+    setReminderSettings((prev) => updater(prev));
   };
 
   const handleUpdateQiyamExtended = (
     updater: (prev: ExtendedSetupSettings) => ExtendedSetupSettings,
-    toastLabel: string = '✓ تم حفظ موعد ونص تنبيه قيام الليل وجدولته'
+    _toastLabel?: string
   ) => {
-    const updated = saveExtendedSetupSettings(updater);
-    setExtSetup(updated);
-    reminderScheduler.cancelAndRescheduleAll('qiyam_custom_time_updated');
-    showToast(toastLabel);
+    setExtSetup((prev) => updater(prev));
   };
 
   const handlePreviewQiyamNotification = () => {
@@ -592,46 +992,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     showToast(`🌙 ${preset.titleAr}: ${bodyText}`);
   };
 
-  const resolvedAppSounds: AppSoundPreferences = {
-    fajrAzan: user.appSounds?.fajrAzan || {
-      enabled: user.prayerAzanEnabled?.fajr !== false,
-      trackId: user.fajrAzanVoice || 'abdulbasit_fajr',
-      volumePercent: 100,
-    },
-    regularAzan: user.appSounds?.regularAzan || {
-      enabled: user.autoPlayAzan !== false,
-      trackId: user.azanVoice || 'makkah',
-      volumePercent: 100,
-    },
-    prePrayer: user.appSounds?.prePrayer || {
-      enabled: reminderSettings.prePrayerAlert?.enabled !== false,
-      trackId: 'pre_prayer_15m',
-      volumePercent: 90,
-    },
-    azkar: user.appSounds?.azkar || {
-      enabled: reminderSettings.morningAzkar.enabled || reminderSettings.eveningAzkar.enabled,
-      trackId: reminderSettings.morningAzkar.audioFile || 'azkar_sabah_1',
-      secondaryTrackId: reminderSettings.eveningAzkar.audioFile || 'azkar_massa_1',
-      volumePercent: reminderSettings.azkarVolumePercent ?? 100,
-    },
-    tasbihDua: user.appSounds?.tasbihDua || {
-      enabled: true,
-      trackId: 'salawat_1',
-      volumePercent: 85,
-    },
-    quran: user.appSounds?.quran || {
-      enabled: true,
-      trackId: 'alafasy',
-      volumePercent: 100,
-    },
-    otherAlerts: user.appSounds?.otherAlerts || {
-      enabled: user.iqamaEnabled !== false,
-      trackId: user.iqamaVoice || 'iqama_1',
-      secondaryTrackId: reminderSettings.salawat.audioFile || 'salawat_1',
-      volumePercent: reminderSettings.salawat.volumePercent ?? 85,
-    },
-  };
-
   const handleUpdateAppSoundSection = (
     key: AppSoundSectionKey,
     patch: Partial<SectionAudioConfig>
@@ -645,57 +1005,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       [key]: updatedSection,
     };
 
-    if (onUpdateUser) {
-      onUpdateUser((prev) => {
-        const nextConfigs = { ...(prev.prayerConfigs || {}) };
-        if (key === 'fajrAzan' && nextConfigs.fajr) {
-          nextConfigs.fajr = {
-            ...nextConfigs.fajr,
-            soundEnabled: updatedSection.enabled,
-            azanVoice: updatedSection.trackId,
-            volumePercent: updatedSection.volumePercent,
-          };
-        }
-        if (key === 'regularAzan') {
-          (['dhuhr', 'asr', 'maghrib', 'isha'] as PrayerKey[]).forEach((pk) => {
-            if (nextConfigs[pk]) {
-              nextConfigs[pk] = {
-                ...nextConfigs[pk]!,
-                soundEnabled: updatedSection.enabled,
-                azanVoice: updatedSection.trackId,
-                volumePercent: updatedSection.volumePercent,
-              };
-            }
-          });
-        }
-        return {
-          ...prev,
-          appSounds: nextSounds,
-          prayerConfigs: nextConfigs,
-          fajrAzanVoice: key === 'fajrAzan' ? updatedSection.trackId : prev.fajrAzanVoice,
-          azanVoice: key === 'regularAzan' ? updatedSection.trackId : prev.azanVoice,
-          autoPlayAzan: key === 'regularAzan' ? updatedSection.enabled : prev.autoPlayAzan,
-          prePrayerReminderEnabled:
-            key === 'prePrayer' ? updatedSection.enabled : prev.prePrayerReminderEnabled,
-          iqamaEnabled: key === 'otherAlerts' ? updatedSection.enabled : prev.iqamaEnabled,
-          iqamaSoundEnabled:
-            key === 'otherAlerts' ? updatedSection.enabled : prev.iqamaSoundEnabled,
-          iqamaVoice: key === 'otherAlerts' ? updatedSection.trackId : prev.iqamaVoice,
+    setDraftUser((prev) => {
+      const nextConfigs = { ...(prev.prayerConfigs || {}) };
+      if (key === 'fajrAzan' && nextConfigs.fajr) {
+        nextConfigs.fajr = {
+          ...nextConfigs.fajr,
+          soundEnabled: updatedSection.enabled,
+          azanVoice: updatedSection.trackId,
+          volumePercent: updatedSection.volumePercent,
         };
-      });
-    }
+      }
+      if (key === 'regularAzan') {
+        (['dhuhr', 'asr', 'maghrib', 'isha'] as PrayerKey[]).forEach((pk) => {
+          if (nextConfigs[pk]) {
+            nextConfigs[pk] = {
+              ...nextConfigs[pk]!,
+              soundEnabled: updatedSection.enabled,
+              azanVoice: updatedSection.trackId,
+              volumePercent: updatedSection.volumePercent,
+            };
+          }
+        });
+      }
+      return {
+        ...prev,
+        appSounds: nextSounds,
+        prayerConfigs: nextConfigs,
+        fajrAzanVoice: key === 'fajrAzan' ? updatedSection.trackId : prev.fajrAzanVoice,
+        azanVoice: key === 'regularAzan' ? updatedSection.trackId : prev.azanVoice,
+        autoPlayAzan: key === 'regularAzan' ? updatedSection.enabled : prev.autoPlayAzan,
+        prePrayerReminderEnabled:
+          key === 'prePrayer' ? updatedSection.enabled : prev.prePrayerReminderEnabled,
+        iqamaEnabled: key === 'otherAlerts' ? updatedSection.enabled : prev.iqamaEnabled,
+        iqamaSoundEnabled:
+          key === 'otherAlerts' ? updatedSection.enabled : prev.iqamaSoundEnabled,
+        iqamaVoice: key === 'otherAlerts' ? updatedSection.trackId : prev.iqamaVoice,
+      };
+    });
 
     if (key === 'prePrayer') {
-      reminderScheduler.updateSettings((prev) => ({
+      setReminderSettings((prev) => ({
         ...prev,
         prePrayerAlert: {
           ...prev.prePrayerAlert,
           enabled: updatedSection.enabled,
         },
       }));
-      setReminderSettings(reminderScheduler.getSettings());
     } else if (key === 'azkar') {
-      reminderScheduler.updateSettings((prev) => ({
+      setReminderSettings((prev) => ({
         ...prev,
         azkarVolumePercent: updatedSection.volumePercent,
         morningAzkar: {
@@ -711,9 +1068,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           volumePercent: updatedSection.volumePercent,
         },
       }));
-      setReminderSettings(reminderScheduler.getSettings());
     } else if (key === 'otherAlerts') {
-      reminderScheduler.updateSettings((prev) => ({
+      setReminderSettings((prev) => ({
         ...prev,
         salawat: {
           ...prev.salawat,
@@ -721,7 +1077,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           volumePercent: updatedSection.volumePercent,
         },
       }));
-      setReminderSettings(reminderScheduler.getSettings());
     }
   };
 
@@ -769,13 +1124,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleSelectFajrVoice = (voiceId: string) => {
-    if (onUpdateFajrAzanVoice) {
-      onUpdateFajrAzanVoice(voiceId);
-    } else if (onUpdateUser) {
-      onUpdateUser((prev) => ({ ...prev, fajrAzanVoice: voiceId }));
-    }
-    const voiceObj = FAJR_AZAN_VOICES.find((v) => v.id === voiceId);
-    showToast(`✓ تم اعتماد ${voiceObj?.name || 'صوت أذان الفجر'} كصوت رسمي لصلاة الفجر`);
+    setDraftUser((prev) => {
+      const nextSounds = buildNormalizedAppSounds(prev, reminderSettings);
+      return {
+        ...prev,
+        fajrAzanVoice: voiceId,
+        appSounds: {
+          ...nextSounds,
+          fajrAzan: {
+            ...nextSounds.fajrAzan,
+            trackId: voiceId,
+          },
+        },
+      };
+    });
   };
 
   const handleAuditionFajrVoice = (voiceId: string) => {
@@ -870,54 +1232,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleSaveMusaharatiSelection = () => {
-    const chosenId = pendingMusaharatiAudio || 'musaharati_1';
-    handleUpdateReminder((prev) => ({
-      ...prev,
-      musaharati: { ...prev.musaharati, audioFile: chosenId },
-    }));
-    const winBridge =
-      typeof window !== 'undefined'
-        ? (window as unknown as { AndroidPrayerBridge?: { syncNativePrayerConfig?: (s: string) => void } }).AndroidPrayerBridge
-        : null;
-    if (winBridge && typeof winBridge.syncNativePrayerConfig === 'function') {
-      try {
-        winBridge.syncNativePrayerConfig(
-          JSON.stringify({
-            musaharati_audio: chosenId,
-            musaharati_enabled: reminderSettings.musaharati.enabled,
-            musaharati_time: reminderSettings.musaharati.time || '03:30',
-          })
-        );
-      } catch {
-        // ignore bridge fallback
-      }
-    }
-    showToast('✓ تم حفظ واختيار نغمة المسحراتي الرسمية بنجاح');
+    void commitAllPendingSettings('ramadan_fasting');
   };
 
   const applyLocationToApp = (city: CityLocation, sourceLabel?: string) => {
-    onUpdateCity(city);
-    savePersistentLocation(city);
-    const recommendedForCity = resolveRecommendedMethodForCity(city, user.calculationMethod);
-    if (!user.calculationMethodManuallySelected) {
-      if (onUpdateUser) {
-        onUpdateUser((prev) => ({
-          ...prev,
-          calculationMethod: prev.calculationMethodManuallySelected
-            ? resolveCalculationMethodId(prev.calculationMethod)
-            : resolveRecommendedMethodForCity(city, prev.calculationMethod),
-        }));
-      } else {
-        onUpdateCalculationMethod(recommendedForCity);
-      }
-    }
+    setDraftUser((prev) => ({
+      ...prev,
+      city,
+      calculationMethod: prev.calculationMethodManuallySelected
+        ? resolveCalculationMethodId(prev.calculationMethod)
+        : resolveRecommendedMethodForCity(city, prev.calculationMethod),
+    }));
+    setManualLatInput(String(city.latitude));
+    setManualLngInput(String(city.longitude));
+    setManualCityNameInput(city.name || '');
     setSelectedCountry(city.country);
     setSelectedState(city.state || '');
-    window.dispatchEvent(new CustomEvent('prayerTimesUpdated'));
     showToast(
-      `✓ تم اعتماد الموقع وتحديث المواقيت والقبلة والتقويم: ${city.name}${
+      `تم تحديد الموقع مؤقتاً: ${city.name}${
         sourceLabel ? ` (${sourceLabel})` : ''
-      }`
+      } — اضغط «حفظ التعديلات» لتثبيته`
     );
   };
 
@@ -971,22 +1305,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const ramadanPrayers = calculatePrayerTimes(
-    user.city,
+    draftUser.city,
     new Date(),
-    user.calculationMethod,
-    user.asrJuristicMethod || 'standard',
-    user.manualPrayerAdjustments || {},
-    user.dstMode,
-    user.highLatitudeRule || 'angle_based'
+    draftUser.calculationMethod,
+    draftUser.asrJuristicMethod || 'standard',
+    draftUser.manualPrayerAdjustments || {},
+    dstMode,
+    draftUser.highLatitudeRule || 'angle_based'
   );
   const nightThirds = calculateNightThirds(
-    user.city,
+    draftUser.city,
     new Date(),
-    user.calculationMethod,
-    user.asrJuristicMethod || 'standard',
-    user.manualPrayerAdjustments || {},
-    user.dstMode,
-    user.highLatitudeRule || 'angle_based'
+    draftUser.calculationMethod,
+    draftUser.asrJuristicMethod || 'standard',
+    draftUser.manualPrayerAdjustments || {},
+    dstMode,
+    draftUser.highLatitudeRule || 'angle_based'
   );
   const todayFajrPrayer = ramadanPrayers.find((p) => p.key === 'fajr');
   const todayMaghribPrayer = ramadanPrayers.find((p) => p.key === 'maghrib');
@@ -1005,7 +1339,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       id: 'profile',
       order: 1,
       title: t.settingsProfile,
-      subtitle: user.name || 'أحمد محمد',
+      subtitle: profileNameInput || draftUser.name || 'أحمد محمد',
       iconImg: '/assets/aistudio/1794629378091_86ac864e.jpg',
       badge: isRtl ? 'الحساب' : 'Profile',
       color: 'from-emerald-700 to-teal-800',
@@ -1025,7 +1359,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       id: 'location_time',
       order: 3,
       title: t.settingsLocationTime,
-      subtitle: `${user.city.name} (${user.city.country}) • ${
+      subtitle: `${draftUser.city.name} (${draftUser.city.country}) • ${
         dstMode === 'summer'
           ? (isRtl ? 'صيفي' : 'Summer')
           : dstMode === 'winter'
@@ -1049,9 +1383,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       id: 'azan_iqama',
       order: 5,
       title: t.settingsAzan,
-      subtitle: `${user.autoPlayAzan !== false ? (isRtl ? 'الأذان التلقائي: مفعّل' : 'Auto Azan: On') : (isRtl ? 'الأذان صامت' : 'Silent')} • ${
-        (user.fajrAzanVoice && FAJR_AZAN_VOICES.find((v) => v.id === user.fajrAzanVoice)?.name) ||
-        AZAN_VOICES.find((v) => v.id === user.azanVoice)?.name ||
+      subtitle: `${draftUser.autoPlayAzan !== false ? (isRtl ? 'الأذان التلقائي: مفعّل' : 'Auto Azan: On') : (isRtl ? 'الأذان صامت' : 'Silent')} • ${
+        (draftUser.fajrAzanVoice && FAJR_AZAN_VOICES.find((v) => v.id === draftUser.fajrAzanVoice)?.name) ||
+        AZAN_VOICES.find((v) => v.id === draftUser.azanVoice)?.name ||
         'عبد الباسط عبد الصمد'
       }`,
       iconImg: '/assets/aistudio/1794629551290_c4ed90c5.jpg',
@@ -1142,13 +1476,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {activeWidgetId && (
                     <button
                       type="button"
-                      onClick={() => {
-                        soundService.stopAudio();
-                        setMusaharatiPreviewId(null);
-                        setMusaharatiPreviewState('idle');
-                        setActiveWidgetId(null);
-                        setExpandedGroup(null);
-                      }}
+                      onClick={() => requestSettingsNavigation({ type: 'subpage_back' })}
                       className="moazen-widget px-3 py-1 rounded-full text-[#104B40] text-xs font-black flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shadow-sm border border-[#D6C18D] hover:border-[#C5A059]"
                     >
                       {isRtl ? (
@@ -1164,10 +1492,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* Left side in RTL: Language Switch & Close */}
                 <div className="flex items-center gap-1.5">
                   <button
-                    onClick={() => {
-                      setActiveWidgetId('language_appearance');
-                      setExpandedGroup('lang_group_1');
-                    }}
+                    onClick={() =>
+                      requestSettingsNavigation({
+                        type: 'switch_widget',
+                        widgetId: 'language_appearance',
+                        expandedGroup: 'lang_group_1',
+                      })
+                    }
                     className="moazen-widget px-2.5 py-1 rounded-full text-[#104B40] text-xs font-black flex items-center gap-1 transition-all cursor-pointer shadow-sm border border-[#D6C18D] hover:border-[#C5A059]"
                     title={t.settingsChangeLangTitle}
                   >
@@ -1176,13 +1507,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
 
                   <button
-                    onClick={() => {
-                      soundService.stopAudio();
-                      setMusaharatiPreviewId(null);
-                      setMusaharatiPreviewState('idle');
-                      setAzkarPreviewCategory(null);
-                      onClose();
-                    }}
+                    onClick={() => requestSettingsNavigation({ type: 'close' })}
                     className="moazen-widget w-8 h-8 rounded-full text-[#104B40] flex items-center justify-center transition-all active:scale-95 cursor-pointer shadow-sm border border-[#D6C18D] hover:border-[#C5A059]"
                     title={t.closeBtn}
                   >
@@ -1207,6 +1532,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {azkarSaveToast && (
               <div className="bg-[#104B40] text-white text-xs font-bold py-2 px-4 text-center shrink-0 shadow-md animate-fadeIn sticky top-0 z-30">
                 {toastMessage}
+              </div>
+            )}
+            {saveStatusBanner?.type === 'error' && (
+              <div
+                role="alert"
+                className="mx-3 mt-2 p-3 rounded-2xl text-xs font-bold flex items-center gap-2 bg-rose-50 text-rose-900 border border-rose-300 shadow-md sticky top-2 z-30"
+              >
+                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+                <span>{saveStatusBanner.message}</span>
               </div>
             )}
 
@@ -1295,7 +1629,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => setActiveWidgetId(null)}
+                        onClick={() => requestSettingsNavigation({ type: 'subpage_back' })}
                         className="moazen-widget shrink-0 px-3 py-1.5 rounded-xl border border-[#D6C18D] text-[#104B40] text-xs font-black transition-all cursor-pointer shadow-xs hover:border-[#C5A059] active:scale-95"
                       >
                         {t.allSettingsLabel}
@@ -1332,17 +1666,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <input
                               type="text"
                               value={profileNameInput}
-                              onChange={(e) => setProfileNameInput(e.target.value)}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setProfileNameInput(val);
+                                setDraftUser((prev) => ({ ...prev, name: val }));
+                              }}
                               className="flex-1 p-2.5 text-xs bg-white border border-gray-200 rounded-xl font-bold text-right"
                             />
                             <button
                               type="button"
-                              onClick={() => {
-                                if (onUpdateUser) {
-                                  onUpdateUser((prev) => ({ ...prev, name: profileNameInput }));
-                                }
-                                showToast('✓ تم حفظ اسم المستخدم بنجاح');
-                              }}
+                              onClick={() => void commitAllPendingSettings('profile')}
                               className="bg-[#104B40] hover:bg-[#0B3D35] text-white text-xs font-bold px-4 py-2 rounded-xl cursor-pointer shadow-xs"
                             >
                               حفظ
@@ -1375,7 +1708,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               إعادة تشغيل معالج البدء لضبط المدينة وصوت المؤذن.
                             </span>
                             <button
-                              onClick={onOpenFirstTimeSetup}
+                              onClick={() =>
+                                requestSettingsNavigation({ type: 'open_first_time_setup' })
+                              }
                               className="bg-[#104B40] hover:bg-[#0B3D35] text-white text-xs font-bold px-3.5 py-2 rounded-xl cursor-pointer shadow-xs"
                             >
                               تشغيل المعالج الآن
@@ -1508,21 +1843,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="text-[10px] font-bold text-gray-500">الموقع النشط حاليًا:</span>
-                            {user.city.isSavedLocation && (
+                            {draftUser.city.isSavedLocation && (
                               <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300">
                                 موقع محفوظ
                               </span>
                             )}
                           </div>
                           <p className="text-xs font-black text-[#172A28] truncate">
-                            {user.city.name} — {user.city.country}
-                            {user.city.state && !user.city.name.includes(user.city.state) ? ` (${user.city.state})` : ''}
+                            {draftUser.city.name} — {draftUser.city.country}
+                            {draftUser.city.state && !draftUser.city.name.includes(draftUser.city.state) ? ` (${draftUser.city.state})` : ''}
                           </p>
                           <p className="text-[10px] text-gray-500 font-mono">
-                            {user.city.latitude.toFixed(4)}°, {user.city.longitude.toFixed(4)}°
-                            {user.city.district ? ` • ${user.city.district}` : ''}
-                            {user.city.neighborhood ? ` • ${user.city.neighborhood}` : ''}
-                            {user.city.street ? ` • ${user.city.street}` : ''}
+                            {draftUser.city.latitude.toFixed(4)}°, {draftUser.city.longitude.toFixed(4)}°
+                            {draftUser.city.district ? ` • ${draftUser.city.district}` : ''}
+                            {draftUser.city.neighborhood ? ` • ${draftUser.city.neighborhood}` : ''}
+                            {draftUser.city.street ? ` • ${draftUser.city.street}` : ''}
                           </p>
                         </div>
                       </div>
@@ -1722,19 +2057,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </label>
                               <span
                                 className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
-                                  user.calculationMethodManuallySelected
+                                  draftUser.calculationMethodManuallySelected
                                     ? 'bg-emerald-50 text-[#104B40] border-emerald-200'
                                     : 'bg-amber-50 text-amber-900 border-amber-200'
                                 }`}
                               >
-                                {user.calculationMethodManuallySelected
+                                {draftUser.calculationMethodManuallySelected
                                   ? 'مثبّت يدوياً (لا يتغير بتغيير الموقع)'
                                   : 'مقترح تلقائياً حسب المدينة'}
                               </span>
                             </div>
                             <select
-                              value={user.calculationMethod}
-                              onChange={(e) => onUpdateCalculationMethod(e.target.value)}
+                              value={draftUser.calculationMethod}
+                              onChange={(e) => {
+                                const methodId = resolveCalculationMethodId(e.target.value);
+                                setDraftUser((prev) => ({
+                                  ...prev,
+                                  calculationMethod: methodId,
+                                  calculationMethodManuallySelected: true,
+                                }));
+                              }}
                               className="w-full p-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold text-gray-800 focus:outline-none min-h-[44px]"
                             >
                               {CALCULATION_METHODS.map((m) => (
@@ -1743,11 +2085,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 </option>
                               ))}
                             </select>
-                            {user.calculationMethodManuallySelected && onUpdateUser && (
+                            {draftUser.calculationMethodManuallySelected && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  onUpdateUser((prev) => ({
+                                  setDraftUser((prev) => ({
                                     ...prev,
                                     calculationMethodManuallySelected: false,
                                     calculationMethod: resolveRecommendedMethodForCity(
@@ -1755,16 +2097,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       prev.calculationMethod
                                     ),
                                   }));
-                                  showToast('✓ تم تفعيل الاقتراح التلقائي لطريقة الحساب حسب المدينة');
                                 }}
                                 className="text-[11px] font-bold text-[#104B40] underline cursor-pointer"
                               >
                                 إعادة التفعيل التلقائي حسب المدينة (
                                 {(() => {
-                                  const autoId = isEgyptCity(user.city)
+                                  const autoId = isEgyptCity(draftUser.city)
                                     ? 'egypt'
-                                    : user.city?.recommendedMethod
-                                    ? resolveCalculationMethodId(user.city.recommendedMethod)
+                                    : draftUser.city?.recommendedMethod
+                                    ? resolveCalculationMethodId(draftUser.city.recommendedMethod)
                                     : '';
                                   return autoId
                                     ? CALCULATION_METHODS.find((m) => m.id === autoId)?.name || 'الافتراضية'
@@ -1780,14 +2121,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               مذهب حساب صلاة العصر:
                             </label>
                             <select
-                              value={user.asrJuristicMethod || 'standard'}
+                              value={draftUser.asrJuristicMethod || 'standard'}
                               onChange={(e) => {
-                                if (onUpdateUser) {
-                                  onUpdateUser((prev) => ({
-                                    ...prev,
-                                    asrJuristicMethod: e.target.value as 'standard' | 'hanafi',
-                                  }));
-                                }
+                                const val = e.target.value as 'standard' | 'hanafi';
+                                setDraftUser((prev) => ({
+                                  ...prev,
+                                  asrJuristicMethod: val,
+                                }));
                               }}
                               className="moazen-widget w-full p-2.5 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 focus:outline-none"
                             >
@@ -1804,17 +2144,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               حساب خطوط العرض العليا والمناطق القطبية:
                             </label>
                             <select
-                              value={user.highLatitudeRule || 'angle_based'}
+                              value={draftUser.highLatitudeRule || 'angle_based'}
                               onChange={(e) => {
                                 const rule = e.target.value as HighLatitudeRule;
-                                if (onUpdateUser) {
-                                  onUpdateUser((prev) => ({
-                                    ...prev,
-                                    highLatitudeRule: rule,
-                                  }));
-                                }
-                                window.dispatchEvent(new CustomEvent('prayerTimesUpdated'));
-                                showToast('✓ تم تحديث قاعدة خطوط العرض العليا وحساب المواقيت');
+                                setDraftUser((prev) => ({
+                                  ...prev,
+                                  highLatitudeRule: rule,
+                                }));
                               }}
                               className="moazen-widget w-full p-2.5 border border-gray-200 rounded-xl text-xs font-bold text-gray-800 focus:outline-none"
                             >
@@ -1826,7 +2162,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </select>
                             <p className="text-[10px] text-[#4B5B58] font-medium">
                               {HIGH_LATITUDE_RULES.find(
-                                (r) => r.id === (user.highLatitudeRule || 'angle_based')
+                                (r) => r.id === (draftUser.highLatitudeRule || 'angle_based')
                               )?.description}
                             </p>
                           </div>
@@ -2002,7 +2338,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="button"
                         onClick={() => {
                           if (onOpenPrayerSettings) {
-                            onOpenPrayerSettings('fajr');
+                            requestSettingsNavigation({
+                              type: 'open_prayer_settings',
+                              prayerKey: 'fajr',
+                            });
                           }
                         }}
                         className="w-full p-3.5 flex items-center justify-between text-right cursor-pointer hover:bg-gray-50/70 transition-colors"
@@ -2124,7 +2463,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             )
                               .slice(0, 120)
                               .map((city) => {
-                                const isActive = user.city?.id === city.id;
+                                const isActive = draftUser.city?.id === city.id;
                                 return (
                                   <button
                                     key={city.id}
@@ -2562,43 +2901,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </button>
                       {expandedGroup === 'azan_master' && (
                         <div className="p-3.5 bg-[#FAF4E4]/75 border-t border-[#D6C18D]/50 space-y-2">
-                          {onToggleAutoPlayAzan && (
-                            <div className="moazen-widget flex items-center justify-between p-2.5 rounded-xl border border-gray-200">
-                              <div>
-                                <h4 className="text-xs font-bold text-gray-900">
-                                  رفع الأذان كاملاً تلقائياً عند حلول وقت الصلاة
-                                </h4>
-                                <p className="text-[10px] text-gray-500">
-                                  تشغيل صوت الأذان كاملاً في موعده
-                                </p>
-                              </div>
-                              <input
-                                type="checkbox"
-                                checked={user.autoPlayAzan !== false}
-                                onChange={(e) => onToggleAutoPlayAzan(e.target.checked)}
-                                className="w-5 h-5 accent-[#104B40] rounded cursor-pointer"
-                              />
+                          <div className="moazen-widget flex items-center justify-between p-2.5 rounded-xl border border-gray-200">
+                            <div>
+                              <h4 className="text-xs font-bold text-gray-900">
+                                رفع الأذان كاملاً تلقائياً عند حلول وقت الصلاة
+                              </h4>
+                              <p className="text-[10px] text-gray-500">
+                                تشغيل صوت الأذان كاملاً في موعده
+                              </p>
                             </div>
-                          )}
+                            <input
+                              type="checkbox"
+                              checked={draftUser.autoPlayAzan !== false}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                handleUpdateAppSoundSection('regularAzan', { enabled: checked });
+                              }}
+                              className="w-5 h-5 accent-[#104B40] rounded cursor-pointer"
+                            />
+                          </div>
 
-                          {onToggleSoundEnabled && (
-                            <div className="moazen-widget flex items-center justify-between p-2.5 rounded-xl border border-gray-200">
-                              <div>
-                                <h4 className="text-xs font-bold text-gray-900">
-                                  تفعيل الأصوات العامة
-                                </h4>
-                                <p className="text-[10px] text-gray-500">
-                                  تفعيل كافة التنبيهات الصوتية
-                                </p>
-                              </div>
-                              <input
-                                type="checkbox"
-                                checked={user.soundEnabled}
-                                onChange={(e) => onToggleSoundEnabled(e.target.checked)}
-                                className="w-5 h-5 accent-[#104B40] rounded cursor-pointer"
-                              />
+                          <div className="moazen-widget flex items-center justify-between p-2.5 rounded-xl border border-gray-200">
+                            <div>
+                              <h4 className="text-xs font-bold text-gray-900">
+                                تفعيل الأصوات العامة
+                              </h4>
+                              <p className="text-[10px] text-gray-500">
+                                تفعيل كافة التنبيهات الصوتية
+                              </p>
                             </div>
-                          )}
+                            <input
+                              type="checkbox"
+                              checked={draftUser.soundEnabled !== false}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setDraftUser((prev) => ({ ...prev, soundEnabled: checked }));
+                              }}
+                              className="w-5 h-5 accent-[#104B40] rounded cursor-pointer"
+                            />
+                          </div>
                         </div>
                       )}
                     </div>
@@ -2631,7 +2972,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div className="grid grid-cols-1 gap-2">
                             {FAJR_AZAN_VOICES.map((fv) => {
                               const isSelected =
-                                (user.fajrAzanVoice || 'abdulbasit_fajr') === fv.id;
+                                (draftUser.fajrAzanVoice || 'abdulbasit_fajr') === fv.id;
                               return (
                                 <div
                                   key={fv.id}
@@ -2718,9 +3059,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             {AZAN_VOICES.filter((v) => !v.isFajrOnly).map((v) => (
                               <div
                                 key={v.id}
-                                onClick={() => onUpdateAzanVoice(v.id)}
+                                onClick={() =>
+                                  handleUpdateAppSoundSection('regularAzan', { trackId: v.id })
+                                }
                                 className={`p-2.5 rounded-xl border text-xs flex items-center justify-between cursor-pointer transition-all ${
-                                  user.azanVoice === v.id
+                                  draftUser.azanVoice === v.id
                                     ? 'bg-emerald-50 border-[#104B40] font-bold text-[#172A28]'
                                     : 'bg-white border-gray-200 hover:bg-gray-50 text-gray-800'
                                 }`}
@@ -2863,15 +3206,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {expandedGroup === 'azan_iqama_group' && (
                         <div className="p-3.5 bg-[#FAF4E4]/75 border-t border-[#D6C18D]/50 space-y-1.5">
                           {IQAMA_VOICES.map((iq) => {
-                            const isSelected = (user.iqamaVoice || 'iqama_1') === iq.id;
+                            const isSelected = (draftUser.iqamaVoice || 'iqama_1') === iq.id;
                             return (
                               <div
                                 key={iq.id}
-                                onClick={() => {
-                                  if (onUpdateIqamaVoice) onUpdateIqamaVoice(iq.id);
-                                  else if (onUpdateUser)
-                                    onUpdateUser((prev) => ({ ...prev, iqamaVoice: iq.id }));
-                                }}
+                                onClick={() =>
+                                  handleUpdateAppSoundSection('otherAlerts', { trackId: iq.id })
+                                }
                                 className={`p-2.5 rounded-xl border text-xs flex items-center justify-between cursor-pointer transition-all ${
                                   isSelected
                                     ? 'bg-emerald-50 border-[#104B40] font-bold text-[#172A28]'
@@ -3378,8 +3719,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 const previewWin = computeSalawatWindowForDate(
                                   new Date(),
                                   reminderSettings.salawat,
-                                  user.city,
-                                  user
+                                  draftUser.city,
+                                  draftUser
                                 );
                                 return (
                                   <div className="space-y-3">
@@ -3879,17 +4220,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     value={extSetup.qiyamReminderText || ''}
                                     onChange={(e) => {
                                       const val = e.target.value;
-                                      const updated = saveExtendedSetupSettings((prev) => ({
+                                      setExtSetup((prev) => ({
                                         ...prev,
                                         qiyamReminderText: val,
                                       }));
-                                      setExtSetup(updated);
                                     }}
-                                    onBlur={() =>
-                                      reminderScheduler.cancelAndRescheduleAll(
-                                        'qiyam_custom_text_updated'
-                                      )
-                                    }
                                     className="w-full rounded-xl border border-[#D6C18D] bg-white p-2 text-[11px] font-medium text-[#172A28] leading-relaxed focus:outline-none focus:ring-1 focus:ring-[#104B40]"
                                     placeholder="اكتب أو اختر نص تذكير قيام الليل..."
                                   />
@@ -4109,7 +4444,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   return (
                                     <div
                                       key={opt.id}
-                                      onClick={() => setPendingMusaharatiAudio(opt.id)}
+                                      onClick={() => {
+                                        setPendingMusaharatiAudio(opt.id);
+                                        setReminderSettings((prev) => ({
+                                          ...prev,
+                                          musaharati: { ...prev.musaharati, audioFile: opt.id },
+                                        }));
+                                      }}
                                       className={`p-3 rounded-xl border text-xs cursor-pointer transition-all space-y-2 ${
                                         isPendingSelected
                                           ? 'bg-emerald-50/85 border-[#104B40] ring-1 ring-[#104B40]'
@@ -4448,24 +4789,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="pt-2">
                   <button
                     type="button"
+                    disabled={isSavingSettings}
                     onClick={() => handleSaveCurrentSection(activeWidgetId)}
-                    className="moazen-widget w-full py-3.5 px-4 rounded-2xl text-[#104B40] font-black text-xs sm:text-sm shadow-md hover:shadow-lg transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 border border-[#D6C18D] hover:border-[#C5A059]"
+                    className="moazen-widget w-full py-3.5 px-4 rounded-2xl text-[#104B40] font-black text-xs sm:text-sm shadow-md hover:shadow-lg transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 border border-[#D6C18D] hover:border-[#C5A059] disabled:opacity-60"
                   >
                     <Save className="w-4 h-4 text-[#9A7732]" />
-                    <span>{t.saveChangesInSectionLabel(currentActiveWidget?.title || t.settingsTitle)}</span>
+                    <span>
+                      {isSavingSettings
+                        ? 'جاري الحفظ...'
+                        : t.saveChangesInSectionLabel(currentActiveWidget?.title || t.settingsTitle)}
+                    </span>
                   </button>
                 </div>
 
                 {/* Back to Overview button at bottom of subpage */}
                 <button
                   type="button"
-                  onClick={() => {
-                    soundService.stopAudio();
-                    setMusaharatiPreviewId(null);
-                    setMusaharatiPreviewState('idle');
-                    setActiveWidgetId(null);
-                    setExpandedGroup(null);
-                  }}
+                  onClick={() => requestSettingsNavigation({ type: 'subpage_back' })}
                   className="moazen-widget w-full py-3 text-[#104B40] rounded-2xl text-xs font-black flex items-center justify-center gap-2 cursor-pointer shadow-sm transition-all border border-[#D6C18D] hover:border-[#C5A059] active:scale-[0.98]"
                 >
                   {isRtl ? (
@@ -4585,8 +4925,96 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <PermissionsModal
         isOpen={permissionsModalOpen}
         onClose={() => setPermissionsModalOpen(false)}
-        onUpdateCity={onUpdateCity}
+        onUpdateCity={(city) => applyLocationToApp(city, 'الأذونات')}
       />
+
+      {/* Unsaved Changes Confirmation Dialog */}
+      {showUnsavedDialog && (
+        <div
+          className="fixed inset-0 z-[95] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => {
+            if (!isSavingSettings) {
+              setShowUnsavedDialog(false);
+              setPendingExitAction(null);
+            }
+          }}
+        >
+          <div
+            className="moazen-widget rounded-3xl max-w-sm w-full p-5 shadow-2xl border-2 border-[#C5A059] space-y-4 text-right"
+            dir="auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-[#9A7732] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-black font-cairo text-[#104B40]">
+                  You have unsaved changes
+                </h3>
+                <p className="text-xs text-[#4B5B58] leading-relaxed font-semibold">
+                  Would you like to save your changes before leaving this page?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isSavingSettings}
+                onClick={async () => {
+                  const target = pendingExitAction || { type: 'close' as const };
+                  const ok = await commitAllPendingSettings(activeWidgetId || 'general');
+                  setShowUnsavedDialog(false);
+                  if (ok) {
+                    setPendingExitAction(null);
+                    executeExitAction(target);
+                  } else {
+                    setPendingExitAction(null);
+                  }
+                }}
+                className="flex-1 bg-[#104B40] hover:bg-[#0B3D35] disabled:opacity-50 text-white font-black text-xs py-2.5 rounded-xl transition-colors cursor-pointer"
+              >
+                {isSavingSettings ? 'Saving...' : 'Save'}
+              </button>
+              <button
+                type="button"
+                disabled={isSavingSettings}
+                onClick={() => {
+                  const target = pendingExitAction || { type: 'close' as const };
+                  setDraftUser(baselineSnapshot.user);
+                  setReminderSettings(baselineSnapshot.reminders);
+                  setExtSetup(baselineSnapshot.extSetup);
+                  setSmartWidgetEnabled(baselineSnapshot.smartWidgetEnabled);
+                  setCurrentLang(baselineSnapshot.lang);
+                  setDstMode(baselineSnapshot.dstMode);
+                  setProfileNameInput(baselineSnapshot.profileName);
+                  setSalawatIntervalInput(baselineSnapshot.salawatIntervalInput);
+                  setPendingMusaharatiAudio(baselineSnapshot.musaharatiAudio);
+                  setManualLatInput(String(baselineSnapshot.user.city?.latitude ?? 30.0444));
+                  setManualLngInput(String(baselineSnapshot.user.city?.longitude ?? 31.2357));
+                  setManualCityNameInput(baselineSnapshot.user.city?.name || '');
+                  setSaveStatusBanner(null);
+                  setShowUnsavedDialog(false);
+                  setPendingExitAction(null);
+                  executeExitAction(target);
+                }}
+                className="flex-1 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-black text-xs py-2.5 rounded-xl transition-colors cursor-pointer"
+              >
+                Discard
+              </button>
+              <button
+                type="button"
+                disabled={isSavingSettings}
+                onClick={() => {
+                  setShowUnsavedDialog(false);
+                  setPendingExitAction(null);
+                }}
+                className="px-3 bg-[#FFFDF7] hover:bg-[#F5EFE0] disabled:opacity-50 text-[#4B5B58] font-bold text-xs py-2.5 rounded-xl border border-gray-300 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };

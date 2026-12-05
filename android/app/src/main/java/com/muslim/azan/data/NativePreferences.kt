@@ -175,7 +175,7 @@ class NativePreferences(context: Context) {
             if (o.has("city_name")) editor.putString("city_name", o.optString("city_name", "القاهرة"))
             if (o.has("city_timezone_id")) editor.putString("city_timezone_id", o.optString("city_timezone_id", "Africa/Cairo"))
             if (o.has("app_language")) editor.putString("app_language", o.optString("app_language", "ar"))
-            if (o.has("onboarding_completed")) editor.putBoolean("onboarding_completed", o.optBoolean("onboarding_completed", true))
+            if (o.has("onboarding_completed")) editor.putBoolean("onboarding_completed", o.optBoolean("onboarding_completed", false))
             val isManualInPayload = if (o.has("calc_method_manually_set")) {
                 o.optBoolean("calc_method_manually_set", false).also {
                     editor.putBoolean("calc_method_manually_set", it)

@@ -1,6 +1,8 @@
 package com.muslim.azan.service
 
+import android.media.AudioAttributes
 import android.media.AudioManager
+import androidx.core.app.NotificationCompat
 import com.muslim.azan.AzkarAudioService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -136,5 +138,42 @@ class AzanAudioPolicyAndAssetsTest {
         assertTrue(AzkarAudioService.shouldQueueWhenBlocked("eveningAzkar"))
         assertTrue(AzkarAudioService.shouldQueueWhenBlocked("salawat"))
         assertTrue(AzkarAudioService.shouldQueueWhenBlocked("prePrayerAlert"))
+    }
+
+    @Test
+    fun streamAndChannelRouting_usesAlarmStreamOnlyForPrayerAzanAndNotificationStreamForAllReminders() {
+        assertTrue(AzanAudioPolicy.shouldUseAlarmStream("prayer_azan"))
+        assertEquals(AudioAttributes.USAGE_ALARM, AzanAudioPolicy.audioUsageForSection("prayer_azan"))
+        assertEquals(AudioManager.STREAM_ALARM, AzanAudioPolicy.legacyStreamTypeForSection("prayer_azan"))
+        assertEquals(NotificationCompat.CATEGORY_ALARM, AzanAudioPolicy.notificationCategoryForSection("prayer_azan"))
+        assertEquals(AzanAudioPolicy.CHANNEL_AZAN_PLAYBACK, AzanAudioPolicy.playbackChannelIdForSection("prayer_azan"))
+        assertEquals(AzanAudioPolicy.CHANNEL_AZAN_ALERT, AzanAudioPolicy.alertChannelIdForSection("prayer_azan"))
+        assertEquals(AzanAudioPolicy.CHANNEL_AZAN_FALLBACK, AzanAudioPolicy.fallbackChannelIdForSection("prayer_azan"))
+
+        val ordinaryReminderSections = listOf(
+            "salawat",
+            "morningAzkar",
+            "eveningAzkar",
+            "prePrayerAlert",
+            "iqama",
+            "duha_prayer",
+            "musaharati",
+            "iftar",
+            "qiyamCustom",
+            "qiyamFirstThird",
+            "qiyamLastThird",
+            "dua_after",
+            "custom_reminder",
+            "did_you_pray"
+        )
+        ordinaryReminderSections.forEach { section ->
+            assertFalse("Section $section must NOT use alarm stream", AzanAudioPolicy.shouldUseAlarmStream(section))
+            assertEquals(AudioAttributes.USAGE_NOTIFICATION, AzanAudioPolicy.audioUsageForSection(section))
+            assertEquals(AudioManager.STREAM_NOTIFICATION, AzanAudioPolicy.legacyStreamTypeForSection(section))
+            assertEquals(NotificationCompat.CATEGORY_REMINDER, AzanAudioPolicy.notificationCategoryForSection(section))
+            assertEquals(AzanAudioPolicy.CHANNEL_NOTIF_PLAYBACK, AzanAudioPolicy.playbackChannelIdForSection(section))
+            assertEquals(AzanAudioPolicy.CHANNEL_NOTIF_ALERT, AzanAudioPolicy.alertChannelIdForSection(section))
+            assertEquals(AzanAudioPolicy.CHANNEL_NOTIF_FALLBACK, AzanAudioPolicy.fallbackChannelIdForSection(section))
+        }
     }
 }

@@ -91,6 +91,7 @@ import {
   ManagedPermissionKey,
 } from './utils/androidPermissionsManager';
 import { getQiyamPresetById } from './utils/qiyamReminders';
+import { resolveInitialOnboardingCompleted } from './utils/onboardingState';
 
 const DEFAULT_PROFILE: UserProfile = {
   name: 'أحمد محمد',
@@ -167,6 +168,7 @@ const DEFAULT_PROFILE: UserProfile = {
     maghrib: false,
     isha: false,
   },
+  onboardingCompleted: false,
 };
 
 export default function App() {
@@ -183,10 +185,38 @@ export default function App() {
           Number.isFinite((c as CityLocation).longitude)
       );
 
+    let rawSavedProfile: string | null = null;
     try {
-      const saved = localStorage.getItem('azan_user_profile');
-      if (saved) {
-        const parsed = JSON.parse(saved);
+      rawSavedProfile = localStorage.getItem('azan_user_profile');
+    } catch {
+      rawSavedProfile = null;
+    }
+
+    let nativeOnboardingCompleted = false;
+    try {
+      const winBridge = window as unknown as {
+        AndroidBridge?: { getOnboardingCompleted?: () => boolean };
+        AndroidPrayerBridge?: { getOnboardingCompleted?: () => boolean };
+      };
+      const bridge = winBridge.AndroidBridge || winBridge.AndroidPrayerBridge;
+      if (typeof bridge?.getOnboardingCompleted === 'function') {
+        nativeOnboardingCompleted = Boolean(bridge.getOnboardingCompleted());
+      }
+    } catch {
+      nativeOnboardingCompleted = false;
+    }
+
+    const resolvedOnboardingCompleted = resolveInitialOnboardingCompleted({
+      rawProfileJson: rawSavedProfile,
+      remindersCompleted: Boolean(reminderScheduler.getSettings().hasCompletedFirstTimeSetup),
+      permissionsSeen: hasSeenFirstRunPermissions(),
+      hasConfirmedLocation: hasUserConfirmedLocation(),
+      nativeOnboardingCompleted,
+    });
+
+    try {
+      if (rawSavedProfile) {
+        const parsed = JSON.parse(rawSavedProfile);
         if (parsed && typeof parsed === 'object') {
           const resolvedCity = isValidCity(savedCity)
             ? savedCity
@@ -200,6 +230,7 @@ export default function App() {
           return {
             ...DEFAULT_PROFILE,
             ...parsed,
+            onboardingCompleted: resolvedOnboardingCompleted,
             city: resolvedCity,
             calculationMethod: resolvedCalcMethod,
             manualPrayerAdjustments: {
@@ -231,13 +262,14 @@ export default function App() {
     return isValidCity(savedCity)
       ? {
           ...DEFAULT_PROFILE,
+          onboardingCompleted: resolvedOnboardingCompleted,
           city: savedCity,
           calculationMethod: resolveRecommendedMethodForCity(
             savedCity,
             DEFAULT_PROFILE.calculationMethod
           ),
         }
-      : DEFAULT_PROFILE;
+      : { ...DEFAULT_PROFILE, onboardingCompleted: resolvedOnboardingCompleted };
   });
 
   const [activeTab, setActiveTab] = useState<TabKey>('home');
@@ -245,7 +277,7 @@ export default function App() {
   // Modal open states
   const [quranOpen, setQuranOpen] = useState(false);
   const [quranInitialPage, setQuranInitialPage] = useState<number>(1);
-  const [quranInitialTab, setQuranInitialTab] = useState<'surah' | 'sheikh'>('surah');
+  const [quranInitialTab, setQuranInitialTab] = useState<'hub' | 'surah' | 'juz' | 'bookmarks' | 'tafseer' | 'search' | 'sheikh'>('hub');
   const [azkarOpen, setAzkarOpen] = useState(false);
   const [prayerOpen, setPrayerOpen] = useState(false);
   const [qiblaOpen, setQiblaOpen] = useState(false);
@@ -272,7 +304,9 @@ export default function App() {
   const [focusedPermissionKey, setFocusedPermissionKey] = useState<ManagedPermissionKey | null>(null);
   const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
   const [showSplashIntro, setShowSplashIntro] = useState<boolean>(true);
-  const [firstTimeSetupOpen, setFirstTimeSetupOpen] = useState<boolean>(false);
+  const [firstTimeSetupOpen, setFirstTimeSetupOpen] = useState<boolean>(
+    () => !Boolean(user.onboardingCompleted)
+  );
 
   useEffect(() => {
     const prefersReduced =
@@ -282,9 +316,9 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Request GPS location permission on first use (never overwrites saved location or manually chosen calc method)
+  // Request GPS location permission on first use after initial onboarding completes (never overwrites saved location or manually chosen calc method)
   useEffect(() => {
-    if (!hasPromptedFirstGps() && !hasUserConfirmedLocation()) {
+    if (user.onboardingCompleted && !hasPromptedFirstGps() && !hasUserConfirmedLocation()) {
       detectSmartGpsLocation(
         (detectedCity) => {
           setUser((prev) => ({
@@ -300,7 +334,7 @@ export default function App() {
         }
       );
     }
-  }, []);
+  }, [user.onboardingCompleted]);
 
   // Keep reminderScheduler synchronized with user's active city, method, Asr, offsets, DST and cancel-reschedule immediately
   useEffect(() => {
@@ -977,6 +1011,7 @@ export default function App() {
         break;
       case 'quran':
         setQuranInitialPage(lastReadPageRef.current || 1);
+        setQuranInitialTab('hub');
         setQuranOpen(true);
         break;
       case 'dua':
@@ -1108,7 +1143,9 @@ export default function App() {
       return;
     }
     if (firstTimeSetupOpen) {
-      setFirstTimeSetupOpen(false);
+      if (user.onboardingCompleted) {
+        setFirstTimeSetupOpen(false);
+      }
       return;
     }
     if (notificationsOpen) {
@@ -1129,6 +1166,7 @@ export default function App() {
     activeTab,
     firstRunPermissionsOpen,
     firstTimeSetupOpen,
+    user.onboardingCompleted,
     notificationsOpen,
     hasAnyModalOpen,
   ]);
@@ -1167,6 +1205,7 @@ export default function App() {
       setActiveTab(tab);
       if (tab === 'quran') {
         setQuranInitialPage(lastReadPageRef.current || 1);
+        setQuranInitialTab('hub');
         setQuranOpen(true);
       } else if (tab === 'prayer') {
         const u = userRef.current;
@@ -1403,7 +1442,7 @@ export default function App() {
                   user={user}
                   language={user.language}
                   onOpenQuranReader={(surah, ayah, page) => {
-                    setQuranInitialTab('surah');
+                    setQuranInitialTab('hub');
                     handleOpenReaderAt(surah, ayah, page);
                   }}
                   onOpenSheikhTutor={() => {
@@ -1449,7 +1488,7 @@ export default function App() {
           isOpen={quranOpen}
           onClose={() => {
             setQuranOpen(false);
-            setQuranInitialTab('surah');
+            setQuranInitialTab('hub');
             if (activeTab === 'quran') setActiveTab('home');
           }}
           initialPage={quranInitialPage}
@@ -1623,6 +1662,17 @@ export default function App() {
             resetFirstRunPermissionsState();
             resetAllFirstTimeOnboardingFlags();
             reminderScheduler.setCompletedFirstTimeSetup(false);
+            setUser((prev) => ({ ...prev, onboardingCompleted: false }));
+            try {
+              const winBridge = window as unknown as {
+                AndroidBridge?: { syncAzanDisplayConfig?: (json: string) => void };
+                AndroidPrayerBridge?: { syncAzanDisplayConfig?: (json: string) => void };
+              };
+              const bridge = winBridge.AndroidBridge || winBridge.AndroidPrayerBridge;
+              bridge?.syncAzanDisplayConfig?.(JSON.stringify({ onboardingCompleted: false }));
+            } catch {
+              // ignore
+            }
             setSettingsOpen(false);
             setActiveTab('home');
             setFirstRunPermissionsOpen(false);
@@ -1756,6 +1806,17 @@ export default function App() {
           onComplete={() => {
             markFirstRunPermissionsSeen();
             reminderScheduler.setCompletedFirstTimeSetup(true);
+            setUser((prev) => ({ ...prev, onboardingCompleted: true }));
+            try {
+              const winBridge = window as unknown as {
+                AndroidBridge?: { syncAzanDisplayConfig?: (json: string) => void };
+                AndroidPrayerBridge?: { syncAzanDisplayConfig?: (json: string) => void };
+              };
+              const bridge = winBridge.AndroidBridge || winBridge.AndroidPrayerBridge;
+              bridge?.syncAzanDisplayConfig?.(JSON.stringify({ onboardingCompleted: true }));
+            } catch {
+              // ignore
+            }
             setFirstTimeSetupOpen(false);
           }}
           user={user}
@@ -1875,6 +1936,7 @@ export default function App() {
         }}
         onOpenQuran={() => {
           setQuranInitialPage(user.lastReadPage || 1);
+          setQuranInitialTab('hub');
           setQuranOpen(true);
         }}
         onOpenQibla={() => {

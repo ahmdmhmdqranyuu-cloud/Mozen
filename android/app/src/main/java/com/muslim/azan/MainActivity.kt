@@ -10,12 +10,15 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
+import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -32,6 +35,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -42,7 +46,10 @@ import com.muslim.azan.data.SystemPermissionHelper
 import com.muslim.azan.service.VolumeKeyStopPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : ComponentActivity() {
 
@@ -58,6 +65,7 @@ class MainActivity : ComponentActivity() {
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
     private var pendingAudioPermissionRequest: PermissionRequest? = null
+    private var pendingFileChooserCallback: ValueCallback<Array<Uri>>? = null
 
     private val locationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -100,6 +108,66 @@ class MainActivity : ComponentActivity() {
             }
         }
         notifyPermissionsResumedToWeb()
+    }
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = pendingFileChooserCallback
+        pendingFileChooserCallback = null
+        if (callback == null) return@registerForActivityResult
+
+        if (result.resultCode != RESULT_OK || result.data == null) {
+            callback.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+
+        val data = result.data
+        val sourceUris = mutableListOf<Uri>()
+        data?.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { sourceUris.add(it) }
+            }
+        }
+        if (sourceUris.isEmpty()) {
+            data?.data?.let { sourceUris.add(it) }
+        }
+
+        if (sourceUris.isEmpty()) {
+            callback.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+
+        val takeFlags = (data?.flags ?: 0) and Intent.FLAG_GRANT_READ_URI_PERMISSION
+        lifecycleScope.launch(Dispatchers.IO) {
+            val resolvedUris = mutableListOf<Uri>()
+            for (uri in sourceUris) {
+                try {
+                    if (takeFlags != 0) {
+                        try {
+                            contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        } catch (_: SecurityException) {
+                            // Some providers grant transient read access only; immediate cache copy handles both safely.
+                        }
+                    }
+                    val cached = copyDocumentUriToCacheProvider(uri)
+                    if (cached != null) {
+                        resolvedUris.add(cached)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            withContext(Dispatchers.Main) {
+                if (resolvedUris.isNotEmpty()) {
+                    callback.onReceiveValue(resolvedUris.toTypedArray())
+                } else {
+                    callback.onReceiveValue(null)
+                }
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -220,6 +288,58 @@ class MainActivity : ComponentActivity() {
                         request.deny()
                     }
                 }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    if (filePathCallback == null) return false
+                    val url = webView?.url.orEmpty()
+                    if (url.isNotEmpty() && !url.startsWith(WebViewAssetHandler.ASSET_ORIGIN)) {
+                        filePathCallback.onReceiveValue(null)
+                        return false
+                    }
+
+                    pendingFileChooserCallback?.onReceiveValue(null)
+                    pendingFileChooserCallback = filePathCallback
+
+                    val mimeList = buildAcceptedMimeTypes(fileChooserParams?.acceptTypes)
+                    val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_MIME_TYPES, mimeList)
+                        addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                        )
+                        if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }
+                    }
+
+                    return try {
+                        fileChooserLauncher.launch(openDocIntent)
+                        true
+                    } catch (_: Exception) {
+                        try {
+                            val fallbackIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                                putExtra(Intent.EXTRA_MIME_TYPES, mimeList)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            fileChooserLauncher.launch(
+                                Intent.createChooser(fallbackIntent, "اختيار ملف")
+                            )
+                            true
+                        } catch (_: Exception) {
+                            pendingFileChooserCallback?.onReceiveValue(null)
+                            pendingFileChooserCallback = null
+                            false
+                        }
+                    }
+                }
             }
         }
 
@@ -278,7 +398,7 @@ class MainActivity : ComponentActivity() {
         settings.databaseEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.allowFileAccess = false
-        settings.allowContentAccess = false
+        settings.allowContentAccess = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.textZoom = 100
         settings.useWideViewPort = true
@@ -494,11 +614,126 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pendingFileChooserCallback?.onReceiveValue(null)
+        pendingFileChooserCallback = null
         if (::webView.isInitialized) {
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.destroy()
         }
         super.onDestroy()
+    }
+
+    private fun buildAcceptedMimeTypes(acceptTypes: Array<String>?): Array<String> {
+        val defaultMimes = linkedSetOf(
+            "application/pdf",
+            "text/plain",
+            "image/*",
+            "audio/*"
+        )
+        if (acceptTypes.isNullOrEmpty()) {
+            return defaultMimes.toTypedArray()
+        }
+        val parsed = linkedSetOf<String>()
+        for (raw in acceptTypes) {
+            raw.split(",").forEach { token ->
+                val clean = token.trim().lowercase()
+                when {
+                    clean.isEmpty() -> Unit
+                    clean.contains("/") -> parsed.add(clean)
+                    clean.startsWith(".") -> {
+                        val ext = clean.removePrefix(".")
+                        val mapped = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                        if (!mapped.isNullOrBlank()) {
+                            parsed.add(mapped)
+                        } else if (ext == "txt") {
+                            parsed.add("text/plain")
+                        } else if (ext == "pdf") {
+                            parsed.add("application/pdf")
+                        }
+                    }
+                }
+            }
+        }
+        if (parsed.isEmpty()) {
+            return defaultMimes.toTypedArray()
+        }
+        parsed.addAll(defaultMimes)
+        return parsed.toTypedArray()
+    }
+
+    private fun copyDocumentUriToCacheProvider(uri: Uri): Uri? {
+        val maxBytes = 20L * 1024L * 1024L
+        var displayName = "upload_${System.currentTimeMillis()}"
+        var declaredSize = -1L
+
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0) {
+                    val fetchedName = cursor.getString(nameIdx)
+                    if (!fetchedName.isNullOrBlank()) {
+                        displayName = fetchedName
+                    }
+                }
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    declaredSize = cursor.getLong(sizeIdx)
+                }
+            }
+        }
+
+        if (declaredSize > maxBytes) {
+            return null
+        }
+
+        val mime = contentResolver.getType(uri).orEmpty()
+        val extFromMime = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+        val sanitizedBase = displayName
+            .replace(Regex("[^a-zA-Z0-9\\u0600-\\u06FF._-]"), "_")
+            .take(80)
+            .ifBlank { "document_${System.currentTimeMillis()}" }
+        val finalName = if (!sanitizedBase.contains(".") && !extFromMime.isNullOrBlank()) {
+            "$sanitizedBase.$extFromMime"
+        } else {
+            sanitizedBase
+        }
+
+        val uploadDir = File(cacheDir, "sheikh_uploads")
+        if (!uploadDir.exists()) uploadDir.mkdirs()
+
+        // Clean stale cached upload files older than 2 hours
+        val cutoff = System.currentTimeMillis() - 2L * 3600_000L
+        uploadDir.listFiles()?.forEach { old ->
+            if (old.lastModified() < cutoff) {
+                old.delete()
+            }
+        }
+
+        val outFile = File(uploadDir, "${System.currentTimeMillis()}_$finalName")
+        contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(outFile).use { output ->
+                val buffer = ByteArray(16 * 1024)
+                var totalRead = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    totalRead += read
+                    if (totalRead > maxBytes) {
+                        outFile.delete()
+                        return null
+                    }
+                    output.write(buffer, 0, read)
+                }
+                output.flush()
+            }
+        } ?: return null
+
+        if (outFile.length() <= 0L) {
+            outFile.delete()
+            return null
+        }
+
+        return FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

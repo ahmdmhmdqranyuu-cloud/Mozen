@@ -32,6 +32,18 @@ class FifoAudioQueue<T>(private val maxCapacity: Int = 20) {
 
     fun size(): Int = synchronized(lock) { deque.size }
 
+    fun removeWhere(predicate: (T) -> Boolean): Int = synchronized(lock) {
+        var removed = 0
+        val iter = deque.iterator()
+        while (iter.hasNext()) {
+            if (predicate(iter.next().payload)) {
+                iter.remove()
+                removed++
+            }
+        }
+        removed
+    }
+
     fun clear() = synchronized(lock) {
         deque.clear()
     }

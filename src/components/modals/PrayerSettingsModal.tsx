@@ -44,7 +44,7 @@ interface PrayerSettingsModalProps {
     drafts: Partial<Record<PrayerKey, PrayerConfig>>,
     mode: PrayerSettingsCommitMode,
     activePrayerKey: PrayerKey
-  ) => void;
+  ) => void | Promise<void>;
   /** Optional legacy callbacks retained for backwards compatibility */
   onSaveConfig?: (config: PrayerConfig) => void;
   onApplyToAllPrayers?: (config: PrayerConfig) => void;
@@ -150,17 +150,30 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveErrorMsg, setSaveErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  const wasOpenRef = React.useRef(false);
+  const userRef = React.useRef(user);
+  userRef.current = user;
+
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
+      wasOpenRef.current = true;
       const targetKey = resolveObligatoryKey(initialPrayerKey);
-      const freshMap = buildPrayerConfigDraftsMap(user, OBLIGATORY_PRAYER_KEYS);
+      const freshMap = buildPrayerConfigDraftsMap(userRef.current, OBLIGATORY_PRAYER_KEYS);
       setSelectedPrayer(targetKey);
       setBaselines(freshMap);
       setDrafts(freshMap);
       setShowSaveConfirm(false);
       setShowDiscardConfirm(false);
+      setSaveErrorMsg(null);
+      setIsSaving(false);
+    } else if (!isOpen) {
+      wasOpenRef.current = false;
+      soundService.stopAudio();
+      setPreviewKey(null);
     }
     return () => {
       soundService.stopAudio();
@@ -189,10 +202,10 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
     const onBack = (e: Event) => {
       if (showSaveConfirm) {
         e.preventDefault();
-        setShowSaveConfirm(false);
+        if (!isSaving) setShowSaveConfirm(false);
       } else if (showDiscardConfirm) {
         e.preventDefault();
-        setShowDiscardConfirm(false);
+        if (!isSaving) setShowDiscardConfirm(false);
       } else if (hasUnsavedChanges) {
         e.preventDefault();
         setShowDiscardConfirm(true);
@@ -200,7 +213,7 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
     };
     window.addEventListener('moazenBackRequested', onBack);
     return () => window.removeEventListener('moazenBackRequested', onBack);
-  }, [isOpen, showSaveConfirm, showDiscardConfirm, hasUnsavedChanges]);
+  }, [isOpen, showSaveConfirm, showDiscardConfirm, hasUnsavedChanges, isSaving]);
 
   const activeConfig = drafts[selectedPrayer] || baselines[selectedPrayer];
 
@@ -304,48 +317,99 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
     }
   };
 
-  const handleCommit = (mode: PrayerSettingsCommitMode) => {
+  const validateDrafts = (): string | null => {
+    for (const k of OBLIGATORY_PRAYER_KEYS) {
+      const cfg = drafts[k];
+      if (!cfg) continue;
+      if (!Number.isFinite(cfg.offsetMinutes) || cfg.offsetMinutes < -60 || cfg.offsetMinutes > 60) {
+        return 'قيمة تعديل وقت الصلاة يجب أن تكون بين -60 و +60 دقيقة.';
+      }
+      if (!Number.isFinite(cfg.volumePercent) || cfg.volumePercent < 0 || cfg.volumePercent > 100) {
+        return 'نسبة مستوى الصوت يجب أن تكون بين 0% و 100%.';
+      }
+      const iqamaMinutes = cfg.iqamaMinutes ?? 15;
+      if (
+        cfg.iqamaEnabled !== false &&
+        (!Number.isFinite(iqamaMinutes) || iqamaMinutes < 1 || iqamaMinutes > 60)
+      ) {
+        return 'مدة الإقامة يجب أن تكون بين 1 و 60 دقيقة.';
+      }
+    }
+    return null;
+  };
+
+  const handleCommit = async (
+    mode: PrayerSettingsCommitMode,
+    options?: { closeAfterSuccess?: boolean }
+  ): Promise<boolean> => {
     soundService.stopAudio();
     setPreviewKey(null);
-    onCommitDrafts(baselines, drafts, mode, selectedPrayer);
-    setShowSaveConfirm(false);
+    setSaveErrorMsg(null);
 
-    // Sync local baselines cleanly so dirty dots clear immediately after saving
-    if (mode === 'all_modified_only') {
-      const modifiedPatch: Partial<PrayerConfig> = {};
-      const orderedKeys = [
-        ...OBLIGATORY_PRAYER_KEYS.filter((k) => k !== selectedPrayer),
-        selectedPrayer,
-      ];
-      orderedKeys.forEach((k) => {
-        const changed = computeModifiedPrayerFields(baselines[k], drafts[k]);
-        changed.forEach((field) => {
-          (modifiedPatch as Record<string, unknown>)[field] = drafts[k][field];
+    const validationError = validateDrafts();
+    if (validationError) {
+      setSaveErrorMsg(validationError);
+      setShowSaveConfirm(false);
+      setShowDiscardConfirm(false);
+      return false;
+    }
+
+    setIsSaving(true);
+    try {
+      await Promise.resolve(onCommitDrafts(baselines, drafts, mode, selectedPrayer));
+      setShowSaveConfirm(false);
+      setShowDiscardConfirm(false);
+
+      // Sync local baselines cleanly so dirty dots clear immediately after saving
+      if (mode === 'all_modified_only') {
+        const modifiedPatch: Partial<PrayerConfig> = {};
+        const orderedKeys = [
+          ...OBLIGATORY_PRAYER_KEYS.filter((k) => k !== selectedPrayer),
+          selectedPrayer,
+        ];
+        orderedKeys.forEach((k) => {
+          const changed = computeModifiedPrayerFields(baselines[k], drafts[k]);
+          changed.forEach((field) => {
+            (modifiedPatch as Record<string, unknown>)[field] = drafts[k][field];
+          });
         });
-      });
-      const committedMap = { ...baselines };
-      OBLIGATORY_PRAYER_KEYS.forEach((k) => {
-        committedMap[k] = {
-          ...baselines[k],
-          ...modifiedPatch,
-          prayerKey: k,
-          arabicName: PRAYER_ARABIC_NAMES[k],
-        };
-      });
-      setBaselines(committedMap);
-      setDrafts(committedMap);
-      showToast('✓ تم حفظ التغييرات وتطبيق الإعدادات المعدلة على الصلوات الخمس');
-    } else {
-      const committedMap = { ...baselines };
-      OBLIGATORY_PRAYER_KEYS.forEach((k) => {
-        const changed = computeModifiedPrayerFields(baselines[k], drafts[k]);
-        if (changed.length > 0 || k === selectedPrayer) {
-          committedMap[k] = { ...drafts[k] };
-        }
-      });
-      setBaselines(committedMap);
-      setDrafts(committedMap);
-      showToast(`✓ تم حفظ التغييرات لصلاة ${PRAYER_ARABIC_NAMES[selectedPrayer]} بنجاح`);
+        const committedMap = { ...baselines };
+        OBLIGATORY_PRAYER_KEYS.forEach((k) => {
+          committedMap[k] = {
+            ...baselines[k],
+            ...modifiedPatch,
+            prayerKey: k,
+            arabicName: PRAYER_ARABIC_NAMES[k],
+          };
+        });
+        setBaselines(committedMap);
+        setDrafts(committedMap);
+        showToast('✓ تم حفظ التغييرات وتطبيق الإعدادات المعدلة على الصلوات الخمس');
+      } else {
+        const committedMap = { ...baselines };
+        OBLIGATORY_PRAYER_KEYS.forEach((k) => {
+          const changed = computeModifiedPrayerFields(baselines[k], drafts[k]);
+          if (changed.length > 0 || k === selectedPrayer) {
+            committedMap[k] = { ...drafts[k] };
+          }
+        });
+        setBaselines(committedMap);
+        setDrafts(committedMap);
+        showToast(`✓ تم حفظ التغييرات لصلاة ${PRAYER_ARABIC_NAMES[selectedPrayer]} بنجاح`);
+      }
+
+      if (options?.closeAfterSuccess) {
+        onClose();
+      }
+      return true;
+    } catch (err) {
+      console.error('Failed to commit prayer settings:', err);
+      setSaveErrorMsg('تعذر حفظ التغييرات. يرجى التحقق وإعادة المحاولة.');
+      setShowSaveConfirm(false);
+      setShowDiscardConfirm(false);
+      return false;
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -464,11 +528,20 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
           </div>
         </header>
 
-        {/* Live Feedback Toast */}
+        {/* Live Feedback Toast & Save Error Banner */}
         {toastMsg && (
           <div className="mx-3 mt-2 rounded-xl bg-[#104B40] text-[#FCEBBE] border border-[#C5A059] text-xs font-bold py-2 px-3 text-center shadow-md shrink-0 flex items-center justify-center gap-1.5">
             <Check className="w-3.5 h-3.5 text-[#E8C568]" />
             <span>{toastMsg}</span>
+          </div>
+        )}
+        {saveErrorMsg && (
+          <div
+            role="alert"
+            className="mx-3 mt-2 rounded-xl bg-rose-50 text-rose-800 border border-rose-300 text-xs font-bold py-2 px-3 text-center shadow-md shrink-0 flex items-center justify-center gap-1.5"
+          >
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{saveErrorMsg}</span>
           </div>
         )}
 
@@ -1114,22 +1187,25 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
               <div className="grid grid-cols-3 gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => handleCommit('all_modified_only')}
-                  className="bg-[#104B40] hover:bg-[#0B3D35] text-white font-black text-xs py-2.5 rounded-xl border border-[#C5A059]/70 transition-colors cursor-pointer"
+                  disabled={isSaving}
+                  onClick={() => void handleCommit('all_modified_only')}
+                  className="bg-[#104B40] hover:bg-[#0B3D35] disabled:opacity-50 text-white font-black text-xs py-2.5 rounded-xl border border-[#C5A059]/70 transition-colors cursor-pointer"
                 >
                   نعم
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleCommit('current_only')}
-                  className="bg-[#F2E6C7] hover:bg-[#E8D5A8] text-[#104B40] font-black text-xs py-2.5 rounded-xl border border-[#C5A059] transition-colors cursor-pointer"
+                  disabled={isSaving}
+                  onClick={() => void handleCommit('current_only')}
+                  className="bg-[#F2E6C7] hover:bg-[#E8D5A8] disabled:opacity-50 text-[#104B40] font-black text-xs py-2.5 rounded-xl border border-[#C5A059] transition-colors cursor-pointer"
                 >
                   لا
                 </button>
                 <button
                   type="button"
+                  disabled={isSaving}
                   onClick={() => setShowSaveConfirm(false)}
-                  className="bg-[#FFFDF7] hover:bg-[#F5EFE0] text-[#4B5B58] font-bold text-xs py-2.5 rounded-xl border border-gray-300 transition-colors cursor-pointer"
+                  className="bg-[#FFFDF7] hover:bg-[#F5EFE0] disabled:opacity-50 text-[#4B5B58] font-bold text-xs py-2.5 rounded-xl border border-gray-300 transition-colors cursor-pointer"
                 >
                   إلغاء
                 </button>
@@ -1138,38 +1214,59 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
           </div>
         )}
 
-        {/* Unsaved Drafts Discard Confirmation on Back */}
+        {/* Unsaved Changes Confirmation Dialog on Leaving / Hardware Back */}
         {showDiscardConfirm && (
-          <div className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-            <div className="moazen-widget rounded-3xl max-w-sm w-full p-5 shadow-2xl border-2 border-[#C5A059] space-y-4 text-right">
+          <div
+            className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+            onClick={() => {
+              if (!isSaving) setShowDiscardConfirm(false);
+            }}
+          >
+            <div
+              className="moazen-widget rounded-3xl max-w-sm w-full p-5 shadow-2xl border-2 border-[#C5A059] space-y-4 text-right"
+              dir="auto"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="w-5 h-5 text-[#9A7732] shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <h3 className="text-sm font-black font-cairo text-[#104B40]">
-                    تغييرات غير محفوظة
+                    You have unsaved changes
                   </h3>
-                  <p className="text-xs text-[#4B5B58] leading-relaxed">
-                    لديك تعديلات لم يتم حفظها بعد. هل تريد تجاهلها والرجوع أم متابعة التعديل؟
+                  <p className="text-xs text-[#4B5B58] leading-relaxed font-semibold">
+                    Would you like to save your changes before leaving this page?
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowDiscardConfirm(false);
-                    onClose();
-                  }}
-                  className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-black text-xs py-2.5 rounded-xl transition-colors cursor-pointer"
+                  disabled={isSaving}
+                  onClick={() => void handleCommit('current_only', { closeAfterSuccess: true })}
+                  className="flex-1 bg-[#104B40] hover:bg-[#0B3D35] disabled:opacity-50 text-white font-black text-xs py-2.5 rounded-xl transition-colors cursor-pointer"
                 >
-                  تجاهل والرجوع
+                  {isSaving ? 'Saving...' : 'Save'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowDiscardConfirm(false)}
-                  className="flex-1 bg-[#104B40] hover:bg-[#0B3D35] text-white font-black text-xs py-2.5 rounded-xl transition-colors cursor-pointer"
+                  disabled={isSaving}
+                  onClick={() => {
+                    setDrafts(baselines);
+                    setSaveErrorMsg(null);
+                    setShowDiscardConfirm(false);
+                    onClose();
+                  }}
+                  className="flex-1 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-black text-xs py-2.5 rounded-xl transition-colors cursor-pointer"
                 >
-                  البقاء والحفظ
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => setShowDiscardConfirm(false)}
+                  className="px-3 bg-[#FFFDF7] hover:bg-[#F5EFE0] disabled:opacity-50 text-[#4B5B58] font-bold text-xs py-2.5 rounded-xl border border-gray-300 transition-colors cursor-pointer"
+                >
+                  Cancel
                 </button>
               </div>
             </div>

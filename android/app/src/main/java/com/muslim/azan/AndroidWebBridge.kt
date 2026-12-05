@@ -47,6 +47,9 @@ class AndroidWebBridge(
     fun isNativeAndroid(): Boolean = true
 
     @JavascriptInterface
+    fun getOnboardingCompleted(): Boolean = prefs.onboardingCompleted
+
+    @JavascriptInterface
     fun requestLocationPermission() {
         activity.runOnUiThread {
             activity.requestLocationPermissionFromBridge()
@@ -193,7 +196,7 @@ class AndroidWebBridge(
                 prefs.language = o.optString("language", "ar")
             }
             if (o.has("onboardingCompleted")) {
-                prefs.onboardingCompleted = o.optBoolean("onboardingCompleted", true)
+                prefs.onboardingCompleted = o.optBoolean("onboardingCompleted", false)
             }
         } catch (_: Exception) {
         }
@@ -204,6 +207,19 @@ class AndroidWebBridge(
         try {
             val intent = Intent(appContext, AzkarAudioService::class.java).apply {
                 action = AzkarAudioService.ACTION_MUTE_AUDIO_ONLY
+            }
+            appContext.startService(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun stopSectionPlayback(section: String?) {
+        if (section.isNullOrBlank()) return
+        try {
+            val intent = Intent(appContext, AzkarAudioService::class.java).apply {
+                action = AzkarAudioService.ACTION_STOP_SECTION
+                putExtra("section", section)
             }
             appContext.startService(intent)
         } catch (_: Exception) {
@@ -351,14 +367,31 @@ class AndroidWebBridge(
     @JavascriptInterface
     fun requestAudioFocus(category: String?): Boolean {
         val am = audioManager ?: return true
-        val isAlarmCategory = category == "azan" || category == "alarm" || category == "prePrayer"
-        val usage = if (isAlarmCategory) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_MEDIA
-        val contentType = if (isAlarmCategory) AudioAttributes.CONTENT_TYPE_SONIFICATION else AudioAttributes.CONTENT_TYPE_SPEECH
+        val clean = category?.trim().orEmpty()
+        val isAlarmCategory = clean == "azan" || clean == "prayer_azan" || clean == "alarm"
+        val isNotificationCategory = clean == "prePrayer" || clean == "prePrayerAlert" ||
+            clean == "salawat" || clean == "azkar" || clean == "azkar_morning" ||
+            clean == "azkar_evening" || clean == "iqama" || clean == "musaharati" ||
+            clean == "iftar" || clean == "duha" || clean == "duha_prayer" ||
+            clean == "dua_after" || clean == "notification"
+
+        val usage = when {
+            isAlarmCategory -> AudioAttributes.USAGE_ALARM
+            isNotificationCategory -> AudioAttributes.USAGE_NOTIFICATION
+            else -> AudioAttributes.USAGE_MEDIA
+        }
+        val contentType = when {
+            isAlarmCategory || isNotificationCategory -> AudioAttributes.CONTENT_TYPE_SONIFICATION
+            else -> AudioAttributes.CONTENT_TYPE_SPEECH
+        }
+        val focusGain = when {
+            isAlarmCategory -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+            isNotificationCategory -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            else -> AudioManager.AUDIOFOCUS_GAIN
+        }
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val req = AudioFocusRequest.Builder(
-                if (isAlarmCategory) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT else AudioManager.AUDIOFOCUS_GAIN
-            )
+            val req = AudioFocusRequest.Builder(focusGain)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(usage)
@@ -372,12 +405,16 @@ class AndroidWebBridge(
             am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         } else {
             @Suppress("DEPRECATION")
-            val stream = if (isAlarmCategory) AudioManager.STREAM_ALARM else AudioManager.STREAM_MUSIC
+            val stream = when {
+                isAlarmCategory -> AudioManager.STREAM_ALARM
+                isNotificationCategory -> AudioManager.STREAM_NOTIFICATION
+                else -> AudioManager.STREAM_MUSIC
+            }
             @Suppress("DEPRECATION")
             am.requestAudioFocus(
                 webAudioFocusListener,
                 stream,
-                if (isAlarmCategory) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT else AudioManager.AUDIOFOCUS_GAIN
+                focusGain
             ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
     }

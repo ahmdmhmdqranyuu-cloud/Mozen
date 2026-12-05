@@ -28,10 +28,19 @@ public final class AlarmScheduleTracker {
     public static final String STAGE_ALARM_MANAGER_DISPATCHED = "ALARM_MANAGER_DISPATCHED";
     public static final String STAGE_RECEIVER_ARRIVED = "RECEIVER_ARRIVED";
     public static final String STAGE_SERVICE_STARTED = "SERVICE_STARTED";
+    public static final String STAGE_SERVICE_STOPPED = "SERVICE_STOPPED";
+    public static final String STAGE_NOTIFICATION_DELIVERED = "NOTIFICATION_DELIVERED";
+    public static final String STAGE_PLAYBACK_INIT = "PLAYBACK_INIT";
     public static final String STAGE_AUDIO_LOADED = "AUDIO_LOADED";
     public static final String STAGE_PLAYBACK_STARTED = "PLAYBACK_STARTED";
     public static final String STAGE_PLAYBACK_COMPLETED = "PLAYBACK_COMPLETED";
+    public static final String STAGE_RETRY_ATTEMPT = "RETRY_ATTEMPT";
+    public static final String STAGE_PERMISSION_FAILURE = "PERMISSION_FAILURE";
+    public static final String STAGE_REBOOT_RECOVERY = "REBOOT_RECOVERY";
     public static final String STAGE_FAILED = "STAGE_FAILED";
+
+    private static final java.util.concurrent.atomic.AtomicLong EVENT_SEQ =
+            new java.util.concurrent.atomic.AtomicLong(0L);
 
     public enum ScheduleMode {
         ALARM_CLOCK("ALARM_CLOCK", "منبه نظام دقيق (AlarmClock)"),
@@ -621,19 +630,47 @@ public final class AlarmScheduleTracker {
     ) {
         if (context == null || stage == null) return;
         try {
+            long effectiveTs = timestampMs > 0L ? timestampMs : System.currentTimeMillis();
+            String safeSection = section != null ? section : "";
+            String safePrayerKey = prayerKey != null ? prayerKey : "";
+            String safeDetail = detail != null ? detail : "";
+            String eventId = "evt_" + effectiveTs + "_" + EVENT_SEQ.incrementAndGet();
+            java.text.SimpleDateFormat isoFmt =
+                    new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US);
+            isoFmt.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            String isoTs = isoFmt.format(new java.util.Date(effectiveTs));
+
+            if ("salawat".equals(safeSection)
+                    || STAGE_REBOOT_RECOVERY.equals(stage)
+                    || STAGE_PERMISSION_FAILURE.equals(stage)
+                    || STAGE_RETRY_ATTEMPT.equals(stage)) {
+                android.util.Log.i(
+                        "SalawatDiag",
+                        "[SALAWAT_LOG] ts=" + isoTs
+                                + " epochMs=" + effectiveTs
+                                + " eventId=" + eventId
+                                + " stage=" + stage
+                                + " section=" + safeSection
+                                + " key=" + (safePrayerKey.isEmpty() ? "-" : safePrayerKey)
+                                + " detail=" + safeDetail
+                );
+            }
+
             SharedPreferences rt = context.getSharedPreferences(RUNTIME_STATE_PREFS, Context.MODE_PRIVATE);
             String raw = rt.getString(KEY_PIPELINE_LOG, null);
             JSONArray existing = (raw != null && !raw.trim().isEmpty()) ? new JSONArray(raw) : new JSONArray();
 
             JSONObject entry = new JSONObject();
+            entry.put("eventId", eventId);
+            entry.put("isoTimestamp", isoTs);
             entry.put("stage", stage);
-            entry.put("section", section != null ? section : "");
-            entry.put("prayerKey", prayerKey != null ? prayerKey : "");
-            entry.put("detail", detail != null ? detail : "");
-            entry.put("timestampMs", timestampMs > 0L ? timestampMs : System.currentTimeMillis());
+            entry.put("section", safeSection);
+            entry.put("prayerKey", safePrayerKey);
+            entry.put("detail", safeDetail);
+            entry.put("timestampMs", effectiveTs);
 
             JSONArray trimmed = new JSONArray();
-            int startIdx = Math.max(0, existing.length() - 59);
+            int startIdx = Math.max(0, existing.length() - 99);
             for (int i = startIdx; i < existing.length(); i++) {
                 trimmed.put(existing.get(i));
             }

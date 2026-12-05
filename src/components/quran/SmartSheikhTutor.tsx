@@ -43,6 +43,7 @@ import { AppLanguage, getTranslation } from '../../utils/i18n';
 import {
   AnalysisSpeedMode,
   NoiseGateLevel,
+  PreparedStudyUpload,
   QuranMicRecorder,
   RecordedAudioClip,
   RecitationEvaluationResult,
@@ -53,9 +54,10 @@ import {
   computeDashboardMetrics,
   fetchSheikhVoiceAudio,
   loadSheikhPersistentState,
-  prepareUploadedAudioFile,
+  prepareUploadedStudyFile,
   saveSheikhPersistentState,
   splitAyahIntoChunks,
+  submitDocumentForAnalysis,
   submitRecitationForAnalysis,
   triggerMistakeVibration,
 } from '../../utils/quranRecitationEngine';
@@ -164,14 +166,14 @@ function extractAyahTajweedRules(ayahText: string): TajweedRuleNote[] {
 }
 
 const UPLOAD_STATUS_LABELS: Record<UploadLifecycleStatus, string> = {
-  idle: 'جاهز للتسميع أو رفع ملف صوتي',
+  idle: 'جاهز للتسميع أو رفع ملف (PDF / نص / صورة / صوت)',
   requesting_permission: 'جاري طلب إذن الميكروفون...',
   recording: 'جاري التسجيل... رتّل بوضوح',
-  preparing: 'جاري فحص وتجهيز الملف الصوتي...',
-  uploading: 'جاري الإرسال إلى محرك التحليل...',
-  analyzing: 'جاري تحليل التلاوة ومطابقة الكلمات...',
-  completed: 'اكتمل التحليل ✓',
-  failed: 'تعذر التحليل — يمكنك إعادة المحاولة',
+  preparing: 'جاري قراءة وفحص الملف المختار...',
+  uploading: 'جاري رفع الملف إلى الشيخ الذكي...',
+  analyzing: 'جاري تحليل المحتوى ومطابقة الكلمات...',
+  completed: 'تم الرفع والتحليل بنجاح ✓',
+  failed: 'تعذر الرفع أو التحليل — يمكنك إعادة المحاولة',
 };
 
 export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
@@ -254,13 +256,16 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
   const [sheikhMessage, setSheikhMessage] = useState<string>('');
 
   const [uploadStatus, setUploadStatus] = useState<UploadLifecycleStatus>('idle');
+  const [uploadProgressPercent, setUploadProgressPercent] = useState<number>(0);
+  const [uploadSuccessMessage, setUploadSuccessMessage] = useState<string | null>(null);
   const [recordedPlaybackUrl, setRecordedPlaybackUrl] = useState<string | null>(null);
   const [isPlayingUserRecording, setIsPlayingUserRecording] = useState<boolean>(false);
   const [micLevel, setMicLevel] = useState<number>(0);
   const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastRetryPayload, setLastRetryPayload] = useState<{
-    clip: RecordedAudioClip;
+    clip?: RecordedAudioClip;
+    documentUpload?: PreparedStudyUpload;
     ayahNumber: number;
     pageNumber?: number;
     expectedText: string;
@@ -1086,6 +1091,81 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
     }
   }, [recordedPlaybackUrl, isPlayingUserRecording, stopAllAudio]);
 
+  const evaluateUploadedDocument = useCallback(
+    async (
+      upload: PreparedStudyUpload,
+      ayahNum: number,
+      expectedText: string,
+      pageNum?: number
+    ) => {
+      const evalUnitType: 'ayah' | 'page' = pageNum ? 'page' : 'ayah';
+      const evalMode: 'memorization_test' | 'talqeen' | 'recitation' =
+        activeTab === 'quiz'
+          ? 'memorization_test'
+          : activeTab === 'talqeen'
+          ? 'talqeen'
+          : 'recitation';
+
+      setUploadStatus('uploading');
+      setUploadProgressPercent(25);
+      setUploadSuccessMessage(null);
+      setErrorMessage(null);
+      setRecordedPlaybackUrl(upload.kind === 'audio' ? upload.previewDataUrl || null : null);
+
+      try {
+        setUploadStatus('analyzing');
+        setUploadProgressPercent(55);
+        const evalResult = await submitDocumentForAnalysis(
+          {
+            upload,
+            expectedText,
+            surahName:
+              evalUnitType === 'page'
+                ? `صفحة ${pageNum} (${pageMeta.surahName})`
+                : surahData?.name || `سورة ${selectedSurah}`,
+            surahNumber: evalUnitType === 'page' ? pageMeta.surahNumber : selectedSurah,
+            ayahNumber: ayahNum,
+            pageNumber: pageNum,
+            unitType: evalUnitType,
+            dialect,
+            mode: evalMode,
+            analysisSpeed,
+          },
+          (pct) => {
+            if (mountedRef.current) setUploadProgressPercent(pct);
+          }
+        );
+
+        if (!mountedRef.current) return;
+        setUploadProgressPercent(100);
+        setUploadStatus('completed');
+        setLastRetryPayload(null);
+        setEvaluationResult(evalResult);
+        setUploadSuccessMessage(
+          `تم رفع وتحليل الملف «${upload.fileName}» بنجاح (${Math.max(1, Math.round(upload.byteLength / 1024))} كيلوبايت).`
+        );
+
+        const msg =
+          evalResult.sheikhScript ||
+          evalResult.mistakeSummary ||
+          `تم استلام وقراءة الملف «${upload.fileName}» بنجاح.`;
+        speakSheikhGuidance(msg, false);
+      } catch (err: any) {
+        if (!mountedRef.current) return;
+        setUploadProgressPercent(0);
+        setUploadStatus('failed');
+        setErrorMessage(err?.message || 'تعذر رفع أو تحليل الملف المختار.');
+        setLastRetryPayload({
+          documentUpload: upload,
+          ayahNumber: ayahNum,
+          pageNumber: pageNum,
+          expectedText,
+        });
+      }
+    },
+    [activeTab, pageMeta, surahData, selectedSurah, dialect, analysisSpeed, speakSheikhGuidance]
+  );
+
   const handleFileUploadChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -1093,28 +1173,47 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
       if (!file) return;
 
       if (!targetRecitationText.trim()) {
-        setErrorMessage('انتظر تحميل النص القرآني قبل تحليل الملف الصوتي.');
+        setErrorMessage('انتظر تحميل النص القرآني قبل تحليل الملف المختار.');
         return;
       }
 
       stopAllAudio();
       setErrorMessage(null);
+      setUploadSuccessMessage(null);
       setEvaluationResult(null);
       setSelectedWordDetail(null);
       setQuickPopupWords(null);
       setLastRetryPayload(null);
       setUploadedFileName(file.name);
       setUploadStatus('preparing');
+      setUploadProgressPercent(12);
 
       try {
-        const prepared = await prepareUploadedAudioFile(file, { noiseGateLevel });
+        const prepared = await prepareUploadedStudyFile(file, { noiseGateLevel });
         if (!mountedRef.current) return;
-        if (!prepared.hasSpeechEnergy) {
-          setUploadStatus('failed');
-          setErrorMessage('الملف الصوتي صامت أو لا يحتوي على صوت واضح للتحليل.');
+
+        if (prepared.kind === 'audio' && prepared.audioClip) {
+          if (!prepared.audioClip.hasSpeechEnergy) {
+            setUploadStatus('failed');
+            setUploadProgressPercent(0);
+            setErrorMessage('الملف الصوتي صامت أو لا يحتوي على صوت واضح للتحليل.');
+            return;
+          }
+          setUploadProgressPercent(45);
+          await evaluateClip(
+            prepared.audioClip,
+            selectedAyah,
+            targetRecitationText,
+            unitType === 'page' ? selectedPage : undefined
+          );
+          if (mountedRef.current) {
+            setUploadProgressPercent(100);
+            setUploadSuccessMessage(`تم رفع وتحليل الملف الصوتي «${file.name}» بنجاح ✓`);
+          }
           return;
         }
-        await evaluateClip(
+
+        await evaluateUploadedDocument(
           prepared,
           selectedAyah,
           targetRecitationText,
@@ -1122,8 +1221,9 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
         );
       } catch (err: any) {
         if (!mountedRef.current) return;
+        setUploadProgressPercent(0);
         setUploadStatus('failed');
-        setErrorMessage(err?.message || 'تعذر قراءة أو رفع الملف الصوتي المختار.');
+        setErrorMessage(err?.message || 'تعذر قراءة أو رفع الملف المختار.');
       }
     },
     [
@@ -1131,6 +1231,7 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
       stopAllAudio,
       noiseGateLevel,
       evaluateClip,
+      evaluateUploadedDocument,
       selectedAyah,
       unitType,
       selectedPage,
@@ -1236,7 +1337,15 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
   }, [evaluateClip, selectedAyah, targetRecitationText, unitType, selectedPage]);
 
   const handleRetryLastUpload = useCallback(() => {
-    if (lastRetryPayload) {
+    if (!lastRetryPayload) return;
+    if (lastRetryPayload.documentUpload) {
+      evaluateUploadedDocument(
+        lastRetryPayload.documentUpload,
+        lastRetryPayload.ayahNumber,
+        lastRetryPayload.expectedText,
+        lastRetryPayload.pageNumber
+      );
+    } else if (lastRetryPayload.clip) {
       evaluateClip(
         lastRetryPayload.clip,
         lastRetryPayload.ayahNumber,
@@ -1244,7 +1353,7 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
         lastRetryPayload.pageNumber
       );
     }
-  }, [lastRetryPayload, evaluateClip]);
+  }, [lastRetryPayload, evaluateClip, evaluateUploadedDocument]);
 
   const buildSessionReport = useCallback((): SheikhSessionReport => {
     const total = correctWordsCount + errorWordsCount;
@@ -1338,7 +1447,7 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.aac,.flac,.3gp,.amr"
+        accept="application/pdf,.pdf,text/plain,.txt,image/*,.jpg,.jpeg,.png,.webp,.gif,audio/*,.mp3,.wav,.m4a,.ogg,.webm,.aac,.flac,.3gp,.amr"
         className="hidden"
         onChange={handleFileUploadChange}
       />
@@ -1879,9 +1988,9 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
         {/* Upload / Recording Status Bar */}
         {activeTab !== 'dashboard' &&
           activeTab !== 'settings' &&
-          (uploadStatus !== 'idle' || uploadedFileName) && (
+          (uploadStatus !== 'idle' || uploadedFileName || uploadSuccessMessage) && (
             <div
-              className={`rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2 text-xs font-bold ${
+              className={`rounded-2xl px-3.5 py-2.5 border space-y-2 text-xs font-bold ${
                 uploadStatus === 'recording'
                   ? 'bg-rose-50 border-rose-300 text-rose-800'
                   : uploadStatus === 'failed'
@@ -1893,53 +2002,71 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
                   : 'moazen-widget text-[#172A28]'
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
-                {uploadStatus === 'recording' ? (
-                  <Mic className="w-4 h-4 text-rose-600 shrink-0" />
-                ) : uploadStatus === 'completed' ? (
-                  <CircleCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                ) : uploadStatus === 'failed' ? (
-                  <CircleAlert className="w-4 h-4 text-amber-700 shrink-0" />
-                ) : isBusy ? (
-                  <RefreshCw className="w-4 h-4 text-sky-600 animate-spin shrink-0" />
-                ) : (
-                  <FileAudio className="w-4 h-4 text-[#104B40] shrink-0" />
-                )}
-                <span className="truncate">
-                  {uploadedFileName
-                    ? `${UPLOAD_STATUS_LABELS[uploadStatus]} (${uploadedFileName})`
-                    : UPLOAD_STATUS_LABELS[uploadStatus]}
-                </span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {uploadStatus === 'recording' ? (
+                    <Mic className="w-4 h-4 text-rose-600 shrink-0" />
+                  ) : uploadStatus === 'completed' ? (
+                    <CircleCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : uploadStatus === 'failed' ? (
+                    <CircleAlert className="w-4 h-4 text-amber-700 shrink-0" />
+                  ) : isBusy ? (
+                    <RefreshCw className="w-4 h-4 text-sky-600 animate-spin shrink-0" />
+                  ) : (
+                    <FileAudio className="w-4 h-4 text-[#104B40] shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {uploadSuccessMessage && uploadStatus === 'completed'
+                      ? uploadSuccessMessage
+                      : uploadedFileName
+                      ? `${UPLOAD_STATUS_LABELS[uploadStatus]} (${uploadedFileName})`
+                      : UPLOAD_STATUS_LABELS[uploadStatus]}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {isBusy && uploadProgressPercent > 0 && (
+                    <span className="text-[10px] font-mono tabular-nums text-sky-800">
+                      {uploadProgressPercent}%
+                    </span>
+                  )}
+                  {isRecording && (
+                    <>
+                      <div className="flex items-end gap-0.5 h-4">
+                        {[0.2, 0.45, 0.7, 0.9].map((threshold, idx) => (
+                          <span
+                            key={idx}
+                            className={`w-1 rounded-full transition-all ${
+                              micLevel >= threshold ? 'bg-rose-600 h-4' : 'bg-rose-200 h-1.5'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <span className="font-mono text-[11px] tabular-nums">{recordingSeconds}ث</span>
+                    </>
+                  )}
+
+                  {lastRetryPayload && uploadStatus === 'failed' && (
+                    <button
+                      type="button"
+                      onClick={handleRetryLastUpload}
+                      className="px-2.5 py-1 rounded-lg bg-[#104B40] text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>إعادة المحاولة</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                {isRecording && (
-                  <>
-                    <div className="flex items-end gap-0.5 h-4">
-                      {[0.2, 0.45, 0.7, 0.9].map((threshold, idx) => (
-                        <span
-                          key={idx}
-                          className={`w-1 rounded-full transition-all ${
-                            micLevel >= threshold ? 'bg-rose-600 h-4' : 'bg-rose-200 h-1.5'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <span className="font-mono text-[11px] tabular-nums">{recordingSeconds}ث</span>
-                  </>
-                )}
-
-                {lastRetryPayload && uploadStatus === 'failed' && (
-                  <button
-                    type="button"
-                    onClick={handleRetryLastUpload}
-                    className="px-2.5 py-1 rounded-lg bg-[#104B40] text-white text-[11px] font-black flex items-center gap-1 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>إعادة المحاولة</span>
-                  </button>
-                )}
-              </div>
+              {isBusy && (
+                <div className="w-full h-1.5 rounded-full bg-sky-200/70 overflow-hidden">
+                  <div
+                    className="h-full bg-[#104B40] transition-all duration-300"
+                    style={{ width: `${Math.max(12, Math.min(100, uploadProgressPercent || 35))}%` }}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -2442,10 +2569,10 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
                   disabled={isRecording || isBusy}
                   onClick={() => fileInputRef.current?.click()}
                   className="min-h-[48px] py-3 px-3 rounded-2xl flex items-center justify-center gap-2 font-black text-xs bg-white/85 hover:bg-white text-[#104B40] border border-[#104B40]/25 shadow-xs transition-transform active:scale-[0.98] cursor-pointer disabled:opacity-45"
-                  title="رفع ملف صوتي (MP3, WAV, M4A, OGG, AAC, WebM) لفحص التلاوة"
+                  title="رفع ملف (PDF أو TXT أو صورة أو تسجيل صوتي) لتحليله بالشيخ الذكي"
                 >
                   <Upload className="w-4 h-4 shrink-0 text-[#104B40]" />
-                  <span>رفع ملف صوتي</span>
+                  <span>رفع ملف للتحليل</span>
                 </button>
               </div>
             </div>

@@ -28,7 +28,7 @@ public class AlarmScheduler {
     private static final String ACTION = "com.muslim.azan.ACTION_TRIGGER_REMINDER";
     private static final String PREFS = "azan_reminders_prefs";
     private static final String SCHEDULE_KEY = "active_schedule_json";
-    private static final int MAX_CONCURRENT_ALARMS = 320;
+    private static final int MAX_CONCURRENT_ALARMS = 360;
 
     /**
      * Schedules a genuine one-shot background test alarm after [delaySeconds] seconds
@@ -445,7 +445,48 @@ public class AlarmScheduler {
                 );
             }
 
+            int salawatConfirmedCount = 0;
+            long firstSalawatMs = Long.MAX_VALUE;
+            long lastSalawatMs = 0L;
+            if (result.confirmedScheduledArray != null) {
+                for (int i = 0; i < result.confirmedScheduledArray.length(); i++) {
+                    JSONObject cObj = result.confirmedScheduledArray.optJSONObject(i);
+                    if (cObj != null && "salawat".equals(cObj.optString("section", ""))) {
+                        salawatConfirmedCount++;
+                        long trig = cObj.optLong("triggerEpochMs", 0L);
+                        if (trig > 0L) {
+                            firstSalawatMs = Math.min(firstSalawatMs, trig);
+                            lastSalawatMs = Math.max(lastSalawatMs, trig);
+                        }
+                    }
+                }
+            }
+            if (!canExact) {
+                AlarmScheduleTracker.recordPipelineEvent(
+                        context,
+                        AlarmScheduleTracker.STAGE_PERMISSION_FAILURE,
+                        "salawat",
+                        "",
+                        "SCHEDULE_EXACT_ALARM_UNAVAILABLE_FALLBACK_INEXACT",
+                        now
+                );
+            }
+            if (salawatConfirmedCount > 0) {
+                AlarmScheduleTracker.recordPipelineEvent(
+                        context,
+                        AlarmScheduleTracker.STAGE_PRAYER_SCHEDULED,
+                        "salawat",
+                        "batch",
+                        "salawatCount=" + salawatConfirmedCount
+                                + ", canExact=" + canExact
+                                + ", firstTriggerMs=" + (firstSalawatMs == Long.MAX_VALUE ? 0L : firstSalawatMs)
+                                + ", lastTriggerMs=" + lastSalawatMs,
+                        now
+                );
+            }
+
             Log.d(TAG, "Schedule updated. Confirmed alarms=" + result.outcome.scheduledCount
+                    + ", salawatConfirmed=" + salawatConfirmedCount
                     + ", preservedOld=" + reconcileResult.preservedOldCount
                     + ", failed=" + result.outcome.failedCount
                     + ", mode=" + result.outcome.getPrimaryMode().code);

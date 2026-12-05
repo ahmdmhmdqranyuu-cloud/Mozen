@@ -42,6 +42,14 @@ public class BootReceiver extends BroadcastReceiver {
             executor.execute(() -> {
                 try {
                     recalculateAndScheduleAll(appContext);
+                    AlarmScheduleTracker.recordPipelineEvent(
+                            appContext,
+                            AlarmScheduleTracker.STAGE_REBOOT_RECOVERY,
+                            "salawat",
+                            action != null ? action : "unknown_action",
+                            "Recalculated Azan & Salawat schedules (tz=" + TimeZone.getDefault().getID() + ")",
+                            System.currentTimeMillis()
+                    );
                     if ("android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED".equals(action)) {
                         SharedPreferences sp = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
                         if (sp.getBoolean("onboarding_completed", false)) {
@@ -433,8 +441,9 @@ public class BootReceiver extends BroadcastReceiver {
                     }
                 }
 
-                // 2. Schedule periodic Salawat only for today and tomorrow (max 60 slots)
-                if (salawatEnabled && dayOffset < 2 && salawatArray.length() < 60) {
+                // 2. Schedule periodic Salawat across today + tomorrow (up to 200 slots over 48h rolling horizon)
+                // IMPORTANT: Zero hardcoded quiet hours (never suppress 08:00-13:00 or any daytime window).
+                if (salawatEnabled && dayOffset < 2 && salawatArray.length() < 200) {
                     long[] salawatWindow = computeSalawatWindowForDay(
                             cityDayCal,
                             deviceDayCal,
@@ -465,8 +474,13 @@ public class BootReceiver extends BroadcastReceiver {
                         if (stepMs < 60000L) stepMs = 60000L;
 
                         long currentSlotMs = salawatStartEpochMs;
+                        if (dayOffset == 0 && nowMs > currentSlotMs) {
+                            long diffMs = nowMs - currentSlotMs;
+                            long stepsToSkip = (diffMs / stepMs) + 1L;
+                            currentSlotMs += stepsToSkip * stepMs;
+                        }
 
-                        while (currentSlotMs <= salawatEndEpochMs && salawatArray.length() < 60) {
+                        while (currentSlotMs <= salawatEndEpochMs && salawatArray.length() < 200) {
                             if (currentSlotMs > nowMs) {
                                 JSONObject sObj = new JSONObject();
                                 sObj.put("section", "salawat");
@@ -494,7 +508,32 @@ public class BootReceiver extends BroadcastReceiver {
             }
 
             Log.d(TAG, "Recalculation complete for " + cityName + " (" + cityTimezoneId + "). Priority slots: "
-                    + priorityArray.length() + ", Salawat slots: " + salawatArray.length());
+                    + priorityArray.length() + ", Salawat slots: " + salawatArray.length()
+                    + ", salawatEnabled=" + salawatEnabled);
+
+            if (!salawatEnabled) {
+                AlarmScheduleTracker.recordPipelineEvent(
+                        context,
+                        AlarmScheduleTracker.STAGE_PRAYER_SCHEDULED,
+                        "salawat",
+                        "stopped",
+                        "salawatEnabled=false (manual Stop respected; 0 slots scheduled)",
+                        nowMs
+                );
+            } else {
+                AlarmScheduleTracker.recordPipelineEvent(
+                        context,
+                        AlarmScheduleTracker.STAGE_PRAYER_SCHEDULED,
+                        "salawat",
+                        "recalculated",
+                        "salawatSlots=" + salawatArray.length()
+                                + ", interval=" + salawatInterval + " " + salawatUnit
+                                + ", repeatType=" + salawatRepeatType
+                                + ", autoAfterFajrIqama=" + salawatAutoAfterFajrIqama
+                                + ", window=" + salawatTime + "-" + salawatEndTime,
+                        nowMs
+                );
+            }
 
             AlarmScheduler.rescheduleFromJson(context, mergedSchedule.toString());
 
