@@ -13,9 +13,12 @@ import org.junit.Test
 class AzanAudioPolicyAndAssetsTest {
 
     private val packagedAudioAssets = setOf(
-        "makkah.mp3",
-        "madinah.mp3",
+        "abdulbasit.mp3",
         "abdulbasit_fajr.mp3",
+        "toubar_fajr.mp3",
+        "hussary.mp3",
+        "nasser_alqatami.mp3",
+        "alafasy.mp3",
         "iqama_1.mp3",
         "iqama_2.mp3",
         "iqama_3.mp3",
@@ -28,12 +31,13 @@ class AzanAudioPolicyAndAssetsTest {
         "musaharati_1.mp3",
         "iftar_cannon.mp3",
         "qiyam_first_third.mp3",
+        "qiyam_last_third.mp3",
         "asmaa_allah_al_husna.mp3",
         "ruqyah_shariah.mp3"
     )
 
     @Test
-    fun resolveAudioCandidate_mapsAzkarSalawatPrePrayerIqamaAndAzanTracksCleanly() {
+    fun resolveAudioCandidate_mapsAzkarSalawatPrePrayerIqamaAndSixAzanTracksCleanly() {
         assertEquals("azkar_sabah.mp3", AzanAudioPolicy.resolveAudioCandidate("azkar_morning", "morningAzkar", packagedAudioAssets).resolvedFileName)
         assertEquals("azkar_sabah.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "morningAzkar", packagedAudioAssets).resolvedFileName)
         assertEquals("azkar_massa.mp3", AzanAudioPolicy.resolveAudioCandidate("azkar_evening", "eveningAzkar", packagedAudioAssets).resolvedFileName)
@@ -41,28 +45,47 @@ class AzanAudioPolicyAndAssetsTest {
         assertEquals("salawat_1.mp3", AzanAudioPolicy.resolveAudioCandidate("salawat_1", "salawat", packagedAudioAssets).resolvedFileName)
         assertEquals("salawat_2.mp3", AzanAudioPolicy.resolveAudioCandidate("salawat_2", "salawat", packagedAudioAssets).resolvedFileName)
         assertEquals("salawat_3.mp3", AzanAudioPolicy.resolveAudioCandidate("salawat_3", "salawat", packagedAudioAssets).resolvedFileName)
+        assertEquals("salawat_1.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "sunrise_alert", packagedAudioAssets).resolvedFileName)
         assertEquals("pre_prayer_15m.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "prePrayerAlert", packagedAudioAssets).resolvedFileName)
         assertEquals("iqama_1.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "iqama", packagedAudioAssets).resolvedFileName)
         assertEquals("iqama_2.mp3", AzanAudioPolicy.resolveAudioCandidate("iqama_2", "iqama", packagedAudioAssets).resolvedFileName)
-        assertEquals("makkah.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "prayer_azan", packagedAudioAssets).resolvedFileName)
 
-        val ibrahimMadaniAlias = AzanAudioPolicy.resolveAudioCandidate("ibrahim_madani", "prayer_azan", packagedAudioAssets)
-        assertEquals("madinah.mp3", ibrahimMadaniAlias.resolvedFileName)
-        assertTrue(ibrahimMadaniAlias.usedFallback)
+        // Default & all 6 retained Azan voices
+        assertEquals("abdulbasit.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "prayer_azan", packagedAudioAssets).resolvedFileName)
+        assertEquals("abdulbasit.mp3", AzanAudioPolicy.resolveAudioCandidate("abdulbasit", "prayer_azan", packagedAudioAssets).resolvedFileName)
+        assertEquals("abdulbasit_fajr.mp3", AzanAudioPolicy.resolveAudioCandidate("abdulbasit_fajr", "prayer_azan", packagedAudioAssets).resolvedFileName)
+        assertEquals("toubar_fajr.mp3", AzanAudioPolicy.resolveAudioCandidate("toubar_fajr", "prayer_azan", packagedAudioAssets).resolvedFileName)
+        assertEquals("hussary.mp3", AzanAudioPolicy.resolveAudioCandidate("hussary", "prayer_azan", packagedAudioAssets).resolvedFileName)
+        assertEquals("nasser_alqatami.mp3", AzanAudioPolicy.resolveAudioCandidate("nasser_alqatami", "prayer_azan", packagedAudioAssets).resolvedFileName)
+        assertEquals("alafasy.mp3", AzanAudioPolicy.resolveAudioCandidate("alafasy", "prayer_azan", packagedAudioAssets).resolvedFileName)
+
+        // Deleted legacy Azan IDs normalize cleanly to retained defaults (never returning deleted files)
+        val makkahNormalized = AzanAudioPolicy.resolveAudioCandidate("makkah", "prayer_azan", packagedAudioAssets)
+        assertEquals("abdulbasit.mp3", makkahNormalized.resolvedFileName)
+        assertFalse(makkahNormalized.usedFallback)
+
+        val ibrahimMadaniNormalized = AzanAudioPolicy.resolveAudioCandidate("ibrahim_madani", "prayer_azan", packagedAudioAssets)
+        assertEquals("abdulbasit.mp3", ibrahimMadaniNormalized.resolvedFileName)
+        assertFalse(ibrahimMadaniNormalized.usedFallback)
+
+        val madinahFajrNormalized = AzanAudioPolicy.resolveAudioCandidate("madinah_fajr", "prayer_azan", packagedAudioAssets)
+        assertEquals("abdulbasit_fajr.mp3", madinahFajrNormalized.resolvedFileName)
+        assertFalse(madinahFajrNormalized.usedFallback)
 
         assertEquals("azkar_sabah.mp3", AzanAudioPolicy.resolveAudioCandidate("azkar_sabah_1", "morningAzkar", packagedAudioAssets).resolvedFileName)
         assertEquals("azkar_massa.mp3", AzanAudioPolicy.resolveAudioCandidate("azkar_massa_1", "eveningAzkar", packagedAudioAssets).resolvedFileName)
         assertEquals("iftar_cannon.mp3", AzanAudioPolicy.resolveAudioCandidate("iftar_cannon_1", "iftar", packagedAudioAssets).resolvedFileName)
 
-        val qiyamLastThirdFallback = AzanAudioPolicy.resolveAudioCandidate("qiyam_last_third", "qiyamCustom", packagedAudioAssets)
-        assertEquals("qiyam_first_third.mp3", qiyamLastThirdFallback.resolvedFileName)
-        assertTrue(qiyamLastThirdFallback.usedFallback)
+        assertEquals("qiyam_first_third.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "qiyamFirstThird", packagedAudioAssets).resolvedFileName)
+        assertEquals("qiyam_first_third.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "qiyamMidnight", packagedAudioAssets).resolvedFileName)
+        assertEquals("qiyam_last_third.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "qiyamLastThird", packagedAudioAssets).resolvedFileName)
+        assertEquals("qiyam_last_third.mp3", AzanAudioPolicy.resolveAudioCandidate("qiyam_last_third", "qiyamCustom", packagedAudioAssets).resolvedFileName)
     }
 
     @Test
     fun resolveAudioCandidate_fallsBackToGuaranteedSectionTrackWhenRequestedTrackMissing() {
         val azanRes = AzanAudioPolicy.resolveAudioCandidate("missing_custom_azan", "prayer_azan", packagedAudioAssets)
-        assertEquals("makkah.mp3", azanRes.resolvedFileName)
+        assertEquals("abdulbasit.mp3", azanRes.resolvedFileName)
         assertTrue(azanRes.usedFallback)
         assertNotNull(azanRes.diagnosticNote)
 
@@ -82,6 +105,10 @@ class AzanAudioPolicyAndAssetsTest {
         assertEquals("salawat_1.mp3", salawatRes.resolvedFileName)
         assertTrue(salawatRes.usedFallback)
 
+        val sunriseRes = AzanAudioPolicy.resolveAudioCandidate("missing_sunrise", "sunrise_alert", packagedAudioAssets)
+        assertEquals("salawat_1.mp3", sunriseRes.resolvedFileName)
+        assertTrue(sunriseRes.usedFallback)
+
         val preRes = AzanAudioPolicy.resolveAudioCandidate("missing_pre", "prePrayerAlert", packagedAudioAssets)
         assertEquals("pre_prayer_15m.mp3", preRes.resolvedFileName)
         assertTrue(preRes.usedFallback)
@@ -93,6 +120,11 @@ class AzanAudioPolicyAndAssetsTest {
             "prayer_azan",
             "iqama",
             "prePrayerAlert",
+            "sunrise_alert",
+            "duha_prayer",
+            "qiyamFirstThird",
+            "qiyamMidnight",
+            "qiyamLastThird",
             "morningAzkar",
             "eveningAzkar",
             "salawat",
@@ -155,12 +187,14 @@ class AzanAudioPolicyAndAssetsTest {
             "morningAzkar",
             "eveningAzkar",
             "prePrayerAlert",
+            "sunrise_alert",
             "iqama",
             "duha_prayer",
             "musaharati",
             "iftar",
             "qiyamCustom",
             "qiyamFirstThird",
+            "qiyamMidnight",
             "qiyamLastThird",
             "dua_after",
             "custom_reminder",

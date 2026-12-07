@@ -1,7 +1,9 @@
 import express, { Request, Response } from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
+import { Readable } from 'node:stream';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { SEED_AZAN_LIBRARY_CATALOG, AzanCatalogItem } from './src/data/azanLibraryCatalog';
 
 dotenv.config();
 
@@ -1381,6 +1383,190 @@ app.get('/api/weather', async (req: Request, res: Response): Promise<void> => {
   }
 });
 
+const ALLOWED_AZAN_UPSTREAM_HOSTS = new Set([
+  'archive.org',
+  'www.islamcan.com',
+  'islamcan.com',
+  'cdn.islamic.network',
+  'server8.mp3quran.net',
+]);
+
+function isSafeAzanUpstreamUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    return ALLOWED_AZAN_UPSTREAM_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+let cachedCatalogData: {
+  version: string;
+  updatedAt: string;
+  fetchedAtMs: number;
+  items: AzanCatalogItem[];
+  byId: Map<string, AzanCatalogItem>;
+} = {
+  version: '1.0.0',
+  updatedAt: '2026-04-01T00:00:00.000Z',
+  fetchedAtMs: 0,
+  items: SEED_AZAN_LIBRARY_CATALOG.filter((item) => isSafeAzanUpstreamUrl(item.directUpstreamUrl)),
+  byId: new Map(
+    SEED_AZAN_LIBRARY_CATALOG.filter((item) => isSafeAzanUpstreamUrl(item.directUpstreamUrl)).map(
+      (item) => [item.id, item]
+    )
+  ),
+};
+
+async function getLatestAzanCatalog(forceRefresh: boolean = false) {
+  const remoteUrl = (process.env.AZAN_CATALOG_REMOTE_URL || '').trim();
+  const now = Date.now();
+  if (!remoteUrl || (!forceRefresh && now - cachedCatalogData.fetchedAtMs < 10 * 60 * 1000)) {
+    return cachedCatalogData;
+  }
+
+  try {
+    if (!isSafeAzanUpstreamUrl(remoteUrl)) {
+      return cachedCatalogData;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const upstream = await fetch(remoteUrl, { signal: controller.signal });
+    clearTimeout(timer);
+    if (upstream.ok) {
+      const json = (await upstream.json()) as {
+        version?: string;
+        updatedAt?: string;
+        items?: AzanCatalogItem[];
+      };
+      if (json && Array.isArray(json.items) && json.items.length > 0) {
+        const mergedMap = new Map<string, AzanCatalogItem>();
+        for (const baseItem of SEED_AZAN_LIBRARY_CATALOG) {
+          if (isSafeAzanUpstreamUrl(baseItem.directUpstreamUrl)) {
+            mergedMap.set(baseItem.id, baseItem);
+          }
+        }
+        for (const remoteItem of json.items) {
+          if (
+            remoteItem &&
+            typeof remoteItem.id === 'string' &&
+            /^[a-z0-9_-]{2,64}$/.test(remoteItem.id) &&
+            typeof remoteItem.directUpstreamUrl === 'string' &&
+            isSafeAzanUpstreamUrl(remoteItem.directUpstreamUrl)
+          ) {
+            mergedMap.set(remoteItem.id, {
+              ...remoteItem,
+              proxyAudioPath: `/api/azan-library/audio/${remoteItem.id}`,
+            });
+          }
+        }
+        const mergedItems = Array.from(mergedMap.values());
+        cachedCatalogData = {
+          version: String(json.version || '1.0.1'),
+          updatedAt: String(json.updatedAt || new Date().toISOString()),
+          fetchedAtMs: now,
+          items: mergedItems,
+          byId: mergedMap,
+        };
+      }
+    }
+  } catch {
+    // Fallback gracefully to bundled server catalog
+  }
+  return cachedCatalogData;
+}
+
+app.get('/api/azan-library/catalog', async (req: Request, res: Response): Promise<void> => {
+  const forceRefresh = req.query.refresh === '1';
+  const catalog = await getLatestAzanCatalog(forceRefresh);
+  res.json({
+    success: true,
+    version: catalog.version,
+    updatedAt: catalog.updatedAt,
+    count: catalog.items.length,
+    items: catalog.items,
+  });
+});
+
+app.get('/api/azan-library/audio/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const rawId = String(req.params.id || '').trim();
+    if (!/^[a-z0-9_-]{2,64}$/.test(rawId)) {
+      res.status(400).json({ success: false, error: 'Invalid Azan ID format' });
+      return;
+    }
+
+    const catalog = await getLatestAzanCatalog(false);
+    const catalogItem = catalog.byId.get(rawId);
+    if (!catalogItem || !isSafeAzanUpstreamUrl(catalogItem.directUpstreamUrl)) {
+      res.status(404).json({ success: false, error: 'Azan track not found in catalog' });
+      return;
+    }
+
+    const headers: Record<string, string> = {
+      'User-Agent': 'AlMoazen-Audio-Proxy/1.0',
+    };
+    const rawRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+    if (rawRange && /^bytes=\d*-\d*$/.test(rawRange)) {
+      headers.Range = rawRange;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    const upstream = await fetch(catalogItem.directUpstreamUrl, {
+      method: 'GET',
+      headers,
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    if (!upstream.ok && upstream.status !== 206) {
+      res.status(502).json({
+        success: false,
+        error: `Upstream audio HTTP ${upstream.status}`,
+      });
+      return;
+    }
+
+    const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
+    const contentLength = upstream.headers.get('content-length');
+    const contentRange = upstream.headers.get('content-range');
+    const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
+
+    res.status(upstream.status);
+    res.setHeader('Content-Type', contentType.startsWith('audio/') ? contentType : 'audio/mpeg');
+    res.setHeader('Accept-Ranges', acceptRanges);
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+    if (contentRange) res.setHeader('Content-Range', contentRange);
+
+    if (!upstream.body) {
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.send(buf);
+      return;
+    }
+
+    const nodeStream = Readable.fromWeb(upstream.body as unknown as import('node:stream/web').ReadableStream);
+    req.on('close', () => {
+      try {
+        nodeStream.destroy();
+      } catch {
+        // ignore
+      }
+    });
+    nodeStream.pipe(res);
+  } catch (error: any) {
+    if (!res.headersSent) {
+      res.status(502).json({
+        success: false,
+        error: error?.message || 'Unable to stream catalog audio',
+      });
+    }
+  }
+});
+
 /**
  * Root AI Studio Interactive Preview & Static Native Assets + API metadata
  */
@@ -1403,7 +1589,9 @@ async function startServer() {
         '/api/zakat/metals',
         '/api/locations/search',
         '/api/locations/reverse',
-        '/api/weather'
+        '/api/weather',
+        '/api/azan-library/catalog',
+        '/api/azan-library/audio/:id'
       ]
     });
   });

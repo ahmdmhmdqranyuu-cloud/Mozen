@@ -136,3 +136,22 @@ dependencies {
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
 }
+
+// Enforce JVM unit tests (prayer times, Qiyam Al-Layl, audio priority, visual notifications)
+// before every Debug and Release APK build without introducing circular task dependencies.
+afterEvaluate {
+    tasks.configureEach { task ->
+        if (task.name == 'assembleDebug') {
+            def debugUnitTestTask = tasks.findByName('testDebugUnitTest')
+            if (debugUnitTestTask != null) {
+                task.dependsOn(debugUnitTestTask)
+            }
+        } else if (task.name == 'assembleRelease') {
+            def releaseUnitTestTask = tasks.findByName('testReleaseUnitTest')
+            if (releaseUnitTestTask != null) {
+                task.dependsOn(releaseUnitTestTask)
+            }
+        }
+    }
+}
+

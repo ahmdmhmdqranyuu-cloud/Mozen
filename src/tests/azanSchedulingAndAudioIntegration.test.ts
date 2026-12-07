@@ -511,9 +511,12 @@ function runIntegrationTests() {
       );
 
       const requiredMp3s = [
-        'makkah.mp3',
-        'madinah.mp3',
+        'abdulbasit.mp3',
         'abdulbasit_fajr.mp3',
+        'toubar_fajr.mp3',
+        'hussary.mp3',
+        'nasser_alqatami.mp3',
+        'alafasy.mp3',
         'iqama_1.mp3',
         'pre_prayer_15m.mp3',
         'azkar_sabah.mp3',
@@ -523,6 +526,8 @@ function runIntegrationTests() {
         'salawat_3.mp3',
         'musaharati_1.mp3',
         'iftar_cannon.mp3',
+        'qiyam_first_third.mp3',
+        'qiyam_last_third.mp3',
         'asmaa_allah_al_husna.mp3',
         'ruqyah_shariah.mp3',
       ];
@@ -530,11 +535,13 @@ function runIntegrationTests() {
         const p = path.join(rootDir, 'android/app/src/main/assets/audio', mp3);
         assert.ok(fs.existsSync(p) && fs.statSync(p).size > 0, `Missing or empty MP3: ${mp3}`);
       }
-      assert.equal(
-        fs.existsSync(path.join(rootDir, 'android/app/src/main/assets/audio/ibrahim_madani.mp3')),
-        false,
-        'Duplicate ibrahim_madani.mp3 should remain removed (aliased to madinah.mp3)'
-      );
+      for (const removedAzan of ['makkah.mp3', 'madinah.mp3', 'alaqsa.mp3', 'cairo.mp3', 'ibrahim_madani.mp3', 'mohamed_rifaat.mp3', 'mustafa_ismail.mp3']) {
+        assert.equal(
+          fs.existsSync(path.join(rootDir, 'android/app/src/main/assets/audio', removedAzan)),
+          false,
+          `Removed Azan file ${removedAzan} must stay deleted`
+        );
+      }
       assert.equal(
         fs.existsSync(path.join(rootDir, 'android/app/src/main/res/drawable-nodpi/bg_quran_widget_mosque.jpg')),
         false,
@@ -545,7 +552,7 @@ function runIntegrationTests() {
         path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/service/AzanAudioPolicy.kt'),
         'utf8'
       );
-      assert.match(azanPolicyKt, /normalized\s*==\s*"ibrahim_madani\.mp3"\s*&&\s*"madinah\.mp3"/, 'AzanAudioPolicy must alias ibrahim_madani to madinah.mp3');
+      assert.match(azanPolicyKt, /"ibrahim_madani",\s*"ibrahim_madani\.mp3"[\s\S]*->\s*"abdulbasit\.mp3"/, 'AzanAudioPolicy must normalize removed Azan IDs to abdulbasit.mp3');
 
       const settingsModalTsx = fs.readFileSync(
         path.join(rootDir, 'src/components/modals/SettingsModal.tsx'),
@@ -661,7 +668,7 @@ function runIntegrationTests() {
       assert.equal(alarmReceiverJava.includes('new Thread('), false, 'AzkarAlarmReceiver must not spawn unbounded raw Threads');
       assert.match(
         alarmReceiverJava,
-        /serviceStartSucceeded\s*=\s*true;[\s\S]*if\s*\(\s*serviceStartSucceeded\s*&&\s*!isTestAlarm\s*&&\s*dedupKey\s*!=\s*null\s*\)\s*\{[\s\S]*prefs\.edit\(\)\.putLong\(dedupKey/,
+        /serviceStartSucceeded\s*=\s*true;[\s\S]*if\s*\(\s*serviceStartSucceeded\s*&&\s*!isTestAlarm[\s\S]*putLong\(dedupKey/,
         'AzkarAlarmReceiver must persist deduplication timestamp ONLY after service start succeeds'
       );
       assert.equal(

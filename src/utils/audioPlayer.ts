@@ -1,4 +1,175 @@
 import { audioPriorityCoordinator, getCategoryPriority } from './audioPriorityCoordinator';
+import {
+  CORE_AZAN_VOICES,
+  DEFAULT_FAJR_AZAN_ID,
+  DEFAULT_REGULAR_AZAN_ID,
+  DUA_AFTER_AZAN_AUDIO_PATH,
+  DUHA_SURAH_AUDIO_PATH,
+  DUHA_TRACKS,
+  EVENING_AZKAR_TRACKS,
+  FAJR_CORE_AZAN_VOICES,
+  MORNING_AZKAR_TRACKS,
+  NON_AZAN_LOCAL_TRACKS,
+  QIYAM_TRACKS,
+  SALAWAT_TRACKS,
+  SUNRISE_TRACKS,
+  getDownloadedAzanRegistryEntries,
+  getSelectableAzanVoices,
+  normalizeAzanVoiceId,
+} from './audioRegistry';
+
+export type AudioLogEventType =
+  | 'AUDIO_LOAD_REQUESTED'
+  | 'AUDIO_LOAD_SUCCESS'
+  | 'AUDIO_LOAD_FAILED'
+  | 'AUDIO_PLAY'
+  | 'AUDIO_STOP'
+  | 'AUDIO_SWITCH'
+  | 'AUDIO_OVERLAP_DETECTED'
+  | 'AUDIO_PRIORITY_GRANTED'
+  | 'AUDIO_PRIORITY_DENIED'
+  | 'AUDIO_INTERRUPTED'
+  | 'AUDIO_RESUMED'
+  | 'AUDIO_RESCHEDULED'
+  | 'AUDIO_RESOURCE_RELEASED';
+
+export type AudioPlaybackState =
+  | 'idle'
+  | 'loading'
+  | 'playing'
+  | 'paused'
+  | 'stopped'
+  | 'interrupted'
+  | 'queued'
+  | 'error'
+  | 'released';
+
+export interface AudioLogEntry {
+  id: string;
+  event: AudioLogEventType;
+  timestamp: number;
+  isoTimestamp: string;
+  audioId: string;
+  category: string;
+  priorityLevel: number;
+  playbackState: AudioPlaybackState;
+  operationId: string;
+  errorDetails: string | null;
+  detail?: string;
+}
+
+const AUDIO_LOG_STORAGE_KEY = 'moazen_audio_log_tracer_v1';
+const MAX_AUDIO_LOG_ENTRIES = 250;
+let audioOperationSeq = 0;
+let inMemoryAudioLogs: AudioLogEntry[] = [];
+const audioLogSubscribers = new Set<(logs: AudioLogEntry[]) => void>();
+let logsHydrated = false;
+
+function hydrateAudioLogs(): void {
+  if (logsHydrated) return;
+  logsHydrated = true;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(AUDIO_LOG_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          inMemoryAudioLogs = parsed.slice(-MAX_AUDIO_LOG_ENTRIES);
+        }
+      }
+    }
+  } catch {
+    inMemoryAudioLogs = [];
+  }
+}
+
+function persistAudioLogs(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(
+        AUDIO_LOG_STORAGE_KEY,
+        JSON.stringify(inMemoryAudioLogs.slice(-MAX_AUDIO_LOG_ENTRIES))
+      );
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function nextAudioOperationId(prefix: string = 'op'): string {
+  audioOperationSeq += 1;
+  return `${prefix}_${Date.now()}_${audioOperationSeq}`;
+}
+
+export function logAudioEvent(params: {
+  event: AudioLogEventType;
+  audioId: string;
+  category: string;
+  priorityLevel?: number;
+  playbackState: AudioPlaybackState;
+  operationId: string;
+  errorDetails?: string | null;
+  detail?: string;
+}): AudioLogEntry {
+  hydrateAudioLogs();
+  const ts = Date.now();
+  const entry: AudioLogEntry = {
+    id: `log_${ts}_${Math.random().toString(36).slice(2, 8)}`,
+    event: params.event,
+    timestamp: ts,
+    isoTimestamp: new Date(ts).toISOString(),
+    audioId: params.audioId || 'unknown',
+    category: params.category || 'general',
+    priorityLevel:
+      typeof params.priorityLevel === 'number'
+        ? params.priorityLevel
+        : getCategoryPriority(params.category || ''),
+    playbackState: params.playbackState,
+    operationId: params.operationId || nextAudioOperationId(),
+    errorDetails: params.errorDetails ?? null,
+    detail: params.detail,
+  };
+  inMemoryAudioLogs = [...inMemoryAudioLogs, entry].slice(-MAX_AUDIO_LOG_ENTRIES);
+  persistAudioLogs();
+  const snapshot = [...inMemoryAudioLogs];
+  audioLogSubscribers.forEach((cb) => {
+    try {
+      cb(snapshot);
+    } catch {
+      // ignore subscriber failure
+    }
+  });
+  return entry;
+}
+
+export function getAudioLogs(): AudioLogEntry[] {
+  hydrateAudioLogs();
+  return [...inMemoryAudioLogs];
+}
+
+export function clearAudioLogs(): void {
+  logsHydrated = true;
+  inMemoryAudioLogs = [];
+  persistAudioLogs();
+  audioLogSubscribers.forEach((cb) => {
+    try {
+      cb([]);
+    } catch {
+      // ignore
+    }
+  });
+}
+
+export function subscribeAudioLogs(cb: (logs: AudioLogEntry[]) => void): () => void {
+  audioLogSubscribers.add(cb);
+  return () => {
+    audioLogSubscribers.delete(cb);
+  };
+}
+
+export function formatAudioLogsReport(logs: AudioLogEntry[] = getAudioLogs()): string {
+  return JSON.stringify(logs, null, 2);
+}
 
 export interface AzanVoice {
   id: string;
@@ -41,154 +212,41 @@ export interface AudioFocusListener {
   onAudioFocusChange: (focusChange: AudioFocusChange) => void;
 }
 
-export const AZAN_VOICES: AzanVoice[] = [
-  {
-    id: 'makkah',
-    name: 'أذان الحرم المكي الشريف',
-    muezzin: 'الشيخ علي بن أحمد ملا',
-    location: 'مكة المكرمة',
-    filePath: '/audio/makkah.mp3',
-  },
-  {
-    id: 'madinah',
-    name: 'أذان المسجد النبوي الشريف',
-    muezzin: 'مؤذنو الحرم النبوي الشريف',
-    location: 'المدينة المنورة',
-    filePath: '/audio/madinah.mp3',
-  },
-  {
-    id: 'ibrahim_madani',
-    name: 'أذان مؤذن المسجد الحرام',
-    muezzin: 'الشيخ إبراهيم المدني (رحمه الله)',
-    location: 'المسجد الحرام - مكة المكرمة',
-    filePath: '/audio/ibrahim_madani.mp3',
-  },
-  {
-    id: 'mohamed_rifaat',
-    name: 'أذان قيثارة السماء (المغرب)',
-    muezzin: 'فضيلة الشيخ محمد رفعت (رحمه الله)',
-    location: 'أذان المغرب - إذاعة القرآن الكريم بمصر',
-    filePath: '/audio/mohamed_rifaat.mp3',
-  },
-  {
-    id: 'mustafa_ismail',
-    name: 'أذان الشيخ مصطفى إسماعيل',
-    muezzin: 'فضيلة الشيخ مصطفى إسماعيل',
-    location: 'إذاعة مصر / أذان المغرب',
-    filePath: '/audio/mustafa_ismail.mp3',
-  },
-  {
-    id: 'nasser_alqatami',
-    name: 'أذان خاشع بصوت الشيخ ناصر القطامي',
-    muezzin: 'الشيخ ناصر القطامي',
-    location: 'الرياض - المملكة العربية السعودية',
-    filePath: '/audio/nasser_alqatami.mp3',
-  },
-  {
-    id: 'abdulbasit',
-    name: 'أذان الشيخ عبد الباسط عبد الصمد',
-    muezzin: 'فضيلة الشيخ عبد الباسط عبد الصمد',
-    location: 'جمهورية مصر العربية',
-    filePath: '/audio/abdulbasit.mp3',
-  },
-  {
-    id: 'abdulbasit_fajr',
-    name: 'أذان الفجر بصوت الشيخ عبد الباسط',
-    muezzin: 'الشيخ عبد الباسط عبد الصمد',
-    location: 'أذان الفجر الخاشع (مصر)',
-    filePath: '/audio/abdulbasit_fajr.mp3',
-    isFajrOnly: true,
-  },
-  {
-    id: 'alaqsa',
-    name: 'أذان المسجد الأقصى المبارك',
-    muezzin: 'مؤذنو القدس الشريف',
-    location: 'فلسطين المحتلة - القدس',
-    filePath: '/audio/alaqsa.mp3',
-  },
-  {
-    id: 'cairo',
-    name: 'أذان القاهرة - إذاعة صوت العرب',
-    muezzin: 'مؤذنو القاهرة الكبرى',
-    location: 'القاهرة - مصر',
-    filePath: '/audio/cairo.mp3',
-  },
-  {
-    id: 'hussary',
-    name: 'أذان الشيخ محمود خليل الحصري',
-    muezzin: 'فضيلة الشيخ محمود خليل الحصري',
-    location: 'القاهرة - مصر',
-    filePath: '/audio/hussary.mp3',
-  },
-  {
-    id: 'alafasy',
-    name: 'أذان الشيخ مشاري راشد العفاسي',
-    muezzin: 'الشيخ مشاري راشد العفاسي',
-    location: 'الكويت',
-    filePath: '/audio/alafasy.mp3',
-  },
-  {
-    id: 'fajr',
-    name: 'أذان الفجر (الصلاة خير من النوم)',
-    muezzin: 'أذان الفجر من الحرم المكي',
-    location: 'مكة المكرمة',
-    filePath: '/audio/fajr.mp3',
-    isFajrOnly: true,
-  },
-  {
-    id: 'toubar_fajr',
-    name: 'أذان وابتهال فجر الشيخ نصر الدين طوبار',
-    muezzin: 'الشيخ نصر الدين طوبار',
-    location: 'القاهرة - مصر',
-    filePath: '/audio/toubar_fajr.mp3',
-    isFajrOnly: true,
-  },
-  {
-    id: 'madinah_fajr',
-    name: 'أذان المسجد النبوي الشريف للفجر',
-    muezzin: 'مؤذنو الحرم النبوي الشريف',
-    location: 'المدينة المنورة',
-    filePath: '/audio/madinah.mp3',
-    isFajrOnly: true,
-  },
-  {
-    id: 'duha_surah',
-    name: 'سورة الضحى المباركة (لصلاة الضحى)',
-    muezzin: 'تلاوة مخصصة لوقت صلاة الضحى',
-    location: 'ملف صوتي مدمج',
-    filePath: '/assets/aistudio/AudioCutter__48k__3__809214b6.mp3',
-  },
-];
+export const AZAN_VOICES: AzanVoice[] = CORE_AZAN_VOICES.map((v) => ({
+  id: v.id,
+  name: v.name,
+  muezzin: v.muezzin,
+  location: v.location,
+  filePath: v.filePath,
+  isFajrOnly: v.isFajrOnly,
+}));
 
-export const DUHA_AUDIO_FILE = '/assets/aistudio/AudioCutter__48k__3__809214b6.mp3';
-export const DUA_AFTER_AZAN_AUDIO_FILE = '/assets/aistudio/AudioCutter__48k__4__6d73c073.mp3';
+export const DUHA_AUDIO_FILE = DUHA_SURAH_AUDIO_PATH;
+export const DUA_AFTER_AZAN_AUDIO_FILE = DUA_AFTER_AZAN_AUDIO_PATH;
 
-export const FAJR_AZAN_VOICES: AzanVoice[] = [
-  {
-    id: 'abdulbasit_fajr',
-    name: 'أذان الشيخ عبد الباسط عبد الصمد للفجر',
-    muezzin: 'فضيلة الشيخ عبد الباسط عبد الصمد',
-    location: 'جمهورية مصر العربية',
-    filePath: '/audio/abdulbasit_fajr.mp3',
-    isFajrOnly: true,
-  },
-  {
-    id: 'madinah_fajr',
-    name: 'أذان المسجد النبوي أو الحرم المكي للفجر',
-    muezzin: 'مؤذنو الحرمين الشريفين',
-    location: 'المسجد النبوي الشريف - المدينة المنورة',
-    filePath: '/audio/madinah.mp3',
-    isFajrOnly: true,
-  },
-  {
-    id: 'toubar_fajr',
-    name: 'أذان وابتهال فجر الشيخ نصر الدين طوبار',
-    muezzin: 'فضيلة الشيخ نصر الدين طوبار',
-    location: 'جمهورية مصر العربية',
-    filePath: '/audio/toubar_fajr.mp3',
-    isFajrOnly: true,
-  },
-];
+export const FAJR_AZAN_VOICES: AzanVoice[] = FAJR_CORE_AZAN_VOICES.map((v) => ({
+  id: v.id,
+  name: v.name,
+  muezzin: v.muezzin,
+  location: v.location,
+  filePath: v.filePath,
+  isFajrOnly: v.isFajrOnly,
+}));
+
+export function getCombinedAzanVoices(isFajr: boolean = false): AzanVoice[] {
+  return getSelectableAzanVoices(isFajr).map((v) => ({
+    id: v.id,
+    name: v.name,
+    muezzin: v.muezzin,
+    location: v.location,
+    filePath: v.filePath,
+    isFajrOnly: v.isFajrOnly,
+  }));
+}
+
+export const DUHA_AUDIO_OPTIONS: AudioTrackOption[] = DUHA_TRACKS.map((t) => ({ ...t }));
+export const SUNRISE_AUDIO_OPTIONS: AudioTrackOption[] = SUNRISE_TRACKS.map((t) => ({ ...t }));
+export const QIYAM_AUDIO_OPTIONS: AudioTrackOption[] = QIYAM_TRACKS.map((t) => ({ ...t }));
 
 export const QURAN_RECITERS: QuranReciterOption[] = [
   { id: 'alafasy', name: 'مشاري راشد العفاسي', serverKey: 'ar.alafasy' },
@@ -198,49 +256,15 @@ export const QURAN_RECITERS: QuranReciterOption[] = [
   { id: 'minshawi', name: 'محمد صديق المنشاوي', serverKey: 'ar.minshawi' },
 ];
 
-export const SALAWAT_AUDIO_OPTIONS: AudioTrackOption[] = [
-  {
-    id: 'salawat_1',
-    title: 'الصيغة الأولى',
-    description: '«اللهم صل وسلم على نبينا محمد»',
-    filePath: '/audio/salawat_1.mp3',
-    category: 'salawat',
-  },
-  {
-    id: 'salawat_2',
-    title: 'الصيغة الثانية',
-    description: '«اللهم صل على محمد وعلى آل محمد»',
-    filePath: '/audio/salawat_2.mp3',
-    category: 'salawat',
-  },
-  {
-    id: 'salawat_3',
-    title: 'الصيغة الثالثة',
-    description: '«اللهم صل وسلم على سيدنا وحبيبنا محمد»',
-    filePath: '/audio/salawat_3.mp3',
-    category: 'salawat',
-  },
-];
+export const SALAWAT_AUDIO_OPTIONS: AudioTrackOption[] = SALAWAT_TRACKS.map((t) => ({ ...t }));
 
-export const MORNING_AZKAR_AUDIO_OPTIONS: AudioTrackOption[] = [
-  {
-    id: 'azkar_sabah_1',
-    title: 'أذكار الصباح بصوت خاشع',
-    description: 'أصبحنا وأصبح الملك لله والحمد لله لا إله إلا الله وحده لا شريك له',
-    filePath: '/audio/azkar_sabah.mp3',
-    category: 'sabah',
-  },
-];
+export const MORNING_AZKAR_AUDIO_OPTIONS: AudioTrackOption[] = MORNING_AZKAR_TRACKS.map((t) => ({
+  ...t,
+}));
 
-export const EVENING_AZKAR_AUDIO_OPTIONS: AudioTrackOption[] = [
-  {
-    id: 'azkar_massa_1',
-    title: 'أذكار المساء بصوت خاشع',
-    description: 'أمسينا وأمسى الملك لله والحمد لله لا إله إلا الله وحده لا شريك له',
-    filePath: '/audio/azkar_massa.mp3',
-    category: 'massa',
-  },
-];
+export const EVENING_AZKAR_AUDIO_OPTIONS: AudioTrackOption[] = EVENING_AZKAR_TRACKS.map((t) => ({
+  ...t,
+}));
 
 export const MUSAHARATI_AUDIO_OPTIONS: AudioTrackOption[] = [
   {
@@ -361,6 +385,7 @@ class SoundService {
   private audioFocusRequester: FocusRequestHandler | null = null;
   private externalFocusListener: AudioFocusListener | null = null;
   private customIqamaUrl: string | null = null;
+  private activeOperationId: string | null = null;
 
   private audioFocusChangeListener: AudioFocusListener = {
     onAudioFocusChange: (focusChange: AudioFocusChange) => {
@@ -420,6 +445,35 @@ class SoundService {
         }
       });
     }
+
+    audioPriorityCoordinator.onArbitrationTrace((trace) => {
+      const eventMap: Record<typeof trace.type, AudioLogEventType> = {
+        PRIORITY_GRANTED: 'AUDIO_PRIORITY_GRANTED',
+        PRIORITY_DENIED: 'AUDIO_PRIORITY_DENIED',
+        OVERLAP_DETECTED: 'AUDIO_OVERLAP_DETECTED',
+        INTERRUPTED: 'AUDIO_INTERRUPTED',
+        RESUMED: 'AUDIO_RESUMED',
+        RESCHEDULED: 'AUDIO_RESCHEDULED',
+      };
+      const stateMap: Record<typeof trace.type, AudioPlaybackState> = {
+        PRIORITY_GRANTED: 'playing',
+        PRIORITY_DENIED: 'queued',
+        OVERLAP_DETECTED: 'playing',
+        INTERRUPTED: 'interrupted',
+        RESUMED: 'playing',
+        RESCHEDULED: 'queued',
+      };
+      logAudioEvent({
+        event: eventMap[trace.type],
+        audioId: trace.audioId,
+        category: trace.category,
+        priorityLevel: trace.priorityLevel,
+        playbackState: stateMap[trace.type],
+        operationId: this.activeOperationId || nextAudioOperationId(trace.category),
+        errorDetails: null,
+        detail: trace.detail,
+      });
+    });
 
     audioPriorityCoordinator.onPreempt((incomingPriority, incomingSource) => {
       if (
@@ -682,7 +736,7 @@ class SoundService {
   }
 
   public playAzan(
-    voiceId: string = 'makkah',
+    voiceId: string = DEFAULT_REGULAR_AZAN_ID,
     isFajrOrCallback?: boolean | (() => void),
     onEnded?: () => void,
     onError?: (err: unknown) => void,
@@ -698,65 +752,97 @@ class SoundService {
       isFajr = isFajrOrCallback;
     }
 
+    const downloadedEntries = getDownloadedAzanRegistryEntries();
+    const isDirectlyMatched =
+      AZAN_VOICES.some((v) => v.id === voiceId) ||
+      downloadedEntries.some((v) => v.id === voiceId) ||
+      NON_AZAN_LOCAL_TRACKS.some((t) => t.id === voiceId);
+
     let resolvedId = voiceId;
-    if (isFajr) {
-      if (voiceId && FAJR_AZAN_VOICES.some((v) => v.id === voiceId)) {
-        resolvedId = voiceId;
-      } else if (!voiceId || voiceId === 'default' || voiceId === 'fajr' || voiceId === 'makkah') {
-        resolvedId = 'abdulbasit_fajr';
+    if (!isDirectlyMatched || voiceId === 'default' || (isFajr && voiceId === 'abdulbasit')) {
+      if (isFajr && (!voiceId || voiceId === 'default' || voiceId === 'makkah' || voiceId === 'fajr' || voiceId === 'madinah_fajr')) {
+        resolvedId = DEFAULT_FAJR_AZAN_ID;
+      } else if (!isDirectlyMatched) {
+        resolvedId = normalizeAzanVoiceId(voiceId, isFajr);
       }
     }
 
     const foundVoice =
+      downloadedEntries.find((v) => v.id === resolvedId) ||
       (isFajr ? FAJR_AZAN_VOICES.find((v) => v.id === resolvedId) : null) ||
       AZAN_VOICES.find((v) => v.id === resolvedId) ||
-      SALAWAT_AUDIO_OPTIONS.map((s) => ({
+      NON_AZAN_LOCAL_TRACKS.map((s) => ({
         id: s.id,
         name: s.title,
         muezzin: s.description,
         location: 'ملف محلي',
         filePath: s.filePath,
       })).find((v) => v.id === resolvedId) ||
-      (resolvedId === 'dua_after_azan'
-        ? {
-            id: 'dua_after_azan',
-            name: 'الدعاء القصير بعد الأذان',
-            muezzin: 'دعاء مأثور',
-            location: 'ملف صوتي مدمج',
-            filePath: DUA_AFTER_AZAN_AUDIO_FILE,
-          }
-        : null) ||
-      (isFajr ? FAJR_AZAN_VOICES[0] : AZAN_VOICES[0]);
+      (isFajr
+        ? AZAN_VOICES.find((v) => v.id === DEFAULT_FAJR_AZAN_ID) || FAJR_AZAN_VOICES[0]
+        : AZAN_VOICES.find((v) => v.id === DEFAULT_REGULAR_AZAN_ID) || AZAN_VOICES[0]);
 
     const filePath = foundVoice.filePath;
     const volume = Math.max(0, Math.min(1, volumePercent / 100));
 
+    // Only reuse active playback when the EXACT same voiceId is already playing.
+    // Switching to any different voiceId MUST stop the old stream cleanly and load the new track.
     if (
       this.currentAudio &&
       !this.currentAudio.paused &&
       !this.currentAudio.ended &&
-      this.currentCategory === 'azan'
+      this.currentCategory === 'azan' &&
+      this.currentVoiceId === foundVoice.id
     ) {
-      if (this.currentVoiceId === foundVoice.id) {
-        this.currentAudio.volume = volume;
-      }
+      this.currentAudio.volume = volume;
       return true;
     }
 
+    const opId = nextAudioOperationId('azan');
+    if (this.currentAudio) {
+      logAudioEvent({
+        event: 'AUDIO_SWITCH',
+        audioId: `${this.currentVoiceId || 'prev'}->${foundVoice.id}`,
+        category: 'azan',
+        priorityLevel: getCategoryPriority('azan'),
+        playbackState: 'loading',
+        operationId: opId,
+        errorDetails: null,
+        detail: `Switching from ${this.currentCategory}:${this.currentVoiceId} to azan:${foundVoice.id}`,
+      });
+    }
+
     const token = `azan_${foundVoice.id}_${Date.now()}`;
-    if (audioPriorityCoordinator.requestStart(token, 'azan', 'soundService') !== 'started') {
-      return true;
+    const coordStatus = audioPriorityCoordinator.requestStart(token, 'azan', 'soundService', {
+      forceUserAction: true,
+    });
+    if (coordStatus !== 'started') {
+      return coordStatus === 'queued';
+    }
+
+    if (this.currentAudio) {
+      this.stopAudio(false, true);
     }
 
     if (!this.requestAudioFocus(token, 'azan')) {
       audioPriorityCoordinator.notifyFinished(token);
-      if (onError) onError(new Error('Audio focus denied before Azan playback'));
+      const err = new Error('Audio focus denied before Azan playback');
+      logAudioEvent({
+        event: 'AUDIO_LOAD_FAILED',
+        audioId: foundVoice.id,
+        category: 'azan',
+        priorityLevel: getCategoryPriority('azan'),
+        playbackState: 'error',
+        operationId: opId,
+        errorDetails: err.message,
+      });
+      if (onError) onError(err);
       if (endedCb) endedCb();
       return false;
     }
 
-    this.stopAudio(false, true);
     this.activeTokenId = token;
+    this.activeOperationId = opId;
     this.nominalVolume = volume;
 
     if (typeof window !== 'undefined') {
@@ -766,6 +852,17 @@ class SoundService {
         })
       );
     }
+
+    logAudioEvent({
+      event: 'AUDIO_LOAD_REQUESTED',
+      audioId: foundVoice.id,
+      category: 'azan',
+      priorityLevel: getCategoryPriority('azan'),
+      playbackState: 'loading',
+      operationId: opId,
+      errorDetails: null,
+      detail: filePath,
+    });
 
     try {
       const audio = new Audio(filePath);
@@ -793,26 +890,88 @@ class SoundService {
           this.currentVoiceId = null;
           this.currentCategory = null;
           this.activeTokenId = null;
+          this.activeOperationId = null;
         }
+        logAudioEvent({
+          event: 'AUDIO_RESOURCE_RELEASED',
+          audioId: foundVoice.id,
+          category: 'azan',
+          priorityLevel: getCategoryPriority('azan'),
+          playbackState: 'released',
+          operationId: opId,
+          errorDetails: null,
+        });
         this.abandonAudioFocus(token);
         audioPriorityCoordinator.notifyFinished(token);
       };
 
+      audio.onloadeddata = () => {
+        logAudioEvent({
+          event: 'AUDIO_LOAD_SUCCESS',
+          audioId: foundVoice.id,
+          category: 'azan',
+          priorityLevel: getCategoryPriority('azan'),
+          playbackState: 'playing',
+          operationId: opId,
+          errorDetails: null,
+          detail: filePath,
+        });
+      };
+
       audio.onerror = (err) => {
         console.warn('Audio error loading:', filePath, err);
+        logAudioEvent({
+          event: 'AUDIO_LOAD_FAILED',
+          audioId: foundVoice.id,
+          category: 'azan',
+          priorityLevel: getCategoryPriority('azan'),
+          playbackState: 'error',
+          operationId: opId,
+          errorDetails: err ? String(err) : 'Media element error',
+        });
         cleanup();
         if (endedCb) endedCb();
         if (onError) onError(err);
       };
       audio.onended = () => {
+        logAudioEvent({
+          event: 'AUDIO_STOP',
+          audioId: foundVoice.id,
+          category: 'azan',
+          priorityLevel: getCategoryPriority('azan'),
+          playbackState: 'stopped',
+          operationId: opId,
+          errorDetails: null,
+          detail: 'Playback completed cleanly',
+        });
         cleanup();
         if (endedCb) endedCb();
       };
+
+      logAudioEvent({
+        event: 'AUDIO_PLAY',
+        audioId: foundVoice.id,
+        category: 'azan',
+        priorityLevel: getCategoryPriority('azan'),
+        playbackState: 'playing',
+        operationId: opId,
+        errorDetails: null,
+        detail: filePath,
+      });
 
       const playPromise = audio.play();
       if (playPromise !== undefined) {
         playPromise.catch((err) => {
           console.warn('Audio play() interrupted or blocked by browser:', err);
+          logAudioEvent({
+            event: 'AUDIO_LOAD_FAILED',
+            audioId: foundVoice.id,
+            category: 'azan',
+            priorityLevel: getCategoryPriority('azan'),
+            playbackState: 'error',
+            operationId: opId,
+            errorDetails: err instanceof Error ? err.message : String(err),
+          });
           cleanup();
           if (endedCb) endedCb();
           if (onError) onError(err);
@@ -824,6 +983,16 @@ class SoundService {
       this.currentVoiceId = null;
       this.currentCategory = null;
       this.activeTokenId = null;
+      this.activeOperationId = null;
+      logAudioEvent({
+        event: 'AUDIO_LOAD_FAILED',
+        audioId: foundVoice.id,
+        category: 'azan',
+        priorityLevel: getCategoryPriority('azan'),
+        playbackState: 'error',
+        operationId: opId,
+        errorDetails: err instanceof Error ? err.message : String(err),
+      });
       this.abandonAudioFocus(token);
       audioPriorityCoordinator.notifyFinished(token);
       if (endedCb) endedCb();
@@ -998,24 +1167,59 @@ class SoundService {
     onEnded?: () => void,
     onError?: (err: unknown) => void,
     volumePercent: number = 100,
-    options?: { isScheduled?: boolean; forceUserAction?: boolean }
+    options?: { isScheduled?: boolean; forceUserAction?: boolean; isResumed?: boolean }
   ): boolean {
     const resolvedCategory = category || 'general';
     const shouldDefer =
       options?.isScheduled === true ||
       resolvedCategory === 'sabah' ||
+      resolvedCategory === 'morningAzkar' ||
       resolvedCategory === 'massa' ||
+      resolvedCategory === 'eveningAzkar' ||
       resolvedCategory === 'salawat' ||
       resolvedCategory === 'musaharati' ||
-      resolvedCategory === 'cannon';
+      resolvedCategory === 'cannon' ||
+      resolvedCategory === 'duha' ||
+      resolvedCategory === 'sunrise' ||
+      resolvedCategory === 'qiyam' ||
+      resolvedCategory === 'pre_prayer';
     const token = `${resolvedCategory}_${trackId}_${Date.now()}`;
+    const opId = nextAudioOperationId(resolvedCategory);
+    const priorityLevel = getCategoryPriority(resolvedCategory);
+
+    if (this.currentAudio && getCategoryPriority(this.currentCategory || '') < priorityLevel) {
+      logAudioEvent({
+        event: 'AUDIO_SWITCH',
+        audioId: `${this.currentVoiceId || 'prev'}->${trackId}`,
+        category: resolvedCategory,
+        priorityLevel,
+        playbackState: 'loading',
+        operationId: opId,
+        errorDetails: null,
+        detail: `Preempting ${this.currentCategory} for ${resolvedCategory}`,
+      });
+    }
+
+    const canResumeIfInterrupted = shouldDefer && priorityLevel >= 1 && priorityLevel < 4;
 
     const coordStatus = audioPriorityCoordinator.requestStart(token, resolvedCategory, 'soundService', {
       deferIfBlocked: shouldDefer,
       forceUserAction: options?.forceUserAction,
+      isResumed: options?.isResumed,
       onExecuteDeferred: () => {
-        this.playTrack(filePath, trackId, resolvedCategory, onEnded, onError, volumePercent, options);
+        this.playTrack(filePath, trackId, resolvedCategory, onEnded, onError, volumePercent, {
+          ...options,
+          isResumed: true,
+        });
       },
+      onResumeAfterInterrupt: canResumeIfInterrupted
+        ? () => {
+            this.playTrack(filePath, trackId, resolvedCategory, onEnded, onError, volumePercent, {
+              ...options,
+              isResumed: true,
+            });
+          }
+        : undefined,
     });
 
     if (coordStatus === 'queued') return true;
@@ -1027,14 +1231,26 @@ class SoundService {
     if (!this.requestAudioFocus(token, resolvedCategory)) {
       audioPriorityCoordinator.notifyFinished(token);
       const err = new Error(`Audio focus denied before playing ${resolvedCategory}`);
+      logAudioEvent({
+        event: 'AUDIO_LOAD_FAILED',
+        audioId: trackId,
+        category: resolvedCategory,
+        priorityLevel,
+        playbackState: 'error',
+        operationId: opId,
+        errorDetails: err.message,
+      });
       if (onError) onError(err);
       if (onEnded) onEnded();
       return false;
     }
 
     const volume = Math.max(0, Math.min(1, volumePercent / 100));
-    this.stopAudio(false, true);
+    if (this.currentAudio) {
+      this.stopAudio(false, true);
+    }
     this.activeTokenId = token;
+    this.activeOperationId = opId;
     this.nominalVolume = volume;
 
     if (typeof window !== 'undefined') {
@@ -1043,7 +1259,7 @@ class SoundService {
           detail: {
             source: 'soundService',
             category: resolvedCategory,
-            priority: getCategoryPriority(resolvedCategory),
+            priority: priorityLevel,
           },
         })
       );
@@ -1059,9 +1275,30 @@ class SoundService {
       this.currentVoiceId = null;
       this.currentCategory = null;
       this.activeTokenId = null;
+      this.activeOperationId = null;
+      logAudioEvent({
+        event: 'AUDIO_RESOURCE_RELEASED',
+        audioId: trackId,
+        category: resolvedCategory,
+        priorityLevel,
+        playbackState: 'released',
+        operationId: opId,
+        errorDetails: null,
+      });
       this.abandonAudioFocus(token);
       audioPriorityCoordinator.notifyFinished(token);
     };
+
+    logAudioEvent({
+      event: 'AUDIO_LOAD_REQUESTED',
+      audioId: trackId,
+      category: resolvedCategory,
+      priorityLevel,
+      playbackState: 'loading',
+      operationId: opId,
+      errorDetails: null,
+      detail: filePath,
+    });
 
     try {
       const audio = new Audio(filePath);
@@ -1069,20 +1306,72 @@ class SoundService {
       audio.loop = false;
       audio.preload = 'auto';
       this.currentAudio = audio;
+      audio.onloadeddata = () => {
+        logAudioEvent({
+          event: 'AUDIO_LOAD_SUCCESS',
+          audioId: trackId,
+          category: resolvedCategory,
+          priorityLevel,
+          playbackState: 'playing',
+          operationId: opId,
+          errorDetails: null,
+          detail: filePath,
+        });
+      };
       audio.onended = () => {
+        logAudioEvent({
+          event: 'AUDIO_STOP',
+          audioId: trackId,
+          category: resolvedCategory,
+          priorityLevel,
+          playbackState: 'stopped',
+          operationId: opId,
+          errorDetails: null,
+          detail: 'Track ended normally',
+        });
         cleanup();
         if (onEnded) onEnded();
       };
       audio.onerror = (err) => {
         console.warn(`Audio playback error for ${filePath}:`, err);
+        logAudioEvent({
+          event: 'AUDIO_LOAD_FAILED',
+          audioId: trackId,
+          category: resolvedCategory,
+          priorityLevel,
+          playbackState: 'error',
+          operationId: opId,
+          errorDetails: err ? String(err) : 'Media element error',
+        });
         cleanup();
         if (onEnded) onEnded();
         if (onError) onError(err);
       };
+
+      logAudioEvent({
+        event: 'AUDIO_PLAY',
+        audioId: trackId,
+        category: resolvedCategory,
+        priorityLevel,
+        playbackState: 'playing',
+        operationId: opId,
+        errorDetails: null,
+        detail: filePath,
+      });
+
       const playPromise = audio.play();
       if (playPromise !== undefined) {
         playPromise.catch((err) => {
           console.warn('Playback blocked by browser autoplay policy:', err);
+          logAudioEvent({
+            event: 'AUDIO_LOAD_FAILED',
+            audioId: trackId,
+            category: resolvedCategory,
+            priorityLevel,
+            playbackState: 'error',
+            operationId: opId,
+            errorDetails: err instanceof Error ? err.message : String(err),
+          });
           cleanup();
           if (onEnded) onEnded();
           if (onError) onError(err);
@@ -1090,6 +1379,15 @@ class SoundService {
       }
       return true;
     } catch (err) {
+      logAudioEvent({
+        event: 'AUDIO_LOAD_FAILED',
+        audioId: trackId,
+        category: resolvedCategory,
+        priorityLevel,
+        playbackState: 'error',
+        operationId: opId,
+        errorDetails: err instanceof Error ? err.message : String(err),
+      });
       cleanup();
       if (onEnded) onEnded();
       if (onError) onError(err);
@@ -1180,7 +1478,7 @@ class SoundService {
   ): boolean {
     const map: Record<string, string> = {
       pre_prayer_15m: '/audio/pre_prayer_15m.mp3',
-      azan_alert: '/audio/makkah.mp3',
+      azan_alert: '/audio/abdulbasit.mp3',
       salawat_1: '/audio/salawat_1.mp3',
       salawat_2: '/audio/salawat_2.mp3',
       salawat_3: '/audio/salawat_3.mp3',
@@ -1192,36 +1490,56 @@ class SoundService {
     });
   }
 
-  public playQiyamFirstThird(
+  private resolveGenericAudioPath(voiceId: string, fallbackPath: string): string {
+    const dl = getDownloadedAzanRegistryEntries().find((v) => v.id === voiceId);
+    if (dl) return dl.filePath;
+    const azan = AZAN_VOICES.find((v) => v.id === voiceId);
+    if (azan) return azan.filePath;
+    const local = NON_AZAN_LOCAL_TRACKS.find((t) => t.id === voiceId || t.filePath === voiceId);
+    if (local) return local.filePath;
+    if (voiceId && (voiceId.startsWith('/') || voiceId.startsWith('blob:') || voiceId.startsWith('http'))) {
+      return voiceId;
+    }
+    return fallbackPath;
+  }
+
+  public playQiyamAudio(
+    voiceId: string = 'qiyam_first_third',
     onEnded?: () => void,
     onError?: (err: unknown) => void,
     volumePercent: number = 100
   ): boolean {
-    return this.playTrack(
-      '/audio/qiyam_first_third.mp3',
-      'qiyam_first_third',
-      'qiyam',
-      onEnded,
-      onError,
-      volumePercent,
-      { isScheduled: true }
-    );
+    const filePath = this.resolveGenericAudioPath(voiceId, '/audio/qiyam_first_third.mp3');
+    return this.playTrack(filePath, voiceId, 'qiyam', onEnded, onError, volumePercent, {
+      isScheduled: true,
+    });
+  }
+
+  public playQiyamFirstThird(
+    onEnded?: () => void,
+    onError?: (err: unknown) => void,
+    volumePercent: number = 100,
+    voiceId: string = 'qiyam_first_third'
+  ): boolean {
+    return this.playQiyamAudio(voiceId, onEnded, onError, volumePercent);
+  }
+
+  public playQiyamMidnight(
+    onEnded?: () => void,
+    onError?: (err: unknown) => void,
+    volumePercent: number = 100,
+    voiceId: string = 'qiyam_first_third'
+  ): boolean {
+    return this.playQiyamAudio(voiceId, onEnded, onError, volumePercent);
   }
 
   public playQiyamLastThird(
     onEnded?: () => void,
     onError?: (err: unknown) => void,
-    volumePercent: number = 100
+    volumePercent: number = 100,
+    voiceId: string = 'qiyam_last_third'
   ): boolean {
-    return this.playTrack(
-      '/audio/qiyam_last_third.mp3',
-      'qiyam_last_third',
-      'qiyam',
-      onEnded,
-      onError,
-      volumePercent,
-      { isScheduled: true }
-    );
+    return this.playQiyamAudio(voiceId, onEnded, onError, volumePercent);
   }
 
   public playRuqyahShariah(
@@ -1255,17 +1573,49 @@ class SoundService {
   public playDuha(
     onEnded?: () => void,
     onError?: (err: unknown) => void,
-    volumePercent: number = 100
+    volumePercent: number = 100,
+    voiceId: string = 'duha_surah'
   ): boolean {
+    const filePath = this.resolveGenericAudioPath(voiceId, DUHA_AUDIO_FILE);
     return this.playTrack(
-      DUHA_AUDIO_FILE,
-      'duha_surah',
+      filePath,
+      voiceId,
       'duha',
       onEnded,
       onError,
       volumePercent,
       { isScheduled: true }
     );
+  }
+
+  public playSunriseAlert(
+    voiceId: string = 'salawat_1',
+    onEnded?: () => void,
+    onError?: (err: unknown) => void,
+    volumePercent: number = 85
+  ): boolean {
+    const filePath = this.resolveGenericAudioPath(voiceId, '/audio/salawat_1.mp3');
+    return this.playTrack(
+      filePath,
+      voiceId,
+      'sunrise',
+      onEnded,
+      onError,
+      volumePercent,
+      { isScheduled: true }
+    );
+  }
+
+  public playUrlPreview(
+    url: string,
+    trackId: string,
+    onEnded?: () => void,
+    onError?: (err: unknown) => void,
+    volumePercent: number = 90
+  ): boolean {
+    return this.playTrack(url, trackId, 'azan_preview', onEnded, onError, volumePercent, {
+      forceUserAction: true,
+    });
   }
 
   public playDuaAfterAzan(
@@ -1388,20 +1738,48 @@ class SoundService {
       this.stopTimer = null;
     }
     const token = this.activeTokenId;
+    const prevVoice = this.currentVoiceId;
+    const prevCat = this.currentCategory;
+    const prevOp = this.activeOperationId;
     this.activeTokenId = null;
+    this.activeOperationId = null;
 
     if (this.currentAudio) {
+      logAudioEvent({
+        event: 'AUDIO_STOP',
+        audioId: prevVoice || 'unknown',
+        category: prevCat || 'general',
+        priorityLevel: getCategoryPriority(prevCat || ''),
+        playbackState: 'stopped',
+        operationId: prevOp || nextAudioOperationId('stop'),
+        errorDetails: null,
+        detail: notifyCoordinator ? 'Manual or coordinator stop' : 'Replaced by incoming audio',
+      });
       try {
         this.currentAudio.onended = null;
         this.currentAudio.onerror = null;
+        this.currentAudio.onloadeddata = null;
         this.currentAudio.pause();
         this.currentAudio.currentTime = 0;
+        this.currentAudio.src = '';
+        if (typeof this.currentAudio.load === 'function') {
+          this.currentAudio.load();
+        }
       } catch {
         // ignore
       }
       this.currentAudio = null;
       this.currentVoiceId = null;
       this.currentCategory = null;
+      logAudioEvent({
+        event: 'AUDIO_RESOURCE_RELEASED',
+        audioId: prevVoice || 'unknown',
+        category: prevCat || 'general',
+        priorityLevel: getCategoryPriority(prevCat || ''),
+        playbackState: 'released',
+        operationId: prevOp || nextAudioOperationId('release'),
+        errorDetails: null,
+      });
     }
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {

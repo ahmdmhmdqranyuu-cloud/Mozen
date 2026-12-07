@@ -179,7 +179,7 @@ object NativeAudioPlayerManager : MediaPlayer.OnCompletionListener, MediaPlayer.
     private fun inferIncomingPriority(trackTag: String, assetPath: String = ""): Int {
         val tag = (trackTag + " " + assetPath).lowercase()
         return when {
-            "makkah" in tag || "madinah" in tag || "abdulbasit" in tag || "azan" in tag -> 5
+            "abdulbasit" in tag || "toubar" in tag || "hussary" in tag || "nasser_alqatami" in tag || "alafasy" in tag || "downloaded-azan" in tag || "azan" in tag -> 5
             "iqama" in tag -> 4
             "pre_prayer" in tag -> 3
             "azkar" in tag || "musaharati" in tag || "iftar" in tag -> 2

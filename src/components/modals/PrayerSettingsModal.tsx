@@ -29,8 +29,10 @@ import { calculatePrayerTimes } from '../../utils/prayerTimes';
 import {
   DUA_AFTER_AZAN_OPTIONS,
   IQAMA_VOICES,
+  getCombinedAzanVoices,
   soundService,
 } from '../../utils/audioPlayer';
+import { dedupeAudioOptionsById, normalizeAzanVoiceId } from '../../utils/audioRegistry';
 
 export type PrayerSettingsCommitMode = 'all_modified_only' | 'current_only';
 
@@ -45,26 +47,11 @@ interface PrayerSettingsModalProps {
     mode: PrayerSettingsCommitMode,
     activePrayerKey: PrayerKey
   ) => void | Promise<void>;
+  onOpenAzanLibrary?: () => void;
   /** Optional legacy callbacks retained for backwards compatibility */
   onSaveConfig?: (config: PrayerConfig) => void;
   onApplyToAllPrayers?: (config: PrayerConfig) => void;
 }
-
-const AZAN_VOICE_OPTIONS = [
-  { id: 'abdulbasit', label: 'عبد الباسط عبد الصمد' },
-  { id: 'abdulbasit_fajr', label: 'أذان الفجر — عبد الباسط' },
-  { id: 'makkah', label: 'أذان المسجد الحرام (مكة)' },
-  { id: 'madinah', label: 'أذان المسجد النبوي (المدينة)' },
-  { id: 'alaqsa', label: 'أذان المسجد الأقصى' },
-  { id: 'cairo', label: 'أذان القاهرة' },
-  { id: 'alafasy', label: 'الشيخ مشاري راشد العفاسي' },
-  { id: 'hussary', label: 'الشيخ محمود خليل الحصري' },
-  { id: 'mohamed_rifaat', label: 'الشيخ محمد رفعت' },
-  { id: 'mustafa_ismail', label: 'الشيخ مصطفى إسماعيل' },
-  { id: 'nasser_alqatami', label: 'الشيخ ناصر القطامي' },
-  { id: 'toubar_fajr', label: 'أذان الفجر — نصر الدين طوبار' },
-  { id: 'salawat_1', label: 'تنبيه الصلاة على النبي ﷺ' },
-];
 
 const PRE_ALERT_DURATION_OPTIONS = [5, 10, 15, 20, 30, 45, 60];
 
@@ -137,6 +124,7 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
   user,
   onClose,
   onCommitDrafts,
+  onOpenAzanLibrary,
 }) => {
   const [selectedPrayer, setSelectedPrayer] = useState<PrayerKey>(() =>
     resolveObligatoryKey(initialPrayerKey)
@@ -148,11 +136,18 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
     buildPrayerConfigDraftsMap(user, OBLIGATORY_PRAYER_KEYS)
   );
   const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [, setLibraryRev] = useState(0);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveErrorMsg, setSaveErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const refresh = () => setLibraryRev((r) => r + 1);
+    window.addEventListener('azanLibraryUpdated', refresh);
+    return () => window.removeEventListener('azanLibraryUpdated', refresh);
+  }, []);
 
   const wasOpenRef = React.useRef(false);
   const userRef = React.useRef(user);
@@ -819,51 +814,75 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#374B47]">
-                    اختيار صوت الأذان الأساسي
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={activeConfig.azanVoice}
-                      onChange={(e) =>
-                        updateActiveDraft((prev) => ({
-                          ...prev,
-                          azanVoice: e.target.value,
-                        }))
-                      }
-                      className="max-w-[175px] px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40] focus:outline-none focus:border-[#104B40] cursor-pointer"
-                    >
-                      {AZAN_VOICE_OPTIONS.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handlePreviewToggle(
-                          'azan_preview',
-                          'azan',
-                          activeConfig.azanVoice
-                        )
-                      }
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shadow-xs cursor-pointer shrink-0 ${
-                        previewKey === 'azan_preview'
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-[#104B40] hover:bg-[#0B3D35] text-white'
-                      }`}
-                      aria-label="تجربة صوت الأذان الأساسي"
-                      title="تجربة الصوت"
-                    >
-                      {previewKey === 'azan_preview' ? (
-                        <Square className="w-3.5 h-3.5 fill-current" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5 fill-current mr-[-1px]" />
-                      )}
-                    </button>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#374B47]">
+                      اختيار صوت الأذان الأساسي
+                    </span>
+                    {onOpenAzanLibrary && (
+                      <button
+                        type="button"
+                        onClick={onOpenAzanLibrary}
+                        className="text-[11px] font-bold text-[#104B40] bg-[#104B40]/10 hover:bg-[#104B40]/15 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                      >
+                        + تحميل من مكتبة الأذانات
+                      </button>
+                    )}
                   </div>
+                  {(() => {
+                    const availableVoices = getCombinedAzanVoices(selectedPrayer === 'fajr');
+                    const optionsList = dedupeAudioOptionsById([
+                      ...availableVoices.map((v) => ({ id: v.id, label: v.name })),
+                      { id: 'salawat_1', label: 'تنبيه الصلاة على النبي ﷺ' },
+                    ]);
+                    const resolvedValue = optionsList.some((o) => o.id === activeConfig.azanVoice)
+                      ? activeConfig.azanVoice
+                      : normalizeAzanVoiceId(activeConfig.azanVoice, selectedPrayer === 'fajr');
+                    return (
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={resolvedValue}
+                          onChange={(e) => {
+                            const nextVoice = e.target.value;
+                            soundService.stopAudio();
+                            setPreviewKey(null);
+                            updateActiveDraft((prev) => ({
+                              ...prev,
+                              azanVoice: nextVoice,
+                            }));
+                            const optLabel = optionsList.find((o) => o.id === nextVoice)?.label || nextVoice;
+                            showToast(`تم اختيار: ${optLabel}`);
+                          }}
+                          className="flex-1 px-3 py-2 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40] focus:outline-none focus:border-[#104B40] cursor-pointer"
+                        >
+                          {optionsList.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handlePreviewToggle('azan_preview', 'azan', resolvedValue)
+                          }
+                          className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shadow-xs cursor-pointer shrink-0 ${
+                            previewKey === 'azan_preview'
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-[#104B40] hover:bg-[#0B3D35] text-white'
+                          }`}
+                          aria-label="تجربة صوت الأذان الأساسي"
+                          title="تجربة الصوت"
+                        >
+                          {previewKey === 'azan_preview' ? (
+                            <Square className="w-3.5 h-3.5 fill-current" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 fill-current mr-[-1px]" />
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="flex items-center justify-between gap-2">

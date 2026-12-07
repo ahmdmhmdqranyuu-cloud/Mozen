@@ -18,7 +18,8 @@ import java.util.Locale
  */
 class WebViewAssetHandler(context: Context) {
 
-    private val assets: AssetManager = context.applicationContext.assets
+    private val appContext: Context = context.applicationContext
+    private val assets: AssetManager = appContext.assets
 
     fun shouldInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
         val url = request?.url ?: return null
@@ -43,8 +44,29 @@ class WebViewAssetHandler(context: Context) {
         if (cleanPath.isEmpty()) {
             cleanPath = "index.html"
         }
-        if (cleanPath == "audio/ibrahim_madani.mp3") {
-            cleanPath = "audio/madinah.mp3"
+
+        val rangeHeader = request.requestHeaders?.entries
+            ?.firstOrNull { "range".equals(it.key, ignoreCase = true) }
+            ?.value
+
+        if (cleanPath.startsWith("downloaded-azan/")) {
+            val fileName = cleanPath.removePrefix("downloaded-azan/")
+            if (!Regex("^[a-z0-9_-]{2,64}\\.mp3$").matches(fileName)) {
+                return errorResponse(403, "Forbidden")
+            }
+            val downloadedFile = java.io.File(java.io.File(appContext.filesDir, "media/azan"), fileName)
+            if (!downloadedFile.exists() || !downloadedFile.isFile || downloadedFile.length() < 4096L) {
+                return errorResponse(404, "Not Found")
+            }
+            return try {
+                if (!rangeHeader.isNullOrBlank() && rangeHeader.trim().lowercase(Locale.US).startsWith("bytes=")) {
+                    serveDownloadedFileRangeResponse(downloadedFile, rangeHeader)
+                } else {
+                    serveDownloadedFileFullResponse(downloadedFile)
+                }
+            } catch (_: Exception) {
+                errorResponse(404, "Not Found")
+            }
         }
 
         val resolvedAssetPath = resolveAssetPath(cleanPath)
@@ -52,10 +74,6 @@ class WebViewAssetHandler(context: Context) {
 
         val mimeType = resolveMimeType(resolvedAssetPath)
         val encoding = if (isTextMimeType(mimeType)) "UTF-8" else null
-
-        val rangeHeader = request.requestHeaders?.entries
-            ?.firstOrNull { "range".equals(it.key, ignoreCase = true) }
-            ?.value
 
         return try {
             if (!rangeHeader.isNullOrBlank() && rangeHeader.trim().lowercase(Locale.US).startsWith("bytes=")) {
@@ -66,6 +84,70 @@ class WebViewAssetHandler(context: Context) {
         } catch (_: Exception) {
             errorResponse(404, "Not Found")
         }
+    }
+
+    private fun serveDownloadedFileFullResponse(file: java.io.File): WebResourceResponse {
+        val stream = java.io.FileInputStream(file)
+        val headers = mapOf(
+            "Access-Control-Allow-Origin" to ASSET_ORIGIN,
+            "Accept-Ranges" to "bytes",
+            "Content-Length" to file.length().toString(),
+            "Cache-Control" to "public, max-age=31536000, immutable"
+        )
+        return WebResourceResponse("audio/mpeg", null, 200, "OK", headers, stream)
+    }
+
+    private fun serveDownloadedFileRangeResponse(
+        file: java.io.File,
+        rangeHeader: String
+    ): WebResourceResponse {
+        val totalLength = file.length()
+        if (totalLength <= 0L) {
+            return serveDownloadedFileFullResponse(file)
+        }
+        val spec = rangeHeader.substringAfter('=').trim().substringBefore(',')
+        val dashIdx = spec.indexOf('-')
+        if (dashIdx < 0) {
+            return serveDownloadedFileFullResponse(file)
+        }
+        val startPart = spec.substring(0, dashIdx).trim()
+        val endPart = spec.substring(dashIdx + 1).trim()
+        val start: Long
+        val end: Long
+        if (startPart.isEmpty()) {
+            val suffix = endPart.toLongOrNull()?.coerceAtLeast(1L) ?: return errorResponse(416, "Range Not Satisfiable")
+            start = (totalLength - suffix).coerceAtLeast(0L)
+            end = totalLength - 1L
+        } else {
+            start = startPart.toLongOrNull() ?: return errorResponse(416, "Range Not Satisfiable")
+            val parsedEnd = if (endPart.isEmpty()) totalLength - 1L else (endPart.toLongOrNull() ?: (totalLength - 1L))
+            end = parsedEnd.coerceAtMost(totalLength - 1L)
+        }
+        if (start < 0L || start >= totalLength || end < start) {
+            return WebResourceResponse(
+                "text/plain",
+                "UTF-8",
+                416,
+                "Range Not Satisfiable",
+                mapOf(
+                    "Content-Range" to "bytes */$totalLength",
+                    "Access-Control-Allow-Origin" to ASSET_ORIGIN
+                ),
+                ByteArrayInputStream(ByteArray(0))
+            )
+        }
+        val contentLength = end - start + 1L
+        val rawStream = java.io.FileInputStream(file)
+        skipExact(rawStream, start)
+        val boundedStream = BoundedAssetInputStream(rawStream, contentLength)
+        val headers = mapOf(
+            "Access-Control-Allow-Origin" to ASSET_ORIGIN,
+            "Accept-Ranges" to "bytes",
+            "Content-Range" to "bytes $start-$end/$totalLength",
+            "Content-Length" to contentLength.toString(),
+            "Cache-Control" to "public, max-age=31536000"
+        )
+        return WebResourceResponse("audio/mpeg", null, 206, "Partial Content", headers, boundedStream)
     }
 
     private fun resolveAssetPath(cleanPath: String): String? {

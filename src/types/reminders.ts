@@ -10,6 +10,7 @@ export interface MorningAzkarSettings {
   repeatUnit: RepeatUnit;
   endTime: string;
   volumePercent?: number;
+  notificationOnly?: boolean;
 }
 
 export interface EveningAzkarSettings {
@@ -22,6 +23,7 @@ export interface EveningAzkarSettings {
   repeatUnit: RepeatUnit;
   endTime: string;
   volumePercent?: number;
+  notificationOnly?: boolean;
 }
 
 export interface SalawatSettings {
@@ -35,6 +37,7 @@ export interface SalawatSettings {
   repeatUnit: RepeatUnit;
   endTime: string;
   volumePercent?: number;
+  notificationOnly?: boolean;
 }
 
 export interface MusaharatiSettings {
@@ -66,11 +69,38 @@ export interface PrePrayerAlertSettings {
   autoPlaySound: boolean;
 }
 
+export interface SunriseAlertSettings {
+  enabled: boolean;
+  audioFile: string;
+  volumePercent: number;
+  notificationOnly: boolean;
+  offsetMinutes?: number;
+}
+
+export interface DuhaAlertSettings {
+  enabled: boolean;
+  minutesAfterSunrise: number;
+  audioFile: string;
+  volumePercent: number;
+  notificationOnly: boolean;
+}
+
 export interface QiyamReminderSettings {
   firstThirdEnabled: boolean;
+  midnightEnabled?: boolean;
   lastThirdEnabled: boolean;
   firstThirdAudio: string;
+  midnightAudio?: string;
   lastThirdAudio: string;
+  firstThirdVolumePercent?: number;
+  midnightVolumePercent?: number;
+  lastThirdVolumePercent?: number;
+  firstThirdLeadMinutes?: number;
+  midnightLeadMinutes?: number;
+  lastThirdLeadMinutes?: number;
+  firstThirdNotificationOnly?: boolean;
+  midnightNotificationOnly?: boolean;
+  lastThirdNotificationOnly?: boolean;
   autoPlaySound: boolean;
 }
 
@@ -89,6 +119,8 @@ export interface ComprehensiveRemindersSettings {
   imsakReminder: ImsakReminderSettings;
   iftarReminder: IftarReminderSettings;
   prePrayerAlert: PrePrayerAlertSettings;
+  sunriseAlert?: SunriseAlertSettings;
+  duhaAlert?: DuhaAlertSettings;
   qiyam: QiyamReminderSettings;
   ruqyah: RuqyahReminderSettings;
   azkarVolumePercent: number;
@@ -106,6 +138,7 @@ export const DEFAULT_REMINDERS_SETTINGS: ComprehensiveRemindersSettings = {
     repeatUnit: 'minutes',
     endTime: '10:30',
     volumePercent: 100,
+    notificationOnly: false,
   },
   eveningAzkar: {
     enabled: true,
@@ -117,11 +150,12 @@ export const DEFAULT_REMINDERS_SETTINGS: ComprehensiveRemindersSettings = {
     repeatUnit: 'minutes',
     endTime: '23:00',
     volumePercent: 100,
+    notificationOnly: false,
   },
   salawat: {
     enabled: true,
-    autoAfterFajrIqama: true,
-    startTime: '06:00',
+    autoAfterFajrIqama: false,
+    startTime: '00:00',
     audioFile: 'salawat_1',
     autoPlaySound: true,
     repeatType: 'repeat',
@@ -129,6 +163,7 @@ export const DEFAULT_REMINDERS_SETTINGS: ComprehensiveRemindersSettings = {
     repeatUnit: 'minutes',
     endTime: '23:59',
     volumePercent: 85,
+    notificationOnly: false,
   },
   musaharati: {
     enabled: true,
@@ -154,11 +189,36 @@ export const DEFAULT_REMINDERS_SETTINGS: ComprehensiveRemindersSettings = {
     audioFile: 'pre_prayer_15m',
     autoPlaySound: true,
   },
+  sunriseAlert: {
+    enabled: true,
+    audioFile: 'salawat_1',
+    volumePercent: 85,
+    notificationOnly: false,
+    offsetMinutes: 0,
+  },
+  duhaAlert: {
+    enabled: true,
+    minutesAfterSunrise: 20,
+    audioFile: 'duha_surah',
+    volumePercent: 90,
+    notificationOnly: false,
+  },
   qiyam: {
     firstThirdEnabled: true,
+    midnightEnabled: false,
     lastThirdEnabled: true,
     firstThirdAudio: 'qiyam_first_third',
+    midnightAudio: 'qiyam_first_third',
     lastThirdAudio: 'qiyam_last_third',
+    firstThirdVolumePercent: 85,
+    midnightVolumePercent: 85,
+    lastThirdVolumePercent: 90,
+    firstThirdLeadMinutes: 0,
+    midnightLeadMinutes: 0,
+    lastThirdLeadMinutes: 0,
+    firstThirdNotificationOnly: false,
+    midnightNotificationOnly: false,
+    lastThirdNotificationOnly: false,
     autoPlaySound: true,
   },
   ruqyah: {

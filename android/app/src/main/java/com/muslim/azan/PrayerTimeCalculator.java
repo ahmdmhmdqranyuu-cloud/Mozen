@@ -534,4 +534,72 @@ public class PrayerTimeCalculator {
         int totalSeconds = Math.max(0, iqamaDurationMinutes) * 60;
         return Math.max(0, totalSeconds - Math.max(0, elapsedSeconds));
     }
+
+    public static class NightThirds {
+        public final long maghribEpochMs;
+        public final long nextFajrEpochMs;
+        public final long nightDurationMs;
+        public final long firstThirdEndEpochMs;
+        public final long midnightEpochMs;
+        public final long lastThirdStartEpochMs;
+
+        public NightThirds(
+                long maghribEpochMs,
+                long nextFajrEpochMs,
+                long nightDurationMs,
+                long firstThirdEndEpochMs,
+                long midnightEpochMs,
+                long lastThirdStartEpochMs
+        ) {
+            this.maghribEpochMs = maghribEpochMs;
+            this.nextFajrEpochMs = nextFajrEpochMs;
+            this.nightDurationMs = nightDurationMs;
+            this.firstThirdEndEpochMs = firstThirdEndEpochMs;
+            this.midnightEpochMs = midnightEpochMs;
+            this.lastThirdStartEpochMs = lastThirdStartEpochMs;
+        }
+    }
+
+    /**
+     * Computes Islamic night periods (First Third end, Midnight, Last Third start)
+     * from today's Maghrib to tomorrow's Fajr, accounting for midnight crossing and seasonal shifts.
+     */
+    public static NightThirds calculateNightThirds(
+            Calendar dayCal,
+            double latitude,
+            double longitude,
+            String cityTimezoneId,
+            String calcMethod,
+            String asrMethod,
+            String highLatRule,
+            int maghribOffsetMins,
+            int fajrOffsetMins
+    ) {
+        Calendar todayCal = (Calendar) dayCal.clone();
+        double todayTz = resolveTimezoneOffsetHours(cityTimezoneId, todayCal.getTimeInMillis(), longitude);
+        DailyPrayerTimes todayTimes = calculateDailyPrayers(todayCal, latitude, longitude, todayTz, calcMethod, asrMethod, highLatRule)
+                .withOffsets(fajrOffsetMins, 0, 0, 0, 0, maghribOffsetMins, 0);
+
+        Calendar tomorrowCal = (Calendar) dayCal.clone();
+        tomorrowCal.add(Calendar.DAY_OF_YEAR, 1);
+        double tomorrowTz = resolveTimezoneOffsetHours(cityTimezoneId, tomorrowCal.getTimeInMillis(), longitude);
+        DailyPrayerTimes tomorrowTimes = calculateDailyPrayers(tomorrowCal, latitude, longitude, tomorrowTz, calcMethod, asrMethod, highLatRule)
+                .withOffsets(fajrOffsetMins, 0, 0, 0, 0, maghribOffsetMins, 0);
+
+        long maghribMs = calculatePrayerEpochMs(todayCal, todayTimes.maghribMinutes);
+        long nextFajrMs = calculatePrayerEpochMs(tomorrowCal, tomorrowTimes.fajrMinutes);
+        if (nextFajrMs <= maghribMs) {
+            nextFajrMs = maghribMs + 10L * 3600_000L;
+        }
+        long durationMs = nextFajrMs - maghribMs;
+        long oneThirdMs = durationMs / 3L;
+        return new NightThirds(
+                maghribMs,
+                nextFajrMs,
+                durationMs,
+                maghribMs + oneThirdMs,
+                maghribMs + (durationMs / 2L),
+                nextFajrMs - oneThirdMs
+        );
+    }
 }

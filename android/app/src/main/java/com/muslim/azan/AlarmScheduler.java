@@ -44,7 +44,7 @@ public class AlarmScheduler {
         long nowMs = System.currentTimeMillis();
         long safeDelayMs = Math.max(3, delaySeconds) * 1000L;
         long triggerEpochMs = nowMs + safeDelayMs;
-        String resolvedTrack = (audioTrackId != null && !audioTrackId.isEmpty()) ? audioTrackId : "makkah";
+        String resolvedTrack = (audioTrackId != null && !audioTrackId.isEmpty()) ? audioTrackId : "abdulbasit";
 
         if (context == null) {
             return new AlarmScheduleTracker.BackgroundTestStatus(
@@ -344,7 +344,9 @@ public class AlarmScheduler {
                             intent.putExtra("silentDuringPrayer", obj.optBoolean("silentDuringPrayer", false));
                             intent.putExtra("duaAfterPrayerEnabled", obj.optBoolean("duaAfterPrayerEnabled", false));
                             intent.putExtra("duaAfterVoice", obj.optString("duaAfterVoice", "dua_after_azan"));
-                            intent.putExtra("autoPlay", obj.optBoolean("autoPlay", true));
+                            boolean notifOnly = obj.optBoolean("notificationOnly", false);
+                            intent.putExtra("notificationOnly", notifOnly);
+                            intent.putExtra("autoPlay", obj.optBoolean("autoPlay", !notifOnly));
 
                             return PendingIntent.getBroadcast(
                                     context,

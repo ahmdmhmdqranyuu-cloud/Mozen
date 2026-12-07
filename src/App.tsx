@@ -37,10 +37,17 @@ import { RamadanModal } from './components/modals/RamadanModal';
 import { TasbihModal } from './components/modals/TasbihModal';
 import { NamesOfAllahModal } from './components/modals/NamesOfAllahModal';
 import { RecitationsModal } from './components/modals/RecitationsModal';
+import { AzanLibraryModal } from './components/modals/AzanLibraryModal';
 import { WallpapersModal } from './components/modals/WallpapersModal';
 import { ProphetsModal } from './components/modals/ProphetsModal';
 import { FirstTimeSetupModal } from './components/modals/FirstTimeSetupModal';
 import { PrayerSettingsModal } from './components/modals/PrayerSettingsModal';
+import {
+  DEFAULT_FAJR_AZAN_ID,
+  DEFAULT_REGULAR_AZAN_ID,
+  normalizeAzanVoiceId,
+} from './utils/audioRegistry';
+import { hydrateAzanDownloadManager } from './utils/azanDownloadManager';
 import {
   PermissionsModal,
   hasSeenFirstRunPermissions,
@@ -118,8 +125,8 @@ const DEFAULT_PROFILE: UserProfile = {
   bookmarks: [{ surah: 1, ayah: 1, surahName: 'سورة الفاتحة' }],
   pageBookmarks: [],
   favoriteDuas: ['dua-q-1'],
-  azanVoice: 'makkah',
-  fajrAzanVoice: 'abdulbasit_fajr',
+  azanVoice: DEFAULT_REGULAR_AZAN_ID,
+  fajrAzanVoice: DEFAULT_FAJR_AZAN_ID,
   prayerAzanVoices: {},
   prayerAzanEnabled: {
     fajr: true,
@@ -151,8 +158,8 @@ const DEFAULT_PROFILE: UserProfile = {
   ramadanFastingTracker: {},
   calculationMethodManuallySelected: false,
   appSounds: {
-    fajrAzan: { enabled: true, trackId: 'abdulbasit_fajr', volumePercent: 100 },
-    regularAzan: { enabled: true, trackId: 'makkah', volumePercent: 100 },
+    fajrAzan: { enabled: true, trackId: DEFAULT_FAJR_AZAN_ID, volumePercent: 100 },
+    regularAzan: { enabled: true, trackId: DEFAULT_REGULAR_AZAN_ID, volumePercent: 100 },
     prePrayer: { enabled: true, trackId: 'pre_prayer_15m', volumePercent: 90 },
     azkar: { enabled: true, trackId: 'azkar_sabah_1', secondaryTrackId: 'azkar_massa_1', volumePercent: 100 },
     tasbihDua: { enabled: true, trackId: 'salawat_1', volumePercent: 85 },
@@ -227,9 +234,53 @@ export default function App() {
           const resolvedCalcMethod = isManualCalc
             ? resolveCalculationMethodId(parsed.calculationMethod || 'egypt')
             : resolveRecommendedMethodForCity(resolvedCity, parsed.calculationMethod || 'egypt');
+          const normalizedPrayerAzanVoices: Partial<Record<PrayerKey, string>> = {};
+          if (parsed.prayerAzanVoices && typeof parsed.prayerAzanVoices === 'object') {
+            (Object.keys(parsed.prayerAzanVoices) as PrayerKey[]).forEach((pk) => {
+              const rawVal = parsed.prayerAzanVoices[pk];
+              if (typeof rawVal === 'string') {
+                normalizedPrayerAzanVoices[pk] = normalizeAzanVoiceId(rawVal, pk === 'fajr');
+              }
+            });
+          }
+          const normalizedPrayerConfigs: Partial<Record<PrayerKey, any>> = {
+            ...(parsed.prayerConfigs || {}),
+          };
+          (['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] as PrayerKey[]).forEach((pk) => {
+            if (normalizedPrayerConfigs[pk]?.azanVoice) {
+              normalizedPrayerConfigs[pk] = {
+                ...normalizedPrayerConfigs[pk],
+                azanVoice: normalizeAzanVoiceId(
+                  normalizedPrayerConfigs[pk].azanVoice,
+                  pk === 'fajr'
+                ),
+              };
+            }
+          });
+          const mergedAppSounds = {
+            ...DEFAULT_PROFILE.appSounds,
+            ...(parsed.appSounds || {}),
+          };
+          if (mergedAppSounds.regularAzan?.trackId) {
+            mergedAppSounds.regularAzan = {
+              ...mergedAppSounds.regularAzan,
+              trackId: normalizeAzanVoiceId(mergedAppSounds.regularAzan.trackId, false),
+            };
+          }
+          if (mergedAppSounds.fajrAzan?.trackId) {
+            mergedAppSounds.fajrAzan = {
+              ...mergedAppSounds.fajrAzan,
+              trackId: normalizeAzanVoiceId(mergedAppSounds.fajrAzan.trackId, true),
+            };
+          }
+
           return {
             ...DEFAULT_PROFILE,
             ...parsed,
+            azanVoice: normalizeAzanVoiceId(parsed.azanVoice, false),
+            fajrAzanVoice: normalizeAzanVoiceId(parsed.fajrAzanVoice, true),
+            prayerAzanVoices: normalizedPrayerAzanVoices,
+            prayerConfigs: normalizedPrayerConfigs,
             onboardingCompleted: resolvedOnboardingCompleted,
             city: resolvedCity,
             calculationMethod: resolvedCalcMethod,
@@ -249,10 +300,7 @@ export default function App() {
               ...DEFAULT_PROFILE.prayersToday,
               ...(parsed.prayersToday || {}),
             },
-            appSounds: {
-              ...DEFAULT_PROFILE.appSounds,
-              ...(parsed.appSounds || {}),
-            },
+            appSounds: mergedAppSounds,
           };
         }
       }
@@ -297,6 +345,7 @@ export default function App() {
   const [tasbihOpen, setTasbihOpen] = useState(false);
   const [namesOpen, setNamesOpen] = useState(false);
   const [recitationsOpen, setRecitationsOpen] = useState(false);
+  const [azanLibraryOpen, setAzanLibraryOpen] = useState(false);
   const [wallpapersOpen, setWallpapersOpen] = useState(false);
   const [prophetsOpen, setProphetsOpen] = useState(false);
   const [prayerSettingsKey, setPrayerSettingsKey] = useState<PrayerKey | null>(null);
@@ -307,6 +356,10 @@ export default function App() {
   const [firstTimeSetupOpen, setFirstTimeSetupOpen] = useState<boolean>(
     () => !Boolean(user.onboardingCompleted)
   );
+
+  useEffect(() => {
+    hydrateAzanDownloadManager().catch(() => {});
+  }, []);
 
   useEffect(() => {
     const prefersReduced =
@@ -639,9 +692,10 @@ export default function App() {
         }
       }
 
-      // 1. Check Azan / Prayer alerts using per-prayer independent configuration
+      // 1. Check Azan / Prayer alerts using per-prayer independent configuration (obligatory prayers only; Sunrise & Duha use dedicated schedulers)
       const prayerMatch = calculated.find(
         (p) =>
+          isObligatoryPrayer(p.key) &&
           p.timestamp.getHours() === now.getHours() &&
           p.timestamp.getMinutes() === now.getMinutes()
       );
@@ -707,7 +761,9 @@ export default function App() {
                 pCfg.alertMode !== 'silent'
               ) {
                 const voice =
-                  pCfg.azanVoice || secAzanCfg?.trackId || (isFajr ? 'abdulbasit_fajr' : 'makkah');
+                  pCfg.azanVoice ||
+                  secAzanCfg?.trackId ||
+                  (isFajr ? DEFAULT_FAJR_AZAN_ID : DEFAULT_REGULAR_AZAN_ID);
                 const durationMs = pCfg.alertMode === 'short_tone' ? 12000 : undefined;
 
                 setSmartAzanAudioPlaying(true);
@@ -814,46 +870,8 @@ export default function App() {
         }
       }
 
-      // 3. Check Duha (uses calculated Duha prayer + per-prayer config + attached Surah Ad-Duha audio) and Qiyam al-Layl alerts
-      const duhaPrayer = calculated.find((p) => p.key === 'duha');
-      const duhaCfg = getPrayerConfig(currentUser, 'duha');
-      const isDuhaAlertEnabled = extSetup.prayerAlerts.duha !== false && duhaCfg.soundEnabled;
-      if (duhaPrayer && isDuhaAlertEnabled) {
-        const duhaTimeStr = `${String(duhaPrayer.timestamp.getHours()).padStart(2, '0')}:${String(
-          duhaPrayer.timestamp.getMinutes()
-        ).padStart(2, '0')}`;
-        if (currentTimeStr === duhaTimeStr) {
-          const duhaKey = `${currentDateKey}_duha_${duhaTimeStr}`;
-          if (lastTriggeredDuhaQiyamRef.current !== duhaKey) {
-            lastTriggeredDuhaQiyamRef.current = duhaKey;
-            if (!isNativeAndroid && currentUser.soundEnabled && duhaCfg.alertMode !== 'silent') {
-              if (duhaCfg.alertMode === 'vibrate_only' && navigator.vibrate) {
-                navigator.vibrate([200, 100, 200]);
-              } else if (!duhaCfg.azanVoice || duhaCfg.azanVoice === 'duha_surah') {
-                soundService.playDuha(undefined, undefined, duhaCfg.volumePercent);
-              } else {
-                soundService.playAzan(
-                  duhaCfg.azanVoice,
-                  false,
-                  undefined,
-                  undefined,
-                  duhaCfg.volumePercent
-                );
-              }
-            }
-            if (!isNativeAndroid && 'Notification' in window && Notification.permission === 'granted') {
-              try {
-                new Notification('حان الآن وقت صلاة الضحى (صلاة الأوابين)', {
-                  body: '«يُصْبِحُ عَلَى كُلِّ سُلَامَى مِنْ أَحَدِكُمْ صَدَقَةٌ... وَيُجْزِئُ مِنْ ذَلِكَ رَكْعَتَانِ يَرْكَعُهُمَا مِنَ الضُّحَى»',
-                  icon: '/assets/icons/prayer.png?v=2',
-                });
-              } catch {
-                // ignore
-              }
-            }
-          }
-        }
-      }
+      // 3. Sunrise Alert & Duha Prayer Alert are scheduled accurately via reminderScheduler
+      //    (including offset calculations, independent audio tracks, volumes, notification-only mode, and Android native sync).
 
       if (extSetup.qiyamNightAlertEnabled && currentTimeStr === extSetup.qiyamNightTime) {
         const qiyamKey = `${currentDateKey}_qiyam_${extSetup.qiyamNightTime}`;
@@ -1525,6 +1543,7 @@ export default function App() {
             }))
           }
           onOpenPrayerSettings={(key) => setPrayerSettingsKey(key)}
+          onOpenAzanLibrary={() => setAzanLibraryOpen(true)}
           onOpenLocationSettings={() => {
             setPrayerOpen(false);
             setActiveTab('settings');
@@ -1538,6 +1557,7 @@ export default function App() {
           isOpen={prayerSettingsKey !== null}
           initialPrayerKey={prayerSettingsKey || 'fajr'}
           user={user}
+          onOpenAzanLibrary={() => setAzanLibraryOpen(true)}
           onClose={() => {
             setPrayerSettingsKey(null);
             if (activeTab === 'prayer') {
@@ -1614,6 +1634,11 @@ export default function App() {
             if (activeTab === 'more') setActiveTab('home');
           }}
           defaultSubTab={moreSubTab}
+          onOpenAzanLibrary={() => {
+            setMoreOpen(false);
+            if (activeTab === 'more') setActiveTab('home');
+            setAzanLibraryOpen(true);
+          }}
         />
       </MotionModalPresence>
 
@@ -1625,6 +1650,7 @@ export default function App() {
             if (activeTab === 'settings') setActiveTab('home');
           }}
           user={user}
+          onOpenAzanLibrary={() => setAzanLibraryOpen(true)}
           onUpdateCity={(newCity) => {
             savePersistentLocation(newCity);
             setUser((prev) => ({
@@ -1698,7 +1724,7 @@ export default function App() {
             });
             setSmartAzanMinimized(false);
             setSmartAzanAudioPlaying(true);
-            soundService.playAzan(user.azanVoice || 'makkah', false, () => {
+            soundService.playAzan(user.azanVoice || DEFAULT_REGULAR_AZAN_ID, false, () => {
               setSmartAzanAudioPlaying(false);
             });
           }}
@@ -1738,6 +1764,8 @@ export default function App() {
         <NotificationsModal
           isOpen={notificationsOpen}
           onClose={() => setNotificationsOpen(false)}
+          user={user}
+          onUpdateUser={setUser}
         />
       </MotionModalPresence>
 
@@ -1781,6 +1809,70 @@ export default function App() {
           onOpenSurahPage={(surahNum) => {
             setRecitationsOpen(false);
             handleOpenReaderAt(surahNum, 1);
+          }}
+        />
+      </MotionModalPresence>
+
+      <MotionModalPresence isOpen={azanLibraryOpen} modalKey="azan-library-modal" zIndexClass="z-[70]">
+        <AzanLibraryModal
+          isOpen={azanLibraryOpen}
+          onClose={() => setAzanLibraryOpen(false)}
+          currentDefaultAzan={user.azanVoice}
+          currentFajrAzan={user.fajrAzanVoice}
+          onSelectAsDefaultAzan={(voiceId: string, forFajr: boolean) => {
+            setUser((prev) => {
+              const nextConfigs = { ...(prev.prayerConfigs || {}) };
+              if (forFajr) {
+                if (nextConfigs.fajr) {
+                  nextConfigs.fajr = { ...nextConfigs.fajr, azanVoice: voiceId };
+                }
+                return {
+                  ...prev,
+                  fajrAzanVoice: voiceId,
+                  prayerConfigs: nextConfigs,
+                  prayerAzanVoices: { ...(prev.prayerAzanVoices || {}), fajr: voiceId },
+                  appSounds: prev.appSounds
+                    ? {
+                        ...prev.appSounds,
+                        fajrAzan: {
+                          enabled: prev.appSounds.fajrAzan?.enabled !== false,
+                          volumePercent: prev.appSounds.fajrAzan?.volumePercent ?? 100,
+                          ...(prev.appSounds.fajrAzan || {}),
+                          trackId: voiceId,
+                        },
+                      }
+                    : prev.appSounds,
+                };
+              }
+              (['dhuhr', 'asr', 'maghrib', 'isha'] as PrayerKey[]).forEach((pk) => {
+                if (nextConfigs[pk]) {
+                  nextConfigs[pk] = { ...nextConfigs[pk]!, azanVoice: voiceId };
+                }
+              });
+              return {
+                ...prev,
+                azanVoice: voiceId,
+                prayerConfigs: nextConfigs,
+                prayerAzanVoices: {
+                  ...(prev.prayerAzanVoices || {}),
+                  dhuhr: voiceId,
+                  asr: voiceId,
+                  maghrib: voiceId,
+                  isha: voiceId,
+                },
+                appSounds: prev.appSounds
+                  ? {
+                      ...prev.appSounds,
+                      regularAzan: {
+                        enabled: prev.appSounds.regularAzan?.enabled !== false,
+                        volumePercent: prev.appSounds.regularAzan?.volumePercent ?? 100,
+                        ...(prev.appSounds.regularAzan || {}),
+                        trackId: voiceId,
+                      },
+                    }
+                  : prev.appSounds,
+              };
+            });
           }}
         />
       </MotionModalPresence>

@@ -1,9 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Bell, ChevronRight } from 'lucide-react';
+import { PrayerKey, UserProfile } from '../../types';
+import { reminderScheduler } from '../../utils/reminderScheduler';
 
 interface NotificationsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  user?: UserProfile;
+  onUpdateUser?: (updater: (prev: UserProfile) => UserProfile) => void;
 }
 
 type NotificationSettingKey =
@@ -12,31 +16,174 @@ type NotificationSettingKey =
   | 'asr'
   | 'maghrib'
   | 'isha'
+  | 'sunrise'
+  | 'duha'
   | 'sabahAzkar'
   | 'masaaAzkar'
-  | 'fridayKahf'
-  | 'qiyam';
+  | 'salawat'
+  | 'qiyamFirst'
+  | 'qiyamMidnight'
+  | 'qiyamLast';
 
 export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   isOpen,
   onClose,
+  user,
+  onUpdateUser,
 }) => {
-  const [settings, setSettings] = useState<Record<NotificationSettingKey, boolean>>({
+  const [remState, setRemState] = useState(() => reminderScheduler.getSettings());
+  const [fallbackState, setFallbackState] = useState<Record<NotificationSettingKey, boolean>>({
     fajr: true,
     dhuhr: true,
     asr: true,
     maghrib: true,
     isha: true,
+    sunrise: true,
+    duha: true,
     sabahAzkar: true,
     masaaAzkar: true,
-    fridayKahf: true,
-    qiyam: false,
+    salawat: true,
+    qiyamFirst: true,
+    qiyamMidnight: false,
+    qiyamLast: true,
   });
+
+  useEffect(() => {
+    const unsub = reminderScheduler.subscribe((next) => setRemState(next));
+    return () => unsub();
+  }, []);
 
   if (!isOpen) return null;
 
+  const isEnabled = (key: NotificationSettingKey): boolean => {
+    if (
+      key === 'fajr' ||
+      key === 'dhuhr' ||
+      key === 'asr' ||
+      key === 'maghrib' ||
+      key === 'isha'
+    ) {
+      if (user) {
+        const cfg = user.prayerConfigs?.[key];
+        if (cfg && typeof cfg.soundEnabled === 'boolean') return cfg.soundEnabled;
+        if (user.prayerAzanEnabled && typeof user.prayerAzanEnabled[key] === 'boolean') {
+          return Boolean(user.prayerAzanEnabled[key]);
+        }
+        return true;
+      }
+      return fallbackState[key];
+    }
+
+    switch (key) {
+      case 'sunrise':
+        return remState.sunriseAlert?.enabled !== false;
+      case 'duha':
+        return remState.duhaAlert?.enabled !== false;
+      case 'sabahAzkar':
+        return remState.morningAzkar.enabled;
+      case 'masaaAzkar':
+        return remState.eveningAzkar.enabled;
+      case 'salawat':
+        return remState.salawat.enabled;
+      case 'qiyamFirst':
+        return remState.qiyam?.firstThirdEnabled !== false;
+      case 'qiyamMidnight':
+        return Boolean(remState.qiyam?.midnightEnabled);
+      case 'qiyamLast':
+        return remState.qiyam?.lastThirdEnabled !== false;
+      default:
+        return fallbackState[key];
+    }
+  };
+
   const toggleSetting = (key: NotificationSettingKey) => {
-    setSettings((prev) => ({ ...prev, [key]: !prev[key] }));
+    const nextVal = !isEnabled(key);
+    setFallbackState((prev) => ({ ...prev, [key]: nextVal }));
+
+    if (
+      (key === 'fajr' ||
+        key === 'dhuhr' ||
+        key === 'asr' ||
+        key === 'maghrib' ||
+        key === 'isha') &&
+      onUpdateUser
+    ) {
+      const prayerKey = key as PrayerKey;
+      onUpdateUser((prev) => {
+        const prevConfigs = { ...(prev.prayerConfigs || {}) };
+        if (prevConfigs[prayerKey]) {
+          prevConfigs[prayerKey] = {
+            ...prevConfigs[prayerKey]!,
+            soundEnabled: nextVal,
+          };
+        }
+        return {
+          ...prev,
+          prayerConfigs: prevConfigs,
+          prayerAzanEnabled: {
+            ...(prev.prayerAzanEnabled || {}),
+            [prayerKey]: nextVal,
+          },
+        };
+      });
+      return;
+    }
+
+    if (key === 'sunrise') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        sunriseAlert: {
+          enabled: nextVal,
+          audioFile: prev.sunriseAlert?.audioFile || 'salawat_1',
+          volumePercent: prev.sunriseAlert?.volumePercent ?? 85,
+          notificationOnly: Boolean(prev.sunriseAlert?.notificationOnly),
+        },
+      }));
+      reminderScheduler.rescheduleAll();
+    } else if (key === 'duha') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        duhaAlert: {
+          enabled: nextVal,
+          minutesAfterSunrise: prev.duhaAlert?.minutesAfterSunrise ?? 20,
+          audioFile: prev.duhaAlert?.audioFile || 'duha_surah',
+          volumePercent: prev.duhaAlert?.volumePercent ?? 90,
+          notificationOnly: Boolean(prev.duhaAlert?.notificationOnly),
+        },
+      }));
+      reminderScheduler.rescheduleAll();
+    } else if (key === 'sabahAzkar') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        morningAzkar: { ...prev.morningAzkar, enabled: nextVal },
+      }));
+      reminderScheduler.rescheduleAll();
+    } else if (key === 'masaaAzkar') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        eveningAzkar: { ...prev.eveningAzkar, enabled: nextVal },
+      }));
+      reminderScheduler.rescheduleAll();
+    } else if (key === 'salawat') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        salawat: { ...prev.salawat, enabled: nextVal },
+      }));
+      reminderScheduler.rescheduleAll();
+    } else if (key === 'qiyamFirst' || key === 'qiyamMidnight' || key === 'qiyamLast') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        qiyam: {
+          ...prev.qiyam,
+          ...(key === 'qiyamFirst'
+            ? { firstThirdEnabled: nextVal }
+            : key === 'qiyamMidnight'
+            ? { midnightEnabled: nextVal }
+            : { lastThirdEnabled: nextVal }),
+        },
+      }));
+      reminderScheduler.rescheduleAll();
+    }
   };
 
   return (
@@ -59,7 +206,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 تنبيهات الأذان والأذكار
               </h2>
               <p className="text-[11px] text-gray-500">
-                إدارة إشعارات الصلوات الخمس والأذكار
+                إدارة إشعارات الصلوات الخمس والشروق والضحى والأذكار وقيام الليل
               </p>
             </div>
           </div>
@@ -79,59 +226,69 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 { id: 'maghrib', label: 'أذان صلاة المغرب' },
                 { id: 'isha', label: 'أذان صلاة العشاء' },
               ] as const
-            ).map((item) => (
-              <div
-                key={item.id}
-                onClick={() => toggleSetting(item.id)}
-                className="flex items-center justify-between p-2.5 rounded-xl hover:bg-gray-50 cursor-pointer transition-colors"
-              >
+            ).map((item) => {
+              const active = isEnabled(item.id);
+              return (
                 <div
-                  className={`w-10 h-6 rounded-full p-1 transition-colors ${
-                    settings[item.id] ? 'bg-emerald-600' : 'bg-gray-200'
-                  }`}
+                  key={item.id}
+                  onClick={() => toggleSetting(item.id)}
+                  className="flex items-center justify-between p-2.5 rounded-xl hover:bg-gray-50 cursor-pointer transition-colors"
                 >
                   <div
-                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                      settings[item.id] ? '-translate-x-4' : 'translate-x-0'
+                    className={`w-10 h-6 rounded-full p-1 transition-colors ${
+                      active ? 'bg-emerald-600' : 'bg-gray-200'
                     }`}
-                  />
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                        active ? '-translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </div>
+                  <span className="text-xs font-bold text-gray-700">{item.label}</span>
                 </div>
-                <span className="text-xs font-bold text-gray-700">{item.label}</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="moazen-widget p-4 rounded-2xl border border-gray-100 shadow-xs space-y-2.5">
             <h4 className="text-xs font-bold text-gray-800 text-right pb-1 border-b border-gray-100">
-              تنبيهات الطاعات والأذكار:
+              تنبيهات الشروق والضحى والطاعات والأذكار:
             </h4>
             {(
               [
-                { id: 'sabahAzkar', label: 'تذكير أذكار الصباح (بعد الشروق)' },
-                { id: 'masaaAzkar', label: 'تذكير أذكار المساء (بعد العصر)' },
-                { id: 'fridayKahf', label: 'تذكير قراءة سورة الكهف كل جمعة' },
-                { id: 'qiyam', label: 'تنبيه قيام الليل (الثلث الأخير)' },
+                { id: 'sunrise', label: 'تنبيه وقت الشروق المستقل' },
+                { id: 'duha', label: 'تنبيه صلاة الضحى (الأوابين)' },
+                { id: 'sabahAzkar', label: 'تذكير أذكار الصباح' },
+                { id: 'masaaAzkar', label: 'تذكير أذكار المساء' },
+                { id: 'salawat', label: 'تذكير الصلاة على النبي ﷺ' },
+                { id: 'qiyamFirst', label: 'قيام الليل — الثلث الأول من الليل' },
+                { id: 'qiyamMidnight', label: 'قيام الليل — منتصف الليل الشرعي' },
+                { id: 'qiyamLast', label: 'قيام الليل — الثلث الأخير والأسحار' },
               ] as const
-            ).map((item) => (
-              <div
-                key={item.id}
-                onClick={() => toggleSetting(item.id)}
-                className="flex items-center justify-between p-2.5 rounded-xl hover:bg-gray-50 cursor-pointer transition-colors"
-              >
+            ).map((item) => {
+              const active = isEnabled(item.id);
+              return (
                 <div
-                  className={`w-10 h-6 rounded-full p-1 transition-colors ${
-                    settings[item.id] ? 'bg-emerald-600' : 'bg-gray-200'
-                  }`}
+                  key={item.id}
+                  onClick={() => toggleSetting(item.id)}
+                  className="flex items-center justify-between p-2.5 rounded-xl hover:bg-gray-50 cursor-pointer transition-colors"
                 >
                   <div
-                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                      settings[item.id] ? '-translate-x-4' : 'translate-x-0'
+                    className={`w-10 h-6 rounded-full p-1 transition-colors ${
+                      active ? 'bg-emerald-600' : 'bg-gray-200'
                     }`}
-                  />
+                  >
+                    <div
+                      className={`w-4 h-4 rounded-full bg-white transition-transform ${
+                        active ? '-translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </div>
+                  <span className="text-xs font-bold text-gray-700">{item.label}</span>
                 </div>
-                <span className="text-xs font-bold text-gray-700">{item.label}</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

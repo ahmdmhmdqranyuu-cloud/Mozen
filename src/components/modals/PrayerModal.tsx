@@ -25,7 +25,7 @@ import {
   ActiveIqamaCountdown,
 } from '../../utils/prayerTimes';
 import { hasUserConfirmedLocation } from '../../data/worldCitiesData';
-import { AZAN_VOICES, IQAMA_VOICES, soundService } from '../../utils/audioPlayer';
+import { getCombinedAzanVoices, IQAMA_VOICES, soundService } from '../../utils/audioPlayer';
 import { getPrayerConfig, isObligatoryPrayer } from '../../utils/prayerSettings';
 
 const QADA_STORAGE_KEY = 'moazen_qada_counts_v1';
@@ -40,6 +40,7 @@ interface PrayerModalProps {
   onUpdateCalculationMethod?: (methodId: string) => void;
   onOpenLocationSettings?: () => void;
   onOpenPrayerSettings?: (prayerKey: PrayerKey) => void;
+  onOpenAzanLibrary?: () => void;
 }
 
 export const PrayerModal: React.FC<PrayerModalProps> = ({
@@ -52,9 +53,11 @@ export const PrayerModal: React.FC<PrayerModalProps> = ({
   onUpdateCalculationMethod,
   onOpenLocationSettings,
   onOpenPrayerSettings,
+  onOpenAzanLibrary,
 }) => {
   const [playingAzanVoice, setPlayingAzanVoice] = useState<string | null>(null);
   const [playingIqamaVoice, setPlayingIqamaVoice] = useState<string | null>(null);
+  const [, setAzanCatalogRevision] = useState(0);
   const [activeIqama, setActiveIqama] = useState<ActiveIqamaCountdown | null>(null);
   const [qadaCounts, setQadaCounts] = useState<Record<string, number>>(() => {
     try {
@@ -75,6 +78,12 @@ export const PrayerModal: React.FC<PrayerModalProps> = ({
   });
 
   const iqamaIntervals = user.iqamaIntervals || DEFAULT_IQAMA_MINUTES;
+
+  useEffect(() => {
+    const refresh = () => setAzanCatalogRevision((r) => r + 1);
+    window.addEventListener('azanLibraryUpdated', refresh);
+    return () => window.removeEventListener('azanLibraryUpdated', refresh);
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -478,9 +487,19 @@ export const PrayerModal: React.FC<PrayerModalProps> = ({
 
           {/* Azan Voice Preview */}
           <div className="moazen-widget rounded-2xl p-4 border border-gray-100 shadow-xs">
-            <h4 className="text-xs font-bold text-gray-800 mb-2">الاستماع إلى الأذان بأصوات مختلفة:</h4>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h4 className="text-xs font-bold text-gray-800">الاستماع إلى الأذان بأصوات مختلفة:</h4>
+              {onOpenAzanLibrary && (
+                <button
+                  onClick={onOpenAzanLibrary}
+                  className="text-[11px] font-bold text-[#104B40] bg-[#104B40]/10 hover:bg-[#104B40]/15 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+                >
+                  مكتبة الأذانات
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-1">
-              {AZAN_VOICES.map((voice) => {
+              {getCombinedAzanVoices(false).map((voice) => {
                 const isPlaying = playingAzanVoice === voice.id;
                 return (
                   <button

@@ -117,8 +117,16 @@ public class BootReceiver extends BroadcastReceiver {
             }
             String asrMethod = prefs.getString("asr_method", "standard");
             String highLatRule = prefs.getString("high_latitude_rule", "angle_based");
-            String azanVoice = prefs.getString("azan_voice", "makkah");
+            String azanVoice = prefs.getString("azan_voice", "abdulbasit");
+            if ("makkah".equals(azanVoice) || "madinah".equals(azanVoice) || "alaqsa".equals(azanVoice)
+                    || "cairo".equals(azanVoice) || "ibrahim_madani".equals(azanVoice)
+                    || "mohamed_rifaat".equals(azanVoice) || "mustafa_ismail".equals(azanVoice)) {
+                azanVoice = "abdulbasit";
+            }
             String fajrVoice = prefs.getString("fajr_voice", "abdulbasit_fajr");
+            if ("madinah_fajr".equals(fajrVoice) || "fajr".equals(fajrVoice)) {
+                fajrVoice = "abdulbasit_fajr";
+            }
             boolean azanSoundEnabled = prefs.getBoolean("azanSoundEnabled", true);
             boolean fajrSoundEnabled = prefs.getBoolean("fajr_sound_enabled", azanSoundEnabled);
             int fajrVolumePercent = Math.max(0, Math.min(100, prefs.getInt("fajr_volume_percent", 100)));
@@ -139,23 +147,59 @@ public class BootReceiver extends BroadcastReceiver {
             int ishaOff = prefs.getInt("offset_isha", 0);
 
             boolean salawatEnabled = prefs.getBoolean("salawat_enabled", true);
-            boolean salawatAutoAfterFajrIqama = prefs.getBoolean("salawat_auto_after_fajr_iqama", true);
-            String salawatTime = prefs.getString("salawat_time", "06:00");
+            boolean salawatAutoAfterFajrIqama = false;
+            String salawatTime = prefs.getString("salawat_time", "00:00");
             String salawatEndTime = prefs.getString("salawat_end_time", "23:59");
             String salawatRepeatType = prefs.getString("salawat_repeat_type", "repeat");
             int salawatInterval = prefs.getInt("salawat_repeat_interval", 15);
             String salawatUnit = prefs.getString("salawat_repeat_unit", "minutes");
             String salawatAudio = prefs.getString("salawat_audio", "salawat_1");
             int salawatVolumePercent = Math.max(0, Math.min(100, prefs.getInt("salawat_volume_percent", otherAlertsVolumePercent)));
+            boolean salawatNotificationOnly = prefs.getBoolean("salawat_notification_only", false);
 
+            int azkarVolumePercent = Math.max(0, Math.min(100, prefs.getInt("azkar_volume_percent", 100)));
             boolean morningAzkarEnabled = prefs.getBoolean("morning_azkar_enabled", true);
             String morningAzkarTime = prefs.getString("morning_azkar_time", "08:00");
             String morningAzkarAudio = prefs.getString("morning_azkar_audio", "azkar_sabah");
+            int morningAzkarVolumePercent = Math.max(0, Math.min(100, prefs.getInt("morning_azkar_volume_percent", azkarVolumePercent)));
+            boolean morningAzkarNotificationOnly = prefs.getBoolean("morning_azkar_notification_only", false);
 
             boolean eveningAzkarEnabled = prefs.getBoolean("evening_azkar_enabled", true);
             String eveningAzkarTime = prefs.getString("evening_azkar_time", "21:00");
             String eveningAzkarAudio = prefs.getString("evening_azkar_audio", "azkar_massa");
-            int azkarVolumePercent = Math.max(0, Math.min(100, prefs.getInt("azkar_volume_percent", 100)));
+            int eveningAzkarVolumePercent = Math.max(0, Math.min(100, prefs.getInt("evening_azkar_volume_percent", azkarVolumePercent)));
+            boolean eveningAzkarNotificationOnly = prefs.getBoolean("evening_azkar_notification_only", false);
+
+            boolean sunriseAlertEnabled = prefs.getBoolean("sunrise_alert_enabled", true);
+            String sunriseAlertAudio = prefs.getString("sunrise_alert_audio", "salawat_1");
+            int sunriseAlertVolumePercent = Math.max(0, Math.min(100, prefs.getInt("sunrise_alert_volume_percent", 85)));
+            boolean sunriseAlertNotificationOnly = prefs.getBoolean("sunrise_alert_notification_only", false);
+            int sunriseAlertOffsetMinutes = Math.max(-30, Math.min(30, prefs.getInt("sunrise_alert_offset_minutes", 0)));
+
+            boolean duhaAlertEnabled = prefs.getBoolean("duha_alert_enabled", true);
+            int duhaMinutesAfterSunrise = Math.max(15, Math.min(180, prefs.getInt("duha_minutes_after_sunrise", 20)));
+            String duhaAlertAudio = prefs.getString("duha_alert_audio", "duha_surah");
+            int duhaAlertVolumePercent = Math.max(0, Math.min(100, prefs.getInt("duha_alert_volume_percent", 90)));
+            boolean duhaAlertNotificationOnly = prefs.getBoolean("duha_alert_notification_only", false);
+
+            boolean qiyamAutoPlaySound = prefs.getBoolean("qiyam_auto_play_sound", true);
+            boolean qiyamFirstThirdEnabled = prefs.getBoolean("qiyam_first_third_enabled", false);
+            String qiyamFirstThirdAudio = prefs.getString("qiyam_first_third_audio", "qiyam_first_third");
+            int qiyamFirstThirdVol = Math.max(0, Math.min(100, prefs.getInt("qiyam_first_third_volume_percent", 85)));
+            int qiyamFirstThirdLeadMins = Math.max(0, Math.min(60, prefs.getInt("qiyam_first_third_lead_minutes", 0)));
+            boolean qiyamFirstThirdNotifOnly = prefs.getBoolean("qiyam_first_third_notification_only", false);
+
+            boolean qiyamMidnightEnabled = prefs.getBoolean("qiyam_midnight_enabled", false);
+            String qiyamMidnightAudio = prefs.getString("qiyam_midnight_audio", "qiyam_first_third");
+            int qiyamMidnightVol = Math.max(0, Math.min(100, prefs.getInt("qiyam_midnight_volume_percent", 85)));
+            int qiyamMidnightLeadMins = Math.max(0, Math.min(60, prefs.getInt("qiyam_midnight_lead_minutes", 0)));
+            boolean qiyamMidnightNotifOnly = prefs.getBoolean("qiyam_midnight_notification_only", false);
+
+            boolean qiyamLastThirdEnabled = prefs.getBoolean("qiyam_last_third_enabled", true);
+            String qiyamLastThirdAudio = prefs.getString("qiyam_last_third_audio", "qiyam_last_third");
+            int qiyamLastThirdVol = Math.max(0, Math.min(100, prefs.getInt("qiyam_last_third_volume_percent", 90)));
+            int qiyamLastThirdLeadMins = Math.max(0, Math.min(60, prefs.getInt("qiyam_last_third_lead_minutes", 0)));
+            boolean qiyamLastThirdNotifOnly = prefs.getBoolean("qiyam_last_third_notification_only", false);
 
             boolean musaharatiEnabled = prefs.getBoolean("musaharati_enabled", false);
             String musaharatiTime = prefs.getString("musaharati_time", "03:30");
@@ -324,19 +368,14 @@ public class BootReceiver extends BroadcastReceiver {
                         }
                     }
 
-                    boolean shouldScheduleMain = isObligatory || soundEnabledArr[pIdx] || silentDuringArr[pIdx];
-                    if (shouldScheduleMain && prayerEpochMs > nowMs) {
-                        boolean isDuha = "duha".equals(pKey);
-                        String mainSection = isObligatory ? "prayer_azan" : (isDuha ? "duha_prayer" : "prePrayerAlert");
+                    if (isObligatory && prayerEpochMs > nowMs) {
                         JSONObject azanObj = new JSONObject();
-                        azanObj.put("section", mainSection);
+                        azanObj.put("section", "prayer_azan");
                         azanObj.put("prayerKey", pKey);
                         azanObj.put("prayerName", pName);
                         azanObj.put("cityName", cityName);
-                        azanObj.put("title", isObligatory ? ("حان الآن موعد أذان " + pName) : ("حان الآن وقت " + pName));
-                        azanObj.put("body", isObligatory
-                                ? ("الله أكبر • حان وقت صلاة " + pName + " حسب توقيت " + cityName)
-                                : ("حان الآن وقت " + pName + " حسب توقيت " + cityName));
+                        azanObj.put("title", "حان الآن موعد أذان " + pName);
+                        azanObj.put("body", "الله أكبر • حان وقت صلاة " + pName + " حسب توقيت " + cityName);
                         azanObj.put("triggerEpochMs", prayerEpochMs);
                         azanObj.put("audioTrackId", azanVoiceArr[pIdx]);
                         azanObj.put("volumePercent", volumePercentArr[pIdx]);
@@ -344,7 +383,7 @@ public class BootReceiver extends BroadcastReceiver {
                         azanObj.put("silentDuringPrayer", silentDuringArr[pIdx]);
                         azanObj.put("duaAfterPrayerEnabled", duaAfterArr[pIdx]);
                         azanObj.put("duaAfterVoice", duaAfterVoiceArr[pIdx]);
-                        azanObj.put("iqamaDurationMinutes", isObligatory && iqamaEnabledArr[pIdx] ? iqamaMinutesArr[pIdx] : 0);
+                        azanObj.put("iqamaDurationMinutes", iqamaEnabledArr[pIdx] ? iqamaMinutesArr[pIdx] : 0);
                         azanObj.put("autoPlay", soundEnabledArr[pIdx]);
                         priorityArray.put(azanObj);
                     }
@@ -375,7 +414,7 @@ public class BootReceiver extends BroadcastReceiver {
                     }
 
                     // Schedule «هل صليت؟» check-in notification (+5m after Iqama if active, else +5m after prayer time)
-                    if (didYouPrayEnabledArr[pIdx]) {
+                    if (didYouPrayEnabledArr[pIdx] && isObligatory) {
                         long didPrayEpochMs = prayerEpochMs + (hasIqamaSlot ? (iqamaDelayMins + 5L) : 5L) * 60_000L;
                         while (seenDidPrayEpochs.contains(didPrayEpochMs)) {
                             didPrayEpochMs += 1000L;
@@ -394,18 +433,116 @@ public class BootReceiver extends BroadcastReceiver {
                     }
                 }
 
+                // Independent Sunrise Alert (never confused with Fajr)
+                long sunriseBaseEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(cityDayCal, times.sunriseMinutes);
+                if (sunriseAlertEnabled) {
+                    long sunriseTriggerMs = sunriseBaseEpochMs + (sunriseAlertOffsetMinutes * 60_000L);
+                    if (sunriseTriggerMs > nowMs) {
+                        JSONObject srObj = new JSONObject();
+                        srObj.put("section", "sunrise_alert");
+                        srObj.put("prayerKey", "sunrise");
+                        srObj.put("prayerName", "الشروق");
+                        srObj.put("cityName", cityName);
+                        srObj.put("title", "حان الآن وقت شروق الشمس");
+                        srObj.put("body", "أشرقت الشمس في " + cityName + " • انتهى وقت الفجر ودخل النهار المبارك");
+                        srObj.put("triggerEpochMs", sunriseTriggerMs);
+                        srObj.put("audioTrackId", sunriseAlertAudio);
+                        srObj.put("volumePercent", sunriseAlertVolumePercent);
+                        srObj.put("notificationOnly", sunriseAlertNotificationOnly);
+                        srObj.put("autoPlay", !sunriseAlertNotificationOnly);
+                        priorityArray.put(srObj);
+                    }
+                }
+
+                // Independent Duha Prayer Alert (computed directly from Sunrise + configured offset)
+                if (duhaAlertEnabled) {
+                    long duhaTriggerMs = sunriseBaseEpochMs + (duhaMinutesAfterSunrise * 60_000L);
+                    if (duhaTriggerMs > nowMs) {
+                        JSONObject duhaObj = new JSONObject();
+                        duhaObj.put("section", "duha_prayer");
+                        duhaObj.put("prayerKey", "duha");
+                        duhaObj.put("prayerName", "الضحى");
+                        duhaObj.put("cityName", cityName);
+                        duhaObj.put("title", "حان الآن وقت صلاة الضحى (صلاة الأوابين)");
+                        duhaObj.put("body", "بعد الشروق بـ " + duhaMinutesAfterSunrise + " دقيقة في " + cityName + " • «يُجْزِئُ مِنْ ذَلِكَ رَكْعَتَانِ يَرْكَعُهُمَا مِنَ الضُّحَى»");
+                        duhaObj.put("triggerEpochMs", duhaTriggerMs);
+                        duhaObj.put("audioTrackId", duhaAlertAudio);
+                        duhaObj.put("volumePercent", duhaAlertVolumePercent);
+                        duhaObj.put("notificationOnly", duhaAlertNotificationOnly);
+                        duhaObj.put("autoPlay", !duhaAlertNotificationOnly);
+                        priorityArray.put(duhaObj);
+                    }
+                }
+
+                // 3-Period Qiyam al-Layl (computed dynamically from Today Maghrib -> Tomorrow Fajr)
+                if (qiyamFirstThirdEnabled || qiyamMidnightEnabled || qiyamLastThirdEnabled) {
+                    PrayerTimeCalculator.NightThirds nt = PrayerTimeCalculator.calculateNightThirds(
+                            cityDayCal, lat, lng, cityTimezoneId, calcMethod, asrMethod, highLatRule, offsets[5], offsets[0]
+                    );
+                    if (qiyamFirstThirdEnabled) {
+                        long t1 = nt.firstThirdEndEpochMs - (qiyamFirstThirdLeadMins * 60_000L);
+                        if (t1 > nowMs) {
+                            boolean notifOnly = !qiyamAutoPlaySound || qiyamFirstThirdNotifOnly;
+                            JSONObject q1 = new JSONObject();
+                            q1.put("section", "qiyamFirstThird");
+                            q1.put("title", "قيام الليل • الثلث الأول من الليل");
+                            q1.put("body", "«يا أيها المزمل * قم الليل إلا قليلا» • طوبى لمن قام لله في أول الليل");
+                            q1.put("triggerEpochMs", t1);
+                            q1.put("audioTrackId", qiyamFirstThirdAudio);
+                            q1.put("volumePercent", qiyamFirstThirdVol);
+                            q1.put("notificationOnly", notifOnly);
+                            q1.put("autoPlay", !notifOnly);
+                            priorityArray.put(q1);
+                        }
+                    }
+                    if (qiyamMidnightEnabled) {
+                        long t2 = nt.midnightEpochMs - (qiyamMidnightLeadMins * 60_000L);
+                        if (t2 > nowMs) {
+                            boolean notifOnly = !qiyamAutoPlaySound || qiyamMidnightNotifOnly;
+                            JSONObject q2 = new JSONObject();
+                            q2.put("section", "qiyamMidnight");
+                            q2.put("title", "قيام الليل • منتصف الليل الشرعي");
+                            q2.put("body", "«تتجافى جنوبهم عن المضاجع» • ساعة هادئة للمناجاة وصلاة الليل");
+                            q2.put("triggerEpochMs", t2);
+                            q2.put("audioTrackId", qiyamMidnightAudio);
+                            q2.put("volumePercent", qiyamMidnightVol);
+                            q2.put("notificationOnly", notifOnly);
+                            q2.put("autoPlay", !notifOnly);
+                            priorityArray.put(q2);
+                        }
+                    }
+                    if (qiyamLastThirdEnabled) {
+                        long t3 = nt.lastThirdStartEpochMs - (qiyamLastThirdLeadMins * 60_000L);
+                        if (t3 > nowMs) {
+                            boolean notifOnly = !qiyamAutoPlaySound || qiyamLastThirdNotifOnly;
+                            JSONObject q3 = new JSONObject();
+                            q3.put("section", "qiyamLastThird");
+                            q3.put("title", "قيام الليل والأسحار • الثلث الأخير");
+                            q3.put("body", "«وَبِالْأَسْحَارِ هُمْ يَسْتَغْفِرُونَ» • ينزل ربنا تبارك وتعالى كل ليلة إلى سماء الدنيا");
+                            q3.put("triggerEpochMs", t3);
+                            q3.put("audioTrackId", qiyamLastThirdAudio);
+                            q3.put("volumePercent", qiyamLastThirdVol);
+                            q3.put("notificationOnly", notifOnly);
+                            q3.put("autoPlay", !notifOnly);
+                            priorityArray.put(q3);
+                        }
+                    }
+                }
+
                 if (morningAzkarEnabled) {
                     int morningMins = parseHHmm(morningAzkarTime, 8, 0);
                     long morningEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(deviceDayCal, morningMins);
                     if (morningEpochMs > nowMs) {
+                        boolean mNotifOnly = !azkarSoundEnabled || morningAzkarNotificationOnly;
                         JSONObject mObj = new JSONObject();
                         mObj.put("section", "morningAzkar");
                         mObj.put("title", "أذكار الصباح المباركة");
                         mObj.put("body", "أصبحنا وأصبح الملك لله والحمد لله.. حان وقت أذكار الصباح لحفظك ويومك المبارك.");
                         mObj.put("triggerEpochMs", morningEpochMs);
                         mObj.put("audioTrackId", morningAzkarAudio);
-                        mObj.put("volumePercent", azkarVolumePercent);
-                        mObj.put("autoPlay", azkarSoundEnabled);
+                        mObj.put("volumePercent", morningAzkarVolumePercent);
+                        mObj.put("notificationOnly", mNotifOnly);
+                        mObj.put("autoPlay", !mNotifOnly);
                         priorityArray.put(mObj);
                     }
                 }
@@ -414,14 +551,16 @@ public class BootReceiver extends BroadcastReceiver {
                     int eveningMins = parseHHmm(eveningAzkarTime, 21, 0);
                     long eveningEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(deviceDayCal, eveningMins);
                     if (eveningEpochMs > nowMs) {
+                        boolean eNotifOnly = !azkarSoundEnabled || eveningAzkarNotificationOnly;
                         JSONObject eObj = new JSONObject();
                         eObj.put("section", "eveningAzkar");
                         eObj.put("title", "أذكار المساء المباركة");
                         eObj.put("body", "أمسينا وأمسى الملك لله والحمد لله.. حان وقت أذكار المساء لطمأنينة القلب وحفظ الأهل.");
                         eObj.put("triggerEpochMs", eveningEpochMs);
                         eObj.put("audioTrackId", eveningAzkarAudio);
-                        eObj.put("volumePercent", azkarVolumePercent);
-                        eObj.put("autoPlay", azkarSoundEnabled);
+                        eObj.put("volumePercent", eveningAzkarVolumePercent);
+                        eObj.put("notificationOnly", eNotifOnly);
+                        eObj.put("autoPlay", !eNotifOnly);
                         priorityArray.put(eObj);
                     }
                 }
@@ -466,7 +605,8 @@ public class BootReceiver extends BroadcastReceiver {
                             sObj.put("triggerEpochMs", salawatStartEpochMs);
                             sObj.put("audioTrackId", salawatAudio);
                             sObj.put("volumePercent", salawatVolumePercent);
-                            sObj.put("autoPlay", true);
+                            sObj.put("notificationOnly", salawatNotificationOnly);
+                            sObj.put("autoPlay", !salawatNotificationOnly);
                             salawatArray.put(sObj);
                         }
                     } else {
@@ -489,7 +629,8 @@ public class BootReceiver extends BroadcastReceiver {
                                 sObj.put("triggerEpochMs", currentSlotMs);
                                 sObj.put("audioTrackId", salawatAudio);
                                 sObj.put("volumePercent", salawatVolumePercent);
-                                sObj.put("autoPlay", true);
+                                sObj.put("notificationOnly", salawatNotificationOnly);
+                                sObj.put("autoPlay", !salawatNotificationOnly);
                                 salawatArray.put(sObj);
                             }
                             currentSlotMs += stepMs;
@@ -554,8 +695,8 @@ public class BootReceiver extends BroadcastReceiver {
     }
 
     /**
-     * Pure JVM-testable helper ensuring Salawat window start and end use the same timezone calendar
-     * (cityDayCal when auto-starting after Fajr Iqama; deviceDayCal when manually configured).
+     * Pure JVM-testable helper ensuring continuous 24-hour Salawat scheduling (00:00 -> 23:59 default)
+     * without any automatic Fajr Iqama silent/delay restriction.
      */
     public static long[] computeSalawatWindowForDay(
             Calendar cityDayCal,
@@ -567,24 +708,16 @@ public class BootReceiver extends BroadcastReceiver {
             String salawatEndTime,
             String repeatType
     ) {
-        boolean isOnce = "once".equalsIgnoreCase(repeatType);
-        if (autoAfterFajrIqama && !isOnce) {
-            long fajrEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(cityDayCal, fajrMinutes);
-            long startMs = fajrEpochMs + (Math.max(0, iqamaDelayMins) + 1) * 60_000L;
-            long endMs = PrayerTimeCalculator.calculatePrayerEpochMs(cityDayCal, 23 * 60 + 59) + 59_999L;
-            return new long[]{startMs, Math.max(startMs, endMs)};
+        int startMins = parseHHmm(salawatTime, 0, 0);
+        long startMs = PrayerTimeCalculator.calculatePrayerEpochMs(deviceDayCal, startMins);
+        long endMs;
+        if ("00:00".equals(salawatEndTime) || "23:59".equals(salawatEndTime)) {
+            endMs = PrayerTimeCalculator.calculatePrayerEpochMs(deviceDayCal, 23 * 60 + 59) + 59_999L;
         } else {
-            int startMins = parseHHmm(salawatTime, 6, 0);
-            long startMs = PrayerTimeCalculator.calculatePrayerEpochMs(deviceDayCal, startMins);
-            long endMs;
-            if ("00:00".equals(salawatEndTime) || "23:59".equals(salawatEndTime)) {
-                endMs = PrayerTimeCalculator.calculatePrayerEpochMs(deviceDayCal, 23 * 60 + 59) + 59_999L;
-            } else {
-                int endMins = parseHHmm(salawatEndTime, 23, 59);
-                endMs = PrayerTimeCalculator.calculatePrayerEpochMs(deviceDayCal, endMins);
-            }
-            return new long[]{startMs, endMs};
+            int endMins = parseHHmm(salawatEndTime, 23, 59);
+            endMs = PrayerTimeCalculator.calculatePrayerEpochMs(deviceDayCal, endMins);
         }
+        return new long[]{startMs, Math.max(startMs, endMs)};
     }
 
     private static int parseHHmm(String hhmm, int defaultH, int defaultM) {

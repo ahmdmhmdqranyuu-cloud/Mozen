@@ -85,6 +85,7 @@ import {
   IQAMA_VOICES,
 } from '../../utils/audioPlayer';
 import { reminderScheduler } from '../../utils/reminderScheduler';
+import { dedupeAudioOptionsById } from '../../utils/audioRegistry';
 import { markFirstRunPermissionsSeen } from './PermissionsModal';
 import { setSmartAzanWidgetEnabled } from './SmartAzanIqamaWidget';
 
@@ -160,7 +161,7 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
     },
     regularAzan: user?.appSounds?.regularAzan || {
       enabled: true,
-      trackId: user?.azanVoice || 'makkah',
+      trackId: user?.azanVoice && user.azanVoice !== 'makkah' ? user.azanVoice : 'abdulbasit',
       volumePercent: 100,
     },
     prePrayer: user?.appSounds?.prePrayer || {
@@ -779,10 +780,10 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
       titleEn: '3. Pre-Prayer Reminder',
       descAr: 'التنبيه قبل دخول وقت الصلاة بـ 15 دقيقة',
       descEn: 'Alert played 15 minutes before prayer',
-      options: [
+      options: dedupeAudioOptionsById([
         ...PRE_PRAYER_AUDIO_OPTIONS.map((v) => ({ id: v.id, label: v.title })),
         ...SALAWAT_AUDIO_OPTIONS.map((v) => ({ id: v.id, label: v.title })),
-      ],
+      ]),
     },
     {
       key: 'azkar',
@@ -790,10 +791,10 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
       titleEn: '4. Morning & Evening Azkar',
       descAr: 'تنبيهات وتلاوة أذكار الصباح والمساء',
       descEn: 'Morning & Evening Azkar audio',
-      options: [
+      options: dedupeAudioOptionsById([
         ...MORNING_AZKAR_AUDIO_OPTIONS.map((v) => ({ id: v.id, label: v.title })),
         ...EVENING_AZKAR_AUDIO_OPTIONS.map((v) => ({ id: v.id, label: v.title })),
-      ],
+      ]),
     },
     {
       key: 'tasbihDua',
@@ -817,13 +818,13 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
       titleEn: '7. Other Alerts (Iqama & Salawat)',
       descAr: 'أصوات الإقامة والتذكير بالصلاة على النبي ﷺ',
       descEn: 'Iqama & periodic Salawat reminder sounds',
-      options: [
+      options: dedupeAudioOptionsById([
         ...IQAMA_VOICES.map((v) => ({ id: v.id, label: v.name })),
         ...SALAWAT_AUDIO_OPTIONS.map((v) => ({
           id: v.id,
           label: `الصلاة على النبي: ${v.title}`,
         })),
-      ],
+      ]),
     },
   ];
 

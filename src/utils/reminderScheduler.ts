@@ -38,7 +38,10 @@ export interface ScheduledSlot {
     | 'musaharati'
     | 'iftarCannon'
     | 'prePrayerAlert'
+    | 'sunrise_alert'
+    | 'duha_prayer'
     | 'qiyamFirstThird'
+    | 'qiyamMidnight'
     | 'qiyamLastThird'
     | 'ruqyah';
   title: string;
@@ -46,10 +49,58 @@ export interface ScheduledSlot {
   triggerTime: Date;
   audioTrackId: string;
   autoPlay: boolean;
+  volumePercent?: number;
+  notificationOnly?: boolean;
   repeatIntervalMs?: number;
   prayerKey?: string;
   prayerName?: string;
   prayerTimestamp?: Date;
+}
+
+export interface ThreePeriodNightSchedule {
+  maghrib: Date;
+  nextFajr: Date;
+  nightDurationMinutes: number;
+  firstThirdTime: Date;
+  midnightTime: Date;
+  lastThirdTime: Date;
+}
+
+export function computeThreePeriodNightSchedule(
+  city: CityLocation,
+  baseDate: Date = new Date(),
+  calcMethod: string = 'egypt',
+  asrMethod: 'standard' | 'hanafi' = 'standard',
+  adjustments: Partial<Record<import('../types').PrayerKey, number>> = {},
+  dstMode?: import('../types').DstMode,
+  highLatRule?: import('../types').HighLatitudeRule
+): ThreePeriodNightSchedule {
+  const nt = calculateNightThirds(
+    city,
+    baseDate,
+    calcMethod,
+    asrMethod,
+    adjustments,
+    dstMode,
+    highLatRule || 'angle_based'
+  );
+  return {
+    maghrib: nt.maghribTime,
+    nextFajr: nt.fajrTime,
+    nightDurationMinutes: Math.round(nt.durationMs / 60000),
+    firstThirdTime: nt.firstThirdEnd,
+    midnightTime: nt.midnight,
+    lastThirdTime: nt.lastThirdStart,
+  };
+}
+
+export function applyLeadMinutesBefore(targetDate: Date, leadMinutes: number = 0): Date {
+  const safeMins = Math.max(0, Math.min(120, Math.round(Number(leadMinutes) || 0)));
+  return new Date(targetDate.getTime() - safeMins * 60000);
+}
+
+export function areAzkarTimesColliding(morningTime: string, eveningTime: string): boolean {
+  return String(morningTime || '').trim() === String(eveningTime || '').trim();
 }
 
 
@@ -109,48 +160,18 @@ export interface SalawatDailyWindow {
 
 /**
  * Computes the effective daily active window for Salawat:
- * - When autoAfterFajrIqama is enabled and city is known:
- *   starts at (Fajr Azan + Fajr Iqama minutes + 1 minute) and runs until 23:59:59.999 (midnight 00:00).
- * - Otherwise uses manual startTime -> endTime (defaulting endTime to midnight if 00:00/23:59).
+ * Continuous 24-hour scheduling by default (00:00 -> 23:59) with no automatic Fajr Iqama delay or silent pause.
  */
 export function computeSalawatWindowForDate(
   baseDate: Date,
   config: SalawatSettings,
-  city: CityLocation | null,
-  profile: UserProfile | null
+  _city: CityLocation | null,
+  _profile: UserProfile | null
 ): SalawatDailyWindow {
-  const autoEnabled = config.autoAfterFajrIqama !== false;
-  if (autoEnabled && city) {
-    const prayers = calculatePrayerTimes(
-      city,
-      baseDate,
-      profile?.calculationMethod || 'egypt',
-      profile?.asrJuristicMethod || 'standard',
-      profile?.manualPrayerAdjustments || {},
-      profile?.dstMode,
-      profile?.highLatitudeRule || 'angle_based'
-    );
-    const fajr = prayers.find((p) => p.key === 'fajr');
-    if (fajr) {
-      const fajrIqamaMin = profile?.iqamaIntervals?.fajr ?? 15;
-      const start = new Date(fajr.timestamp.getTime() + (fajrIqamaMin + 1) * 60 * 1000);
-      const end = new Date(baseDate);
-      end.setHours(23, 59, 59, 999);
-      const startH = start.getHours().toString().padStart(2, '0');
-      const startM = start.getMinutes().toString().padStart(2, '0');
-      return {
-        start,
-        end,
-        startTimeStr: `${startH}:${startM}`,
-        endTimeStr: '23:59',
-        isAutoAfterFajrIqama: true,
-      };
-    }
-  }
-
-  const [startH, startM] = (config.startTime || '06:00').split(':').map(Number);
+  const rawStart = config.startTime || '00:00';
+  const [startH, startM] = rawStart.split(':').map(Number);
   const start = new Date(baseDate);
-  start.setHours(Number.isFinite(startH) ? startH : 6, Number.isFinite(startM) ? startM : 0, 0, 0);
+  start.setHours(Number.isFinite(startH) ? startH : 0, Number.isFinite(startM) ? startM : 0, 0, 0);
 
   const rawEnd = config.endTime || '23:59';
   const [endH, endM] = rawEnd.split(':').map(Number);
@@ -164,7 +185,7 @@ export function computeSalawatWindowForDate(
   return {
     start,
     end,
-    startTimeStr: config.startTime || '06:00',
+    startTimeStr: rawStart,
     endTimeStr: rawEnd,
     isAutoAfterFajrIqama: false,
   };
@@ -301,7 +322,8 @@ class ReminderScheduler {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        const isV2 = parsed.defaultsVersion === 2;
+        const isV2 = Number(parsed.defaultsVersion || 0) >= 2;
+        const isV3 = Number(parsed.defaultsVersion || 0) >= 3;
         const rawMorning = parsed.morningAzkar || {};
         const rawEvening = parsed.eveningAzkar || {};
         const rawSalawat = parsed.salawat || {};
@@ -314,37 +336,45 @@ class ReminderScheduler {
           !isV2 && rawEvening.startTime === '17:00'
             ? '21:00'
             : rawEvening.startTime || DEFAULT_REMINDERS_SETTINGS.eveningAzkar.startTime;
+        const upgradedSalawatStart =
+          !isV3 && (rawSalawat.startTime === '06:00' || rawSalawat.startTime === '08:00' || !rawSalawat.startTime)
+            ? '00:00'
+            : rawSalawat.startTime || DEFAULT_REMINDERS_SETTINGS.salawat.startTime;
         const upgradedSalawatEnd =
-          !isV2 && rawSalawat.endTime === '22:00'
+          !isV3 && (rawSalawat.endTime === '22:00' || !rawSalawat.endTime)
             ? '23:59'
             : rawSalawat.endTime || DEFAULT_REMINDERS_SETTINGS.salawat.endTime;
 
         this.settings = {
           ...DEFAULT_REMINDERS_SETTINGS,
           ...parsed,
-          defaultsVersion: 2,
+          defaultsVersion: 3,
           azkarVolumePercent: parsed.azkarVolumePercent ?? 100,
           morningAzkar: {
             ...DEFAULT_REMINDERS_SETTINGS.morningAzkar,
             ...rawMorning,
             startTime: upgradedMorningStart,
             volumePercent: rawMorning.volumePercent ?? parsed.azkarVolumePercent ?? 100,
-            autoPlaySound: true,
+            autoPlaySound: rawMorning.notificationOnly ? false : (rawMorning.autoPlaySound ?? true),
+            notificationOnly: Boolean(rawMorning.notificationOnly),
           },
           eveningAzkar: {
             ...DEFAULT_REMINDERS_SETTINGS.eveningAzkar,
             ...rawEvening,
             startTime: upgradedEveningStart,
             volumePercent: rawEvening.volumePercent ?? parsed.azkarVolumePercent ?? 100,
-            autoPlaySound: true,
+            autoPlaySound: rawEvening.notificationOnly ? false : (rawEvening.autoPlaySound ?? true),
+            notificationOnly: Boolean(rawEvening.notificationOnly),
           },
           salawat: {
             ...DEFAULT_REMINDERS_SETTINGS.salawat,
             ...rawSalawat,
-            autoAfterFajrIqama: isV2 ? (rawSalawat.autoAfterFajrIqama ?? true) : true,
+            autoAfterFajrIqama: false,
+            startTime: upgradedSalawatStart,
             endTime: upgradedSalawatEnd,
             volumePercent: rawSalawat.volumePercent ?? 85,
-            autoPlaySound: true,
+            autoPlaySound: rawSalawat.notificationOnly ? false : (rawSalawat.autoPlaySound ?? true),
+            notificationOnly: Boolean(rawSalawat.notificationOnly),
           },
           musaharati: { ...DEFAULT_REMINDERS_SETTINGS.musaharati, ...parsed.musaharati },
           iftarCannon: {
@@ -363,6 +393,14 @@ class ReminderScheduler {
           prePrayerAlert: {
             ...DEFAULT_REMINDERS_SETTINGS.prePrayerAlert,
             ...(parsed.prePrayerAlert || {}),
+          },
+          sunriseAlert: {
+            ...DEFAULT_REMINDERS_SETTINGS.sunriseAlert!,
+            ...(parsed.sunriseAlert || {}),
+          },
+          duhaAlert: {
+            ...DEFAULT_REMINDERS_SETTINGS.duhaAlert!,
+            ...(parsed.duhaAlert || {}),
           },
           qiyam: {
             ...DEFAULT_REMINDERS_SETTINGS.qiyam,
@@ -385,7 +423,7 @@ class ReminderScheduler {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ ...this.settings, defaultsVersion: 2 })
+        JSON.stringify({ ...this.settings, defaultsVersion: 3 })
       );
     } catch (e) {
       console.warn('Failed to save reminders settings:', e);
@@ -463,7 +501,10 @@ class ReminderScheduler {
         key.startsWith('preprayer_') ||
         key.startsWith('prePrayerAlert_') ||
         key.startsWith('iftarCannon_') ||
+        key.startsWith('sunrise_alert_') ||
+        key.startsWith('duha_prayer_') ||
         key.startsWith('qiyamFirstThird_') ||
+        key.startsWith('qiyamMidnight_') ||
         key.startsWith('qiyamLastThird_')
       ) {
         keysToDelete.push(key);
@@ -574,15 +615,27 @@ class ReminderScheduler {
       slots.push(...this.computeIftarCannonSlots(this.settings.iftarCannon, referenceDate));
     }
 
-    // 6. Pre-Prayer 15-Minute Warning: «إِنَّ الصَّلَاةَ كَانَتْ عَلَى الْمُؤْمِنِينَ كِتَابًا مَوْقُوتًا»
+    // 6. Pre-Prayer Warning: «إِنَّ الصَّلَاةَ كَانَتْ عَلَى الْمُؤْمِنِينَ كِتَابًا مَوْقُوتًا»
     if (this.settings.prePrayerAlert?.enabled && this.currentCity) {
       slots.push(...this.computePrePrayerAlertSlots(referenceDate));
     }
 
-    // 7. Qiyam al-Layl (First Third & Last Third of Night)
+    // 7. Sunrise Alert (Independent from Fajr & prePrayerAlert)
+    if (this.settings.sunriseAlert?.enabled && this.currentCity) {
+      slots.push(...this.computeSunriseSlots(referenceDate));
+    }
+
+    // 8. Duha Prayer Alert (Calculated dynamically from Sunrise)
+    if (this.settings.duhaAlert?.enabled && this.currentCity) {
+      slots.push(...this.computeDuhaSlots(referenceDate));
+    }
+
+    // 9. Qiyam al-Layl (3 Independent Periods: First Third, Midnight, Last Third)
     if (
       this.currentCity &&
-      (this.settings.qiyam?.firstThirdEnabled || this.settings.qiyam?.lastThirdEnabled)
+      (this.settings.qiyam?.firstThirdEnabled ||
+        this.settings.qiyam?.midnightEnabled ||
+        this.settings.qiyam?.lastThirdEnabled)
     ) {
       slots.push(...this.computeQiyamSlots(referenceDate));
     }
@@ -641,6 +694,9 @@ class ReminderScheduler {
       }
 
       // Morning and Evening Azkar trigger strictly once per day at their designated start time
+      const isNotificationOnly = Boolean(config.notificationOnly) || config.autoPlaySound === false;
+      const volumePct = Math.max(0, Math.min(100, config.volumePercent ?? 100));
+
       if (section === 'morningAzkar' || section === 'eveningAzkar' || config.repeatType === 'once') {
         if (startDate.getTime() >= referenceDate.getTime() - 60000) {
           results.push({
@@ -649,7 +705,9 @@ class ReminderScheduler {
             body,
             triggerTime: startDate,
             audioTrackId: config.audioFile,
-            autoPlay: true,
+            autoPlay: !isNotificationOnly,
+            volumePercent: volumePct,
+            notificationOnly: isNotificationOnly,
             repeatIntervalMs: 0,
           });
         }
@@ -657,7 +715,7 @@ class ReminderScheduler {
         // Repeating interval (e.g. Salawat every 1 min, 5 min, 15 min, 1 hour, etc.)
         const stepMs =
           config.repeatInterval * (config.repeatUnit === 'hours' ? 3600000 : 60000);
-        
+
         // Exact interval: minimum 1 minute (60,000 ms)
         const validStepMs = Math.max(60000, stepMs);
 
@@ -671,8 +729,8 @@ class ReminderScheduler {
 
         let current = new Date(currentMs);
         let iteration = 0;
-        // Generate discrete slots ahead within [startDate, endDate] (zero hardcoded quiet hours; honors user window only)
-        while (current.getTime() <= endDate.getTime() && iteration < 400) {
+        // Generate discrete slots ahead within [startDate, endDate] across full 24 hours (1440 min max)
+        while (current.getTime() <= endDate.getTime() && iteration < 1445) {
           if (current.getTime() >= startDate.getTime() && current.getTime() > referenceDate.getTime()) {
             results.push({
               section,
@@ -680,7 +738,9 @@ class ReminderScheduler {
               body,
               triggerTime: new Date(current),
               audioTrackId: config.audioFile,
-              autoPlay: true,
+              autoPlay: !isNotificationOnly,
+              volumePercent: volumePct,
+              notificationOnly: isNotificationOnly,
               repeatIntervalMs: 0,
             });
           }
@@ -824,44 +884,163 @@ class ReminderScheduler {
     return results;
   }
 
+  private computeSunriseSlots(referenceDate: Date): ScheduledSlot[] {
+    const results: ScheduledSlot[] = [];
+    if (!this.currentCity) return results;
+    const cfg = this.settings.sunriseAlert || DEFAULT_REMINDERS_SETTINGS.sunriseAlert!;
+    if (!cfg.enabled) return results;
+
+    const prof = this.resolveUserProfile();
+    const calcMethod = prof?.calculationMethodManuallySelected
+      ? resolveCalculationMethodId(prof.calculationMethod || 'egypt')
+      : resolveRecommendedMethodForCity(this.currentCity, prof?.calculationMethod || 'egypt');
+
+    [0, 1, 2, 3, 4, 5, 6].forEach((dayOffset) => {
+      const baseDate = new Date(referenceDate);
+      baseDate.setDate(baseDate.getDate() + dayOffset);
+      const prayers = calculatePrayerTimes(
+        this.currentCity!,
+        baseDate,
+        calcMethod,
+        prof?.asrJuristicMethod || 'standard',
+        prof?.manualPrayerAdjustments || {},
+        prof?.dstMode,
+        prof?.highLatitudeRule || 'angle_based'
+      );
+      const sunrise = prayers.find((p) => p.key === 'sunrise');
+      if (!sunrise) return;
+
+      const offsetMs = Math.max(-30, Math.min(30, cfg.offsetMinutes || 0)) * 60000;
+      const triggerTime = new Date(sunrise.timestamp.getTime() + offsetMs);
+      results.push({
+        section: 'sunrise_alert',
+        prayerKey: 'sunrise',
+        prayerName: 'الشروق',
+        title: 'حان الآن وقت شروق الشمس',
+        body: `أشرقت الشمس في ${this.currentCity!.name} • انتهى وقت الفجر ودخل النهار المبارك`,
+        triggerTime,
+        audioTrackId: cfg.audioFile || 'salawat_1',
+        autoPlay: !cfg.notificationOnly,
+        volumePercent: cfg.volumePercent ?? 85,
+        notificationOnly: Boolean(cfg.notificationOnly),
+      });
+    });
+
+    return results;
+  }
+
+  private computeDuhaSlots(referenceDate: Date): ScheduledSlot[] {
+    const results: ScheduledSlot[] = [];
+    if (!this.currentCity) return results;
+    const cfg = this.settings.duhaAlert || DEFAULT_REMINDERS_SETTINGS.duhaAlert!;
+    if (!cfg.enabled) return results;
+
+    const prof = this.resolveUserProfile();
+    const calcMethod = prof?.calculationMethodManuallySelected
+      ? resolveCalculationMethodId(prof.calculationMethod || 'egypt')
+      : resolveRecommendedMethodForCity(this.currentCity, prof?.calculationMethod || 'egypt');
+
+    const minsAfterSunrise = Math.max(15, Math.min(180, cfg.minutesAfterSunrise ?? 20));
+
+    [0, 1, 2, 3, 4, 5, 6].forEach((dayOffset) => {
+      const baseDate = new Date(referenceDate);
+      baseDate.setDate(baseDate.getDate() + dayOffset);
+      const prayers = calculatePrayerTimes(
+        this.currentCity!,
+        baseDate,
+        calcMethod,
+        prof?.asrJuristicMethod || 'standard',
+        prof?.manualPrayerAdjustments || {},
+        prof?.dstMode,
+        prof?.highLatitudeRule || 'angle_based'
+      );
+      const sunrise = prayers.find((p) => p.key === 'sunrise');
+      if (!sunrise) return;
+
+      const triggerTime = new Date(sunrise.timestamp.getTime() + minsAfterSunrise * 60000);
+      results.push({
+        section: 'duha_prayer',
+        prayerKey: 'duha',
+        prayerName: 'الضحى',
+        title: 'حان الآن وقت صلاة الضحى (صلاة الأوابين)',
+        body: `بعد الشروق بـ ${minsAfterSunrise} دقيقة في ${this.currentCity!.name} • «يُجْزِئُ مِنْ ذَلِكَ رَكْعَتَانِ يَرْكَعُهُمَا مِنَ الضُّحَى»`,
+        triggerTime,
+        audioTrackId: cfg.audioFile || 'duha_surah',
+        autoPlay: !cfg.notificationOnly,
+        volumePercent: cfg.volumePercent ?? 90,
+        notificationOnly: Boolean(cfg.notificationOnly),
+      });
+    });
+
+    return results;
+  }
+
   private computeQiyamSlots(referenceDate: Date): ScheduledSlot[] {
     const results: ScheduledSlot[] = [];
     if (!this.currentCity) return results;
 
     const prof = this.resolveUserProfile();
+    const calcMethod = prof?.calculationMethodManuallySelected
+      ? resolveCalculationMethodId(prof.calculationMethod || 'egypt')
+      : resolveRecommendedMethodForCity(this.currentCity, prof?.calculationMethod || 'egypt');
+    const qCfg = this.settings.qiyam;
+    const masterSoundOn = qCfg?.autoPlaySound !== false;
 
     [0, 1, 2, 3, 4, 5, 6].forEach((dayOffset) => {
       const baseDate = new Date(referenceDate);
       baseDate.setDate(baseDate.getDate() + dayOffset);
-      const nightThirds = calculateNightThirds(
+      const schedule = computeThreePeriodNightSchedule(
         this.currentCity!,
         baseDate,
-        prof?.calculationMethod || 'egypt',
+        calcMethod,
         prof?.asrJuristicMethod || 'standard',
         prof?.manualPrayerAdjustments || {},
         prof?.dstMode,
         prof?.highLatitudeRule || 'angle_based'
       );
 
-      if (this.settings.qiyam?.firstThirdEnabled) {
+      if (qCfg?.firstThirdEnabled) {
+        const leadMins = qCfg.firstThirdLeadMinutes ?? 0;
+        const notifOnly = Boolean(qCfg.firstThirdNotificationOnly) || !masterSoundOn;
         results.push({
           section: 'qiyamFirstThird',
-          title: 'قيام الليل - الثلث الأول',
-          body: '«يا أيها المزمل * قم الليل إلا قليلا» • طوبى لمن قام لله في جوف الليل',
-          triggerTime: nightThirds.firstThirdEnd,
-          audioTrackId: this.settings.qiyam.firstThirdAudio || 'qiyam_first_third',
-          autoPlay: this.settings.qiyam.autoPlaySound !== false,
+          title: 'قيام الليل • الثلث الأول من الليل',
+          body: '«يا أيها المزمل * قم الليل إلا قليلا» • طوبى لمن قام لله في أول الليل',
+          triggerTime: applyLeadMinutesBefore(schedule.firstThirdTime, leadMins),
+          audioTrackId: qCfg.firstThirdAudio || 'qiyam_first_third',
+          autoPlay: !notifOnly,
+          volumePercent: qCfg.firstThirdVolumePercent ?? 85,
+          notificationOnly: notifOnly,
         });
       }
 
-      if (this.settings.qiyam?.lastThirdEnabled) {
+      if (qCfg?.midnightEnabled) {
+        const leadMins = qCfg.midnightLeadMinutes ?? 0;
+        const notifOnly = Boolean(qCfg.midnightNotificationOnly) || !masterSoundOn;
+        results.push({
+          section: 'qiyamMidnight',
+          title: 'قيام الليل • منتصف الليل الشرعي',
+          body: '«تتجافى جنوبهم عن المضاجع» • ساعة هادئة للمناجاة وصلاة الليل',
+          triggerTime: applyLeadMinutesBefore(schedule.midnightTime, leadMins),
+          audioTrackId: qCfg.midnightAudio || 'qiyam_first_third',
+          autoPlay: !notifOnly,
+          volumePercent: qCfg.midnightVolumePercent ?? 85,
+          notificationOnly: notifOnly,
+        });
+      }
+
+      if (qCfg?.lastThirdEnabled) {
+        const leadMins = qCfg.lastThirdLeadMinutes ?? 0;
+        const notifOnly = Boolean(qCfg.lastThirdNotificationOnly) || !masterSoundOn;
         results.push({
           section: 'qiyamLastThird',
-          title: 'قيام الليل والأسحار - الثلث الأخير',
+          title: 'قيام الليل والأسحار • الثلث الأخير',
           body: '«وَبِالْأَسْحَارِ هُمْ يَسْتَغْفِرُونَ» • ينزل ربنا تبارك وتعالى كل ليلة إلى سماء الدنيا',
-          triggerTime: nightThirds.lastThirdStart,
-          audioTrackId: this.settings.qiyam.lastThirdAudio || 'qiyam_last_third',
-          autoPlay: this.settings.qiyam.autoPlaySound !== false,
+          triggerTime: applyLeadMinutesBefore(schedule.lastThirdTime, leadMins),
+          audioTrackId: qCfg.lastThirdAudio || 'qiyam_last_third',
+          autoPlay: !notifOnly,
+          volumePercent: qCfg.lastThirdVolumePercent ?? 90,
+          notificationOnly: notifOnly,
         });
       }
     });
@@ -971,9 +1150,21 @@ class ReminderScheduler {
         const isDailySection =
           slot.section === 'morningAzkar' ||
           slot.section === 'eveningAzkar' ||
+          slot.section === 'sunrise_alert' ||
+          slot.section === 'duha_prayer' ||
           slot.section === 'qiyamFirstThird' ||
+          slot.section === 'qiyamMidnight' ||
           slot.section === 'qiyamLastThird';
-        const dateKey = `${slot.section}_${slot.triggerTime.getFullYear()}-${String(slot.triggerTime.getMonth() + 1).padStart(2, '0')}-${String(slot.triggerTime.getDate()).padStart(2, '0')}`;
+        const isNightSection =
+          slot.section === 'qiyamFirstThird' ||
+          slot.section === 'qiyamMidnight' ||
+          slot.section === 'qiyamLastThird';
+        // For Qiyam crossing midnight (00:00..05:59), anchor dedup key to the Islamic night start date
+        const anchorDate = new Date(slot.triggerTime);
+        if (isNightSection && anchorDate.getHours() < 12) {
+          anchorDate.setDate(anchorDate.getDate() - 1);
+        }
+        const dateKey = `${slot.section}_${anchorDate.getFullYear()}-${String(anchorDate.getMonth() + 1).padStart(2, '0')}-${String(anchorDate.getDate()).padStart(2, '0')}`;
 
         if (isDailySection && this.firedKeySet.has(dateKey)) {
           return;
@@ -1042,8 +1233,10 @@ class ReminderScheduler {
       );
 
     if (!isNativeAndroid) {
-      // 1. Play embedded audio with its independent configured volume
-      this.playAudioForSection(slot.section, slot.audioTrackId);
+      // 1. Play embedded audio only when not configured as notification-only / muted
+      if (slot.autoPlay !== false && !slot.notificationOnly) {
+        this.playAudioForSection(slot.section, slot.audioTrackId, slot.volumePercent);
+      }
 
       // 2. Dispatch system web notification
       this.sendNotification(slot.title, slot.body, slot.section);
@@ -1058,6 +1251,7 @@ class ReminderScheduler {
             title: slot.title,
             body: slot.body,
             audioTrackId: slot.audioTrackId,
+            autoPlay: slot.autoPlay,
             triggerTime: slot.triggerTime,
           },
         })
@@ -1065,7 +1259,7 @@ class ReminderScheduler {
     }
   }
 
-  public playAudioForSection(section: string, audioTrackId: string) {
+  public playAudioForSection(section: string, audioTrackId: string, volumeOverride?: number) {
     const prof = this.resolveUserProfile();
     if (prof?.soundEnabled === false) return;
     const sounds = prof?.appSounds;
@@ -1074,50 +1268,48 @@ class ReminderScheduler {
     const azkarVol =
       sounds?.azkar?.volumePercent ??
       this.settings.azkarVolumePercent ??
-      this.settings.morningAzkar.volumePercent ??
-      this.settings.eveningAzkar.volumePercent ??
       100;
     const preEnabled = sounds?.prePrayer ? sounds.prePrayer.enabled !== false : true;
     const preVol = sounds?.prePrayer?.volumePercent ?? 100;
     const otherEnabled = sounds?.otherAlerts ? sounds.otherAlerts.enabled !== false : true;
-    const otherVol = sounds?.otherAlerts?.volumePercent ?? this.settings.salawat.volumePercent ?? 85;
+    const otherVol = sounds?.otherAlerts?.volumePercent ?? 85;
 
     switch (section) {
-      case 'salawat':
-        if (!otherEnabled) {
-          this.logSalawatDiag('PLAYBACK_SUPPRESSED', 'otherAlerts audio disabled by user');
+      case 'salawat': {
+        if (!otherEnabled || this.settings.salawat.notificationOnly || this.settings.salawat.autoPlaySound === false) {
+          this.logSalawatDiag('PLAYBACK_SUPPRESSED', 'salawat sound suppressed or notification-only');
           return;
         }
-        this.logSalawatDiag('PLAYBACK_INIT', `track=${audioTrackId} vol=${otherVol}`);
+        const salawatVol = volumeOverride ?? this.settings.salawat.volumePercent ?? otherVol;
+        this.logSalawatDiag('PLAYBACK_INIT', `track=${audioTrackId} vol=${salawatVol}`);
         soundService.playSalawat(
           audioTrackId,
           () => this.logSalawatDiag('PLAYBACK_COMPLETED', `track=${audioTrackId}`),
-          otherVol
+          salawatVol
         );
         break;
-      case 'morningAzkar':
-        if (!azkarEnabled) return;
-        soundService.playAzkarSabah(
-          audioTrackId,
-          undefined,
-          sounds?.azkar?.volumePercent ?? this.settings.morningAzkar.volumePercent ?? azkarVol
-        );
+      }
+      case 'morningAzkar': {
+        if (!azkarEnabled || this.settings.morningAzkar.notificationOnly) return;
+        const morningVol =
+          volumeOverride ?? this.settings.morningAzkar.volumePercent ?? azkarVol;
+        soundService.playAzkarSabah(audioTrackId, undefined, morningVol);
         break;
-      case 'eveningAzkar':
-        if (!azkarEnabled) return;
-        soundService.playAzkarMassa(
-          audioTrackId,
-          undefined,
-          sounds?.azkar?.volumePercent ?? this.settings.eveningAzkar.volumePercent ?? azkarVol
-        );
+      }
+      case 'eveningAzkar': {
+        if (!azkarEnabled || this.settings.eveningAzkar.notificationOnly) return;
+        const eveningVol =
+          volumeOverride ?? this.settings.eveningAzkar.volumePercent ?? azkarVol;
+        soundService.playAzkarMassa(audioTrackId, undefined, eveningVol);
         break;
+      }
       case 'musaharati':
         if (!otherEnabled) return;
-        soundService.playMusaharati(audioTrackId, undefined, otherVol);
+        soundService.playMusaharati(audioTrackId, undefined, volumeOverride ?? otherVol);
         break;
       case 'iftarCannon':
         if (!otherEnabled) return;
-        soundService.playIftarCannon(audioTrackId, undefined, otherVol);
+        soundService.playIftarCannon(audioTrackId, undefined, volumeOverride ?? otherVol);
         break;
       case 'prePrayerAlert':
       case 'approaching_prayer':
@@ -1126,23 +1318,77 @@ class ReminderScheduler {
           undefined,
           undefined,
           sounds?.prePrayer?.trackId || audioTrackId || 'pre_prayer_15m',
-          preVol
+          volumeOverride ?? preVol
         );
         break;
-      case 'qiyamFirstThird':
-        if (!otherEnabled) return;
-        soundService.playQiyamFirstThird(undefined, undefined, otherVol);
+      case 'sunrise_alert': {
+        const sCfg = this.settings.sunriseAlert;
+        if (!otherEnabled || sCfg?.notificationOnly) return;
+        soundService.playSunriseAlert(
+          audioTrackId || sCfg?.audioFile || 'salawat_1',
+          undefined,
+          undefined,
+          volumeOverride ?? sCfg?.volumePercent ?? otherVol
+        );
         break;
-      case 'qiyamLastThird':
-        if (!otherEnabled) return;
-        soundService.playQiyamLastThird(undefined, undefined, otherVol);
+      }
+      case 'duha_prayer': {
+        const dCfg = this.settings.duhaAlert;
+        if (dCfg?.notificationOnly) return;
+        soundService.playDuha(
+          undefined,
+          undefined,
+          volumeOverride ?? dCfg?.volumePercent ?? 90,
+          audioTrackId || dCfg?.audioFile || 'duha_surah'
+        );
         break;
+      }
+      case 'qiyamFirstThird': {
+        const qCfg = this.settings.qiyam;
+        if (!otherEnabled || qCfg?.firstThirdNotificationOnly || qCfg?.autoPlaySound === false) return;
+        soundService.playQiyamFirstThird(
+          undefined,
+          undefined,
+          volumeOverride ?? qCfg?.firstThirdVolumePercent ?? otherVol,
+          audioTrackId || qCfg?.firstThirdAudio || 'qiyam_first_third'
+        );
+        break;
+      }
+      case 'qiyamMidnight': {
+        const qCfg = this.settings.qiyam;
+        if (!otherEnabled || qCfg?.midnightNotificationOnly || qCfg?.autoPlaySound === false) return;
+        soundService.playQiyamMidnight(
+          undefined,
+          undefined,
+          volumeOverride ?? qCfg?.midnightVolumePercent ?? otherVol,
+          audioTrackId || qCfg?.midnightAudio || 'qiyam_first_third'
+        );
+        break;
+      }
+      case 'qiyamLastThird': {
+        const qCfg = this.settings.qiyam;
+        if (!otherEnabled || qCfg?.lastThirdNotificationOnly || qCfg?.autoPlaySound === false) return;
+        soundService.playQiyamLastThird(
+          undefined,
+          undefined,
+          volumeOverride ?? qCfg?.lastThirdVolumePercent ?? otherVol,
+          audioTrackId || qCfg?.lastThirdAudio || 'qiyam_last_third'
+        );
+        break;
+      }
       case 'ruqyah':
         if (!otherEnabled) return;
-        soundService.playRuqyahShariah(undefined, undefined, otherVol);
+        soundService.playRuqyahShariah(undefined, undefined, volumeOverride ?? otherVol);
         break;
       default:
-        soundService.playTrack(`/audio/${audioTrackId}.mp3`, audioTrackId, section, undefined, undefined, otherVol);
+        soundService.playTrack(
+          `/audio/${audioTrackId}.mp3`,
+          audioTrackId,
+          section,
+          undefined,
+          undefined,
+          volumeOverride ?? otherVol
+        );
     }
   }
 
@@ -1223,10 +1469,14 @@ class ReminderScheduler {
             triggerEpochMs: triggerMs,
             audioTrackId: s.audioTrackId,
             autoPlay: s.autoPlay,
+            volumePercent: s.volumePercent ?? 90,
+            notificationOnly: Boolean(s.notificationOnly),
             floatingWindowEnabled: false,
             lockScreenEnabled: false,
             wakeScreenEnabled: false,
             repeatIntervalMs: s.repeatIntervalMs || 0,
+            prayerKey: s.prayerKey || s.section,
+            prayerName: s.prayerName || '',
           };
           if (s.section === 'salawat') {
             if (triggerMs <= salawatCutoffMs && salawatPayload.length < 200) {
@@ -1237,7 +1487,7 @@ class ReminderScheduler {
           }
         });
 
-        let savedAzanVoice = 'makkah';
+        let savedAzanVoice = 'abdulbasit';
         let savedFajrVoice = 'abdulbasit_fajr';
         let prayerAzanVoices: Record<string, string> = {};
         let extRaw: Record<string, unknown> = {};
@@ -1288,9 +1538,8 @@ class ReminderScheduler {
               resolvedProf?.highLatitudeRule || 'angle_based'
             );
             prayers.forEach((p) => {
-              if (p.key === 'sunrise') return;
+              if (p.key === 'sunrise' || p.key === 'duha') return;
               const pCfg = resolvedProf ? getPrayerConfig(resolvedProf, p.key) : undefined;
-              const isDuha = p.key === 'duha';
               if (p.timestamp.getTime() <= nowEpochMs) return;
 
               const iqamaMinutes =
@@ -1300,17 +1549,15 @@ class ReminderScheduler {
               const customVoice = pCfg?.azanVoice || prayerAzanVoices[p.key];
               const trackId =
                 customVoice ||
-                (p.key === 'fajr' ? savedFajrVoice : isDuha ? 'duha_surah' : savedAzanVoice);
-              const azanAutoPlay = isDuha
-                ? (pCfg ? pCfg.soundEnabled !== false : true)
-                : azanSoundEnabled &&
-                  prayerAlerts[p.key] !== false &&
-                  (pCfg ? pCfg.soundEnabled !== false : true);
+                (p.key === 'fajr' ? savedFajrVoice : savedAzanVoice);
+              const azanAutoPlay =
+                azanSoundEnabled &&
+                prayerAlerts[p.key] !== false &&
+                (pCfg ? pCfg.soundEnabled !== false : true);
 
               // Pre-Prayer Alert Slot based on per-prayer config (independent of Azan mute)
               if (
-                !isDuha &&
-                (pCfg?.preAlertEnabled ?? (this.settings.prePrayerAlert?.enabled !== false))
+                pCfg?.preAlertEnabled ?? (this.settings.prePrayerAlert?.enabled !== false)
               ) {
                 const preLead = pCfg?.preAlertMinutes || this.settings.prePrayerAlert?.minutesBeforePrayer || 15;
                 const preEpoch = p.timestamp.getTime() - preLead * 60 * 1000;
@@ -1340,41 +1587,33 @@ class ReminderScheduler {
                 }
               }
 
-              // Prayer Azan / Duha Slot
-              const shouldScheduleMain =
-                !isDuha || azanAutoPlay || Boolean(pCfg?.silentDuringPrayer);
-              if (shouldScheduleMain) {
-                priorityPayload.push({
-                  section: isDuha ? 'duha_prayer' : 'prayer_azan',
-                  prayerKey: p.key,
-                  prayerName: p.name,
-                  cityName: this.currentCity!.name,
-                  iqamaDurationMinutes:
-                    isDuha || pCfg?.iqamaEnabled === false ? 0 : iqamaMinutes,
-                  title: isDuha ? 'حان الآن وقت صلاة الضحى' : `حان الآن موعد أذان ${p.name}`,
-                  body: isDuha
-                    ? 'صلاة الأوابين: ركعتا الضحى نورٌ وبركة في يومك'
-                    : `الله أكبر • حان وقت صلاة ${p.name} حسب توقيت ${this.currentCity!.name}`,
-                  triggerEpochMs: p.timestamp.getTime(),
-                  audioTrackId: trackId,
-                  autoPlay: azanAutoPlay,
-                  alertMode: pCfg?.alertMode || 'full_azan',
-                  silentDuringPrayer: Boolean(pCfg?.silentDuringPrayer),
-                  duaAfterPrayerEnabled: pCfg?.duaAfterPrayerEnabled !== false,
-                  duaAfterVoice: pCfg?.duaAfterVoice || 'dua_after_azan',
-                  floatingWindowEnabled: false,
-                  lockScreenEnabled: false,
-                  wakeScreenEnabled: false,
-                  repeatIntervalMs: 0,
-                  volumePercent: pCfg?.volumePercent ?? 100,
-                });
-              }
+              // Prayer Azan Slot (obligatory prayers only; Sunrise & Duha handled independently)
+              priorityPayload.push({
+                section: 'prayer_azan',
+                prayerKey: p.key,
+                prayerName: p.name,
+                cityName: this.currentCity!.name,
+                iqamaDurationMinutes: pCfg?.iqamaEnabled === false ? 0 : iqamaMinutes,
+                title: `حان الآن موعد أذان ${p.name}`,
+                body: `الله أكبر • حان وقت صلاة ${p.name} حسب توقيت ${this.currentCity!.name}`,
+                triggerEpochMs: p.timestamp.getTime(),
+                audioTrackId: trackId,
+                autoPlay: azanAutoPlay,
+                alertMode: pCfg?.alertMode || 'full_azan',
+                silentDuringPrayer: Boolean(pCfg?.silentDuringPrayer),
+                duaAfterPrayerEnabled: pCfg?.duaAfterPrayerEnabled !== false,
+                duaAfterVoice: pCfg?.duaAfterVoice || 'dua_after_azan',
+                floatingWindowEnabled: false,
+                lockScreenEnabled: false,
+                wakeScreenEnabled: false,
+                repeatIntervalMs: 0,
+                volumePercent: pCfg?.volumePercent ?? 100,
+              });
 
               // Iqama Slot (independent of Azan soundEnabled toggle unless alertMode is silent/vibrate_only)
               const resolvedIqamaVoice =
                 pCfg?.iqamaVoice || resolvedProf?.iqamaVoice || 'iqama_1';
               const iqamaAllowed =
-                !isDuha &&
                 resolvedProf?.iqamaEnabled !== false &&
                 resolvedProf?.iqamaSoundEnabled !== false &&
                 (pCfg?.iqamaEnabled ?? true) &&
@@ -1504,21 +1743,51 @@ class ReminderScheduler {
             offset_isha: adj.isha ?? 0,
             pre_prayer_alert_enabled: this.settings.prePrayerAlert?.enabled !== false,
             salawat_enabled: this.settings.salawat.enabled,
-            salawat_auto_after_fajr_iqama: this.settings.salawat.autoAfterFajrIqama !== false,
-            salawat_time: todayWin.startTimeStr || this.settings.salawat.startTime || '06:00',
+            salawat_auto_after_fajr_iqama: false,
+            salawat_time: todayWin.startTimeStr || this.settings.salawat.startTime || '00:00',
             salawat_end_time: todayWin.endTimeStr || this.settings.salawat.endTime || '23:59',
             salawat_repeat_type: this.settings.salawat.repeatType || 'repeat',
             salawat_repeat_interval: this.settings.salawat.repeatInterval || 15,
             salawat_repeat_unit: this.settings.salawat.repeatUnit || 'minutes',
             salawat_audio: this.settings.salawat.audioFile || 'salawat_1',
             salawat_volume_percent: salawatVol,
+            salawat_notification_only: Boolean(this.settings.salawat.notificationOnly),
             azkar_volume_percent: azkarVol,
             morning_azkar_enabled: this.settings.morningAzkar.enabled,
             morning_azkar_time: this.settings.morningAzkar.startTime || '08:00',
-            morning_azkar_audio: this.settings.morningAzkar.audioFile || 'azkar_sabah',
+            morning_azkar_audio: this.settings.morningAzkar.audioFile || 'azkar_sabah_1',
+            morning_azkar_volume_percent: this.settings.morningAzkar.volumePercent ?? azkarVol,
+            morning_azkar_notification_only: Boolean(this.settings.morningAzkar.notificationOnly),
             evening_azkar_enabled: this.settings.eveningAzkar.enabled,
             evening_azkar_time: this.settings.eveningAzkar.startTime || '21:00',
-            evening_azkar_audio: this.settings.eveningAzkar.audioFile || 'azkar_massa',
+            evening_azkar_audio: this.settings.eveningAzkar.audioFile || 'azkar_massa_1',
+            evening_azkar_volume_percent: this.settings.eveningAzkar.volumePercent ?? azkarVol,
+            evening_azkar_notification_only: Boolean(this.settings.eveningAzkar.notificationOnly),
+            sunrise_alert_enabled: this.settings.sunriseAlert?.enabled !== false,
+            sunrise_alert_audio: this.settings.sunriseAlert?.audioFile || 'salawat_1',
+            sunrise_alert_volume_percent: this.settings.sunriseAlert?.volumePercent ?? 85,
+            sunrise_alert_notification_only: Boolean(this.settings.sunriseAlert?.notificationOnly),
+            duha_alert_enabled: this.settings.duhaAlert?.enabled !== false,
+            duha_minutes_after_sunrise: this.settings.duhaAlert?.minutesAfterSunrise ?? 20,
+            duha_alert_audio: this.settings.duhaAlert?.audioFile || 'duha_surah',
+            duha_alert_volume_percent: this.settings.duhaAlert?.volumePercent ?? 90,
+            duha_alert_notification_only: Boolean(this.settings.duhaAlert?.notificationOnly),
+            qiyam_first_third_enabled: Boolean(this.settings.qiyam?.firstThirdEnabled),
+            qiyam_first_third_audio: this.settings.qiyam?.firstThirdAudio || 'qiyam_first_third',
+            qiyam_first_third_volume_percent: this.settings.qiyam?.firstThirdVolumePercent ?? 85,
+            qiyam_first_third_lead_minutes: this.settings.qiyam?.firstThirdLeadMinutes ?? 0,
+            qiyam_first_third_notification_only: Boolean(this.settings.qiyam?.firstThirdNotificationOnly),
+            qiyam_midnight_enabled: Boolean(this.settings.qiyam?.midnightEnabled),
+            qiyam_midnight_audio: this.settings.qiyam?.midnightAudio || 'qiyam_first_third',
+            qiyam_midnight_volume_percent: this.settings.qiyam?.midnightVolumePercent ?? 85,
+            qiyam_midnight_lead_minutes: this.settings.qiyam?.midnightLeadMinutes ?? 0,
+            qiyam_midnight_notification_only: Boolean(this.settings.qiyam?.midnightNotificationOnly),
+            qiyam_last_third_enabled: Boolean(this.settings.qiyam?.lastThirdEnabled),
+            qiyam_last_third_audio: this.settings.qiyam?.lastThirdAudio || 'qiyam_last_third',
+            qiyam_last_third_volume_percent: this.settings.qiyam?.lastThirdVolumePercent ?? 90,
+            qiyam_last_third_lead_minutes: this.settings.qiyam?.lastThirdLeadMinutes ?? 0,
+            qiyam_last_third_notification_only: Boolean(this.settings.qiyam?.lastThirdNotificationOnly),
+            qiyam_auto_play_sound: this.settings.qiyam?.autoPlaySound !== false,
             musaharati_enabled: this.settings.musaharati.enabled,
             musaharati_time: this.settings.musaharati.time || '03:30',
             musaharati_audio: this.settings.musaharati.audioFile || 'musaharati_1',

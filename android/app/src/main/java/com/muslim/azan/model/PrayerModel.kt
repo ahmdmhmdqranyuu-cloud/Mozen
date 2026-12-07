@@ -48,7 +48,7 @@ data class PrayerSettingConfig(
     val preAlertMinutes: Int = 15,
     val preAlertVoice: String = "pre_prayer_15m",
     val silentDuringPrayer: Boolean = false,
-    val azanVoice: String = "makkah",
+    val azanVoice: String = "abdulbasit",
     val alertMode: String = "full_azan", // full_azan | short_tone | vibrate_only | silent
     val iqamaEnabled: Boolean = true,
     val iqamaMinutes: Int = 15,

@@ -140,4 +140,57 @@ public class PrayerTimeCalculatorTest {
         assertEquals(180.0, PrayerTimeCalculator.sanitizeLongitude(240.0), 0.001);
         assertEquals(-180.0, PrayerTimeCalculator.sanitizeLongitude(-220.0), 0.001);
     }
+
+    @Test
+    public void qiyamAlLaylNightThirds_computesFirstThirdMidnightAndLastThirdAccurately() {
+        java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Africa/Cairo"));
+        cal.set(2026, java.util.Calendar.MAY, 15, 12, 0, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+
+        PrayerTimeCalculator.NightThirds cairoNight = PrayerTimeCalculator.calculateNightThirds(
+                cal, 30.0444, 31.2357, "Africa/Cairo", "egypt", "standard", "angle_based", 0, 0
+        );
+
+        assertTrue("Night duration must be between 7h and 14h",
+                cairoNight.nightDurationMs >= 7L * 3600_000L && cairoNight.nightDurationMs <= 14L * 3600_000L);
+        assertTrue("Maghrib < FirstThird < Midnight < LastThird < NextFajr",
+                cairoNight.maghribEpochMs < cairoNight.firstThirdEndEpochMs
+                        && cairoNight.firstThirdEndEpochMs < cairoNight.midnightEpochMs
+                        && cairoNight.midnightEpochMs < cairoNight.lastThirdStartEpochMs
+                        && cairoNight.lastThirdStartEpochMs < cairoNight.nextFajrEpochMs);
+
+        long expectedThird = cairoNight.nightDurationMs / 3L;
+        assertEquals("First third must end at maghrib + duration/3",
+                cairoNight.maghribEpochMs + expectedThird, cairoNight.firstThirdEndEpochMs);
+        assertEquals("Midnight must equal maghrib + duration/2",
+                cairoNight.maghribEpochMs + (cairoNight.nightDurationMs / 2L), cairoNight.midnightEpochMs);
+        assertEquals("Last third must start at nextFajr - duration/3",
+                cairoNight.nextFajrEpochMs - expectedThird, cairoNight.lastThirdStartEpochMs);
+    }
+
+    @Test
+    public void manualOffsets_timezoneTransitions_andDateRolloverWorkCorrectly() {
+        PrayerTimeCalculator.DailyPrayerTimes base = PrayerTimeCalculator.calculateDailyPrayersForDate(
+                2026, 12, 31, 30.0444, 31.2357, 2.0, "egypt", "standard", "angle_based"
+        );
+        PrayerTimeCalculator.DailyPrayerTimes adjusted = base.withOffsets(2, -1, 3, -2, 4);
+        assertEquals(base.fajrMinutes + 2, adjusted.fajrMinutes);
+        assertEquals(base.dhuhrMinutes - 1, adjusted.dhuhrMinutes);
+        assertEquals(base.asrMinutes + 3, adjusted.asrMinutes);
+        assertEquals(base.maghribMinutes - 2, adjusted.maghribMinutes);
+        assertEquals(base.ishaMinutes + 4, adjusted.ishaMinutes);
+
+        PrayerTimeCalculator.DailyPrayerTimes nextDay = PrayerTimeCalculator.calculateDailyPrayersForDate(
+                2027, 1, 1, 30.0444, 31.2357, 2.0, "egypt", "standard", "angle_based"
+        );
+        assertTrue("New Year's Day chronology remains valid", nextDay.isChronologicallyValid());
+
+        PrayerTimeCalculator.DailyPrayerTimes dstShifted = PrayerTimeCalculator.calculateDailyPrayersForDate(
+                2026, 6, 15, 30.0444, 31.2357, 3.0, "egypt", "standard", "angle_based"
+        );
+        PrayerTimeCalculator.DailyPrayerTimes stdTime = PrayerTimeCalculator.calculateDailyPrayersForDate(
+                2026, 6, 15, 30.0444, 31.2357, 2.0, "egypt", "standard", "angle_based"
+        );
+        assertEquals("DST +1h shifts Dhuhr by +60 minutes", 60, dstShifted.dhuhrMinutes - stdTime.dhuhrMinutes);
+    }
 }

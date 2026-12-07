@@ -370,9 +370,12 @@ class AndroidWebBridge(
         val clean = category?.trim().orEmpty()
         val isAlarmCategory = clean == "azan" || clean == "prayer_azan" || clean == "alarm"
         val isNotificationCategory = clean == "prePrayer" || clean == "prePrayerAlert" ||
+            clean == "sunrise_alert" || clean == "sunrise" ||
             clean == "salawat" || clean == "azkar" || clean == "azkar_morning" ||
             clean == "azkar_evening" || clean == "iqama" || clean == "musaharati" ||
             clean == "iftar" || clean == "duha" || clean == "duha_prayer" ||
+            clean == "qiyam" || clean == "qiyamFirstThird" || clean == "qiyamMidnight" ||
+            clean == "qiyamLastThird" || clean == "qiyamCustom" ||
             clean == "dua_after" || clean == "notification"
 
         val usage = when {
@@ -522,6 +525,31 @@ class AndroidWebBridge(
             delaySeconds.coerceIn(3, 60)
         )
         return status.toJson().toString()
+    }
+
+    @JavascriptInterface
+    fun downloadAzanLibraryTrack(id: String?, url: String?): Boolean {
+        return com.muslim.azan.data.MediaFileManager.startAzanLibraryDownload(appContext, id, url)
+    }
+
+    @JavascriptInterface
+    fun cancelAzanLibraryDownload(id: String?): Boolean {
+        return com.muslim.azan.data.MediaFileManager.cancelAzanLibraryDownload(appContext, id)
+    }
+
+    @JavascriptInterface
+    fun deleteAzanLibraryTrack(id: String?): Boolean {
+        return com.muslim.azan.data.MediaFileManager.deleteAzanLibraryTrack(appContext, id)
+    }
+
+    @JavascriptInterface
+    fun getDownloadedAzansJson(): String {
+        return com.muslim.azan.data.MediaFileManager.getDownloadedAzansJson(appContext)
+    }
+
+    @JavascriptInterface
+    fun getAzanLibraryDownloadProgressJson(id: String?): String {
+        return com.muslim.azan.data.MediaFileManager.getAzanLibraryDownloadProgressJson(appContext, id)
     }
 
     private fun ensureChannel(

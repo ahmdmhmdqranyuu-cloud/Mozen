@@ -17,6 +17,7 @@ import {
   Coins,
   Sprout,
   Info,
+  Volume2,
 } from 'lucide-react';
 import { NAMES_OF_ALLAH } from '../../data/namesOfAllahData';
 import { resolveApiUrl } from '../../utils/apiConfig';
@@ -35,6 +36,7 @@ interface MoreModalProps {
   onClose: () => void;
   defaultSubTab?: 'menu' | 'zakat' | 'names' | 'khatma' | 'events' | 'live' | 'encyclopedia';
   onOpenHajj?: () => void;
+  onOpenAzanLibrary?: () => void;
 }
 
 const ZAKAT_STORAGE_KEY = 'moazen_zakat_calc_v2';
@@ -76,6 +78,7 @@ export const MoreModal: React.FC<MoreModalProps> = ({
   onClose,
   defaultSubTab = 'menu',
   onOpenHajj,
+  onOpenAzanLibrary,
 }) => {
   const [subTab, setSubTab] = useState<'menu' | 'zakat' | 'names' | 'khatma' | 'events' | 'live' | 'sunan' | 'encyclopedia'>(defaultSubTab as any);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -416,6 +419,17 @@ export const MoreModal: React.FC<MoreModalProps> = ({
                   action: () => {
                     onClose();
                     if (onOpenHajj) onOpenHajj();
+                  },
+                },
+                {
+                  id: 'azan_library' as const,
+                  title: 'مكتبة الأذانات',
+                  desc: 'استمع وحمّل أذانات متنوعة بدون إنترنت',
+                  icon: Volume2,
+                  color: 'from-[#104B40] to-emerald-800',
+                  action: () => {
+                    onClose();
+                    if (onOpenAzanLibrary) onOpenAzanLibrary();
                   },
                 },
                 {

@@ -81,12 +81,17 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 return 4;
             case "prePrayerAlert":
             case "duha_prayer":
+            case "sunrise_alert":
                 return 3;
             case "morningAzkar":
             case "eveningAzkar":
             case "musaharati":
             case "iftar":
             case "dua_after":
+            case "qiyamFirstThird":
+            case "qiyamMidnight":
+            case "qiyamLastThird":
+            case "qiyamCustom":
                 return 2;
             case "salawat":
                 return 1;
@@ -117,6 +122,12 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             case "iftar":
             case "dua_after":
             case "prePrayerAlert":
+            case "sunrise_alert":
+            case "duha_prayer":
+            case "qiyamFirstThird":
+            case "qiyamMidnight":
+            case "qiyamLastThird":
+            case "qiyamCustom":
                 return true;
             default:
                 return false;
@@ -140,6 +151,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
     private int currentVolumePercent = 100;
     private String currentPrayerName = "";
     private String currentPrayerKey = "";
+    private volatile Intent currentPlaybackIntentSnapshot = null;
     private volatile String pendingTrackBody = "";
     private volatile int retryAttempt = 0;
 
@@ -511,25 +523,69 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         if (!isTestAlarm && !canPreemptCurrentPlayback(section)) {
             int currentPriority = getSectionPriority(currentSection);
             int incomingPriority = getSectionPriority(section);
-            if (currentPriority >= 5 && incomingPriority <= 1) {
-                Log.d(TAG, "Rejecting lower-priority audio trigger (" + section + ") while Azan (" + currentSection + ") is active");
-            } else if (shouldQueueWhenBlocked(section)) {
+            logPlaybackStage(
+                    "AUDIO_PRIORITY_DENIED",
+                    section,
+                    "blockedBy=" + currentSection + "(p=" + currentPriority + "), incomingPriority=" + incomingPriority
+            );
+            if (shouldQueueWhenBlocked(section)) {
                 String pKey = pKeyExtra;
                 String queueKey = (section != null ? section : "unknown") + "_"
                         + (pKey != null ? pKey : "") + "_"
                         + System.currentTimeMillis() + "_"
                         + QUEUE_SEQ.incrementAndGet();
-                pendingAudioQueue.enqueue(queueKey, new Intent(intent));
-                Log.d(TAG, "FIFO queued deferred audio trigger (" + section + "), queueSize=" + pendingAudioQueue.size());
+                pendingAudioQueue.enqueuePrioritized(queueKey, new Intent(intent), incomingPriority);
+                logPlaybackStage(
+                        "AUDIO_RESCHEDULED",
+                        section,
+                        "deferredPriority=" + incomingPriority + ", queueSize=" + pendingAudioQueue.size()
+                );
+                Log.d(TAG, "Priority-queued deferred audio trigger (" + section + "), queueSize=" + pendingAudioQueue.size());
             } else {
                 Log.d(TAG, "Ignoring lower/equal-priority audio trigger (" + section + ") while " + currentSection + " is active");
             }
             return START_NOT_STICKY;
         }
 
+        // Strict 3-Tier Arbitration: when preempting a running lower-priority sound (e.g. Salawat/Azkar),
+        // preserve eligible interrupted playback in pendingAudioQueue so it resumes/reschedules after higher priority ends.
+        String prevSection = currentSection;
+        Intent prevIntent = currentPlaybackIntentSnapshot;
+        boolean wasPreemptingActive = isPlayingNow && prevSection != null && !prevSection.isEmpty()
+                && getSectionPriority(section) > getSectionPriority(prevSection);
+        if (wasPreemptingActive) {
+            logPlaybackStage(
+                    "AUDIO_INTERRUPTED",
+                    prevSection,
+                    "preemptedBy=" + (section != null ? section : "unknown") + "(p=" + getSectionPriority(section) + ")"
+            );
+            if (!currentIsTestAlarm && prevIntent != null && shouldQueueWhenBlocked(prevSection)
+                    && !prevIntent.getBooleanExtra("resumedAfterInterrupt", false)) {
+                Intent resumeIntent = new Intent(prevIntent);
+                resumeIntent.putExtra("resumedAfterInterrupt", true);
+                int prevPriority = getSectionPriority(prevSection);
+                String resumeKey = "resume_" + prevSection + "_"
+                        + (currentPrayerKey != null ? currentPrayerKey : "") + "_"
+                        + System.currentTimeMillis() + "_"
+                        + QUEUE_SEQ.incrementAndGet();
+                pendingAudioQueue.enqueuePrioritized(resumeKey, resumeIntent, prevPriority);
+                logPlaybackStage(
+                        "AUDIO_RESCHEDULED",
+                        prevSection,
+                        "queuedResumeAfterHigherPriorityFinish queueSize=" + pendingAudioQueue.size()
+                );
+            }
+        }
+
         currentIsTestAlarm = isTestAlarm;
+        currentPlaybackIntentSnapshot = new Intent(intent);
         retryAttempt = 0;
         mainHandler.removeCallbacks(retryPlaybackRunnable);
+        logPlaybackStage(
+                "AUDIO_PRIORITY_GRANTED",
+                section,
+                "priority=" + getSectionPriority(section) + ", resumed=" + intent.getBooleanExtra("resumedAfterInterrupt", false)
+        );
         String incomingTrackId = intent.getStringExtra("audioTrackId");
         currentAudioTrackId = incomingTrackId != null ? incomingTrackId : "";
         currentSection = section != null ? section : "";
@@ -546,7 +602,11 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         boolean silentDuringPrayer = intent.getBooleanExtra("silentDuringPrayer", false);
         boolean duaAfterPrayerEnabled = intent.getBooleanExtra("duaAfterPrayerEnabled", false);
         String duaAfterVoice = intent.getStringExtra("duaAfterVoice");
-        boolean autoPlay = intent.getBooleanExtra("autoPlay", true);
+        boolean notificationOnlyExtra = intent.getBooleanExtra("notificationOnly", false);
+        boolean autoPlay = intent.getBooleanExtra("autoPlay", !notificationOnlyExtra);
+        if (notificationOnlyExtra) {
+            autoPlay = false;
+        }
 
         currentVolumePercent = volumePercent;
         currentDuaAfterVoice = (duaAfterVoice != null && !duaAfterVoice.trim().isEmpty()) ? duaAfterVoice.trim() : "dua_after_azan";
@@ -560,6 +620,8 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 title = "حان وقت إقامة صلاة " + prayerName;
             } else if ("prePrayerAlert".equals(section) && prayerName != null) {
                 title = "اقتربت صلاة " + prayerName;
+            } else if ("sunrise_alert".equals(section)) {
+                title = "حان الآن وقت شروق الشمس";
             } else if ("morningAzkar".equals(section)) {
                 title = "أذكار الصباح المباركة";
             } else if ("eveningAzkar".equals(section)) {
@@ -572,6 +634,14 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 title = "موعد أذان المغرب والإفطار";
             } else if ("duha_prayer".equals(section)) {
                 title = "حان الآن وقت صلاة الضحى";
+            } else if ("qiyamFirstThird".equals(section)) {
+                title = "قيام الليل • الثلث الأول من الليل";
+            } else if ("qiyamMidnight".equals(section)) {
+                title = "قيام الليل • منتصف الليل الشرعي";
+            } else if ("qiyamLastThird".equals(section)) {
+                title = "قيام الليل والأسحار • الثلث الأخير";
+            } else if ("qiyamCustom".equals(section)) {
+                title = "تنبيه قيام الليل • ورد المناجاة";
             } else if ("dua_after".equals(section)) {
                 title = "الدعاء القصير بعد الأذان";
             } else {
@@ -639,12 +709,31 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             } else {
                 sectionGlobalAllowed = "fajr".equals(incomingPrayerKey) ? fajrSoundEnabled : azanSoundEnabled;
             }
+        } else if ("sunrise_alert".equals(section)) {
+            if (prefs.getBoolean("sunrise_alert_notification_only", false)) {
+                sectionGlobalAllowed = false;
+            }
         } else if ("duha_prayer".equals(section)) {
-            if (perPrayerSoundOverride != null) {
+            if (prefs.getBoolean("duha_alert_notification_only", false)) {
+                sectionGlobalAllowed = false;
+            } else if (perPrayerSoundOverride != null) {
                 sectionGlobalAllowed = perPrayerSoundOverride.booleanValue();
             }
-        } else if ("morningAzkar".equals(section) || "eveningAzkar".equals(section)) {
-            sectionGlobalAllowed = azkarSoundEnabled;
+        } else if ("morningAzkar".equals(section)) {
+            sectionGlobalAllowed = azkarSoundEnabled && !prefs.getBoolean("morning_azkar_notification_only", false);
+        } else if ("eveningAzkar".equals(section)) {
+            sectionGlobalAllowed = azkarSoundEnabled && !prefs.getBoolean("evening_azkar_notification_only", false);
+        } else if ("salawat".equals(section)) {
+            sectionGlobalAllowed = !prefs.getBoolean("salawat_notification_only", false);
+        } else if ("qiyamFirstThird".equals(section)) {
+            sectionGlobalAllowed = prefs.getBoolean("qiyam_auto_play_sound", true)
+                    && !prefs.getBoolean("qiyam_first_third_notification_only", false);
+        } else if ("qiyamMidnight".equals(section)) {
+            sectionGlobalAllowed = prefs.getBoolean("qiyam_auto_play_sound", true)
+                    && !prefs.getBoolean("qiyam_midnight_notification_only", false);
+        } else if ("qiyamLastThird".equals(section)) {
+            sectionGlobalAllowed = prefs.getBoolean("qiyam_auto_play_sound", true)
+                    && !prefs.getBoolean("qiyam_last_third_notification_only", false);
         } else if ("iqama".equals(section)) {
             boolean perPrayerIqAllowed = (perPrayerIqamaOverride == null || perPrayerIqamaOverride.booleanValue())
                     && (perPrayerIqamaVoiceOverride == null || !"none".equals(perPrayerIqamaVoiceOverride))
@@ -966,6 +1055,14 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             }
 
             if (!assetLoaded) {
+                File downloadedAzanFile = new File(getFilesDir(), "media/azan/" + resolvedFileName);
+                if (downloadedAzanFile.exists() && downloadedAzanFile.length() >= 4096L) {
+                    player.setDataSource(downloadedAzanFile.getAbsolutePath());
+                    assetLoaded = true;
+                }
+            }
+
+            if (!assetLoaded) {
                 File localFile = new File(getFilesDir(), "media/audio/" + resolvedFileName);
                 if (!localFile.exists()) {
                     localFile = new File(getFilesDir(), "audio/" + resolvedFileName);
@@ -1120,6 +1217,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         currentSection = "";
         currentIsTestAlarm = false;
         currentAudioTrackId = "";
+        currentPlaybackIntentSnapshot = null;
         pendingAudioQueue.clear();
         stopAudioAndCleanUp();
         releaseWakeLock();
@@ -1160,6 +1258,8 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
     private boolean audioSourceExists(String fileName) {
         if (fileName == null || fileName.isEmpty()) return false;
+        File azanDownloaded = new File(getFilesDir(), "media/azan/" + fileName);
+        if (azanDownloaded.exists() && azanDownloaded.length() >= 4096L) return true;
         if (assetExistsInAudio(fileName)) return true;
         File f1 = new File(getFilesDir(), "media/audio/" + fileName);
         if (f1.exists() && f1.length() > 0) return true;
@@ -1183,10 +1283,10 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             warnOut[0] = "تعذر العثور على (" + candidate + ") — تم التشغيل بالبديل المضمون (" + sectionDefault + ")";
             return sectionDefault;
         }
-        if (audioSourceExists("makkah.mp3")) {
+        if (audioSourceExists("abdulbasit.mp3")) {
             usedFallbackOut[0] = true;
-            warnOut[0] = "تم التحويل للأذان الافتراضي المضمون (makkah.mp3)";
-            return "makkah.mp3";
+            warnOut[0] = "تم التحويل للأذان الافتراضي المضمون (abdulbasit.mp3)";
+            return "abdulbasit.mp3";
         }
         return null;
     }
@@ -1201,9 +1301,6 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         if (normalized != null) {
             if (audioSourceExists(normalized)) {
                 return normalized;
-            }
-            if ("ibrahim_madani.mp3".equals(normalized) && audioSourceExists("madinah.mp3")) {
-                return "madinah.mp3";
             }
             if ("duha_surah.mp3".equals(normalized)) {
                 if (audioSourceExists("AudioCutter__48k__3__809214b6.mp3")) {
@@ -1253,18 +1350,20 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         boolean isAzan = AzanAudioPolicy.shouldUseAlarmStream(section) || section == null || section.isEmpty();
         String stopLabel = isAzan ? "إيقاف الأذان" : "إيقاف التنبيه";
 
-        return new NotificationCompat.Builder(this, channelId)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, channelId)
                 .setSmallIcon(R.drawable.ic_notification_muslim_plus)
                 .setContentTitle(title)
                 .setContentText(body)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(category)
                 .setOngoing(true)
                 .setSilent(true)
                 .setContentIntent(pendingOpenIntent)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, stopLabel, pendingStopIntent)
-                .build();
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, stopLabel, pendingStopIntent);
+        NotificationVisualResolver.applyRichVisualNotification(
+                this, builder, section, currentPrayerKey, title, body
+        );
+        return builder.build();
     }
 
     private void postVisualOnlyNotification(String title, String body, String section) {
@@ -1284,7 +1383,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
         Intent openAppIntent = new Intent(this, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        if ("prayer_azan".equals(section) || "iqama".equals(section) || "prePrayerAlert".equals(section) || "duha_prayer".equals(section)) {
+        if ("prayer_azan".equals(section) || "iqama".equals(section) || "prePrayerAlert".equals(section) || "duha_prayer".equals(section) || "sunrise_alert".equals(section)) {
             openAppIntent.putExtra("open_route", "prayer_times");
         }
         PendingIntent pendingOpenIntent = PendingIntent.getActivity(
@@ -1297,16 +1396,18 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
         String alertChannel = AzanAudioPolicy.alertChannelIdForSection(section);
         String category = AzanAudioPolicy.notificationCategoryForSection(section);
         int notifId = 2000 + Math.abs((section != null ? section : "alert").hashCode() % 100);
-        Notification notification = new NotificationCompat.Builder(this, alertChannel)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, alertChannel)
                 .setSmallIcon(R.drawable.ic_notification_muslim_plus)
                 .setContentTitle(title)
                 .setContentText(body)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(AzanAudioPolicy.shouldUseAlarmStream(section) ? NotificationCompat.PRIORITY_HIGH : NotificationCompat.PRIORITY_DEFAULT)
                 .setCategory(category)
                 .setAutoCancel(true)
-                .setContentIntent(pendingOpenIntent)
-                .build();
+                .setContentIntent(pendingOpenIntent);
+        NotificationVisualResolver.applyRichVisualNotification(
+                this, builder, section, currentPrayerKey, title, body
+        );
+        Notification notification = builder.build();
 
         manager.notify(notifId, notification);
         AlarmScheduleTracker.recordPipelineEvent(
@@ -1536,20 +1637,30 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 duaIntent.putExtra("audioTrackId", currentDuaAfterVoice);
                 duaIntent.putExtra("volumePercent", currentVolumePercent);
                 duaIntent.putExtra("autoPlay", true);
-                pendingAudioQueue.enqueue(
+                pendingAudioQueue.enqueuePrioritized(
                         "dua_after_" + currentPrayerKey + "_" + System.currentTimeMillis() + "_" + QUEUE_SEQ.incrementAndGet(),
-                        duaIntent
+                        duaIntent,
+                        getSectionPriority("dua_after")
                 );
             }
         }
         Intent nextQueued = pendingAudioQueue.pollNext();
         if (nextQueued != null) {
+            String nextSec = nextQueued.getStringExtra("section");
+            boolean wasResumed = nextQueued.getBooleanExtra("resumedAfterInterrupt", false);
+            logPlaybackStage(
+                    wasResumed ? "AUDIO_RESUMED" : "AUDIO_DEFERRED_STARTED",
+                    nextSec,
+                    "drainingQueueRemaining=" + pendingAudioQueue.size()
+            );
             isPlayingNow = false;
             currentSection = "";
+            currentPlaybackIntentSnapshot = null;
             stopAudioAndCleanUp();
             mainHandler.post(() -> onStartCommand(nextQueued, 0, 0));
             return;
         }
+        currentPlaybackIntentSnapshot = null;
         stopServiceCleanly();
     }
 

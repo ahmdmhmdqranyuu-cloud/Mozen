@@ -104,7 +104,7 @@ export function getPrayerConfig(user: UserProfile, key: PrayerKey): PrayerConfig
       : key === 'duha'
       ? 'duha_surah'
       : obligatory
-      ? user.azanVoice || 'makkah'
+      ? user.azanVoice || 'abdulbasit'
       : 'salawat_1';
 
   const rawOffset = user.manualPrayerAdjustments?.[key] ?? existing?.offsetMinutes ?? 0;
@@ -420,23 +420,13 @@ export function applyPrayerConfigToAllUser(user: UserProfile, template: PrayerCo
     ...(user.iqamaIntervals || {}),
   };
 
-  const regularAzanVoices = new Set([
-    'makkah',
-    'madinah',
-    'alaqsa',
-    'cairo',
-    'alafasy',
-    'abdulbasit',
-    'hussary',
-    'mohamed_rifaat',
-    'mustafa_ismail',
-    'nasser_alqatami',
-  ]);
+  const fajrOnlyAzanVoices = new Set(['abdulbasit_fajr', 'toubar_fajr']);
 
   ALL_PRAYER_KEYS.forEach((key) => {
     const current = getPrayerConfig(user, key);
+    const isRegularVoice = Boolean(template.azanVoice && !fajrOnlyAzanVoices.has(template.azanVoice));
     const voice =
-      key === 'fajr' && template.prayerKey !== 'fajr' && regularAzanVoices.has(template.azanVoice)
+      key === 'fajr' && template.prayerKey !== 'fajr' && isRegularVoice
         ? current.azanVoice
         : template.azanVoice;
 

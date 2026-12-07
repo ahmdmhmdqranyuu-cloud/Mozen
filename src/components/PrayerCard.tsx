@@ -107,7 +107,7 @@ export const PrayerCard: React.FC<PrayerCardProps> = React.memo(({
   language,
   dstMode,
   highLatitudeRule = 'angle_based',
-  azanVoice = 'makkah',
+  azanVoice = 'abdulbasit',
   iqamaVoice = 'iqama_1',
   calculationMethod = 'egypt',
   asrJuristicMethod = 'standard',

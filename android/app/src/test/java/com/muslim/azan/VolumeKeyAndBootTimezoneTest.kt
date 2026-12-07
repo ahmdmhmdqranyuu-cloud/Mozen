@@ -77,4 +77,29 @@ class VolumeKeyAndBootTimezoneTest {
             assertTrue("Chronology invalid for rule=$rule", times.isChronologicallyValid())
         }
     }
+
+    @Test
+    fun bootReceiver_salawatWindowIsContinuous24HoursWithoutFajrDelay() {
+        val cityCal = Calendar.getInstance(TimeZone.getTimeZone("Africa/Cairo")).apply {
+            set(2026, Calendar.MAY, 15, 0, 5, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val deviceCal = Calendar.getInstance(TimeZone.getTimeZone("Africa/Cairo")).apply {
+            timeInMillis = cityCal.timeInMillis
+        }
+
+        val window = BootReceiver.computeSalawatWindowForDay(
+            cityCal,
+            deviceCal,
+            245, // 04:05 Fajr
+            15,
+            true, // Even if legacy flag true is passed, 24h continuous scheduling ignores post-Fajr pause
+            "00:00",
+            "23:59",
+            "repeat"
+        )
+        assertEquals(2, window.size)
+        val spanHours = (window[1] - window[0]) / 3600_000L
+        assertTrue("Expected full ~23-24h window, got ${spanHours}h", spanHours >= 23L)
+    }
 }

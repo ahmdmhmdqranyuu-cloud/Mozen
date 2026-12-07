@@ -75,7 +75,8 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
         boolean silentDuringPrayer = intent.getBooleanExtra("silentDuringPrayer", false);
         boolean duaAfterPrayerEnabled = intent.getBooleanExtra("duaAfterPrayerEnabled", false);
         String duaAfterVoice = intent.getStringExtra("duaAfterVoice");
-        boolean autoPlay = intent.getBooleanExtra("autoPlay", true);
+        boolean notificationOnly = intent.getBooleanExtra("notificationOnly", false);
+        boolean autoPlay = intent.getBooleanExtra("autoPlay", !notificationOnly);
         boolean isTestAlarm = intent.getBooleanExtra("isTestAlarm", false);
 
         long triggerEpochMs = intent.getLongExtra("triggerEpochMs", 0L);
@@ -140,6 +141,33 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
 
         SharedPreferences prefs = context.getSharedPreferences("azan_reminders_prefs", Context.MODE_PRIVATE);
 
+        if (!isTestAlarm) {
+            if ("salawat".equals(section) && !prefs.getBoolean("salawat_enabled", true)) {
+                return;
+            }
+            if ("morningAzkar".equals(section) && !prefs.getBoolean("morning_azkar_enabled", true)) {
+                return;
+            }
+            if ("eveningAzkar".equals(section) && !prefs.getBoolean("evening_azkar_enabled", true)) {
+                return;
+            }
+            if ("sunrise_alert".equals(section) && !prefs.getBoolean("sunrise_alert_enabled", true)) {
+                return;
+            }
+            if ("duha_prayer".equals(section) && !prefs.getBoolean("duha_alert_enabled", true)) {
+                return;
+            }
+            if ("qiyamFirstThird".equals(section) && !prefs.getBoolean("qiyam_first_third_enabled", false)) {
+                return;
+            }
+            if ("qiyamMidnight".equals(section) && !prefs.getBoolean("qiyam_midnight_enabled", false)) {
+                return;
+            }
+            if ("qiyamLastThird".equals(section) && !prefs.getBoolean("qiyam_last_third_enabled", true)) {
+                return;
+            }
+        }
+
         if (!isTestAlarm
                 && !AzkarAudioService.canPreemptCurrentPlayback(section)
                 && !AzkarAudioService.shouldQueueWhenBlocked(section)) {
@@ -148,15 +176,34 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
         }
 
         // Cooldown deduplication check only (skip for explicit user background tests so repeated tests always fire).
-        // Timestamp is persisted ONLY AFTER startForegroundService/startService succeeds so failed starts
+        // For Qiyam periods, enforce once-per-night deduplication anchored to the Islamic night start date.
+        // Timestamp/marker is persisted ONLY AFTER startForegroundService/startService succeeds so failed starts
         // never suppress valid retries.
         String dedupKey = null;
+        String nightOnceKey = null;
         if (!isTestAlarm) {
             long cooldownMs;
+            boolean isNightPeriod = "qiyamFirstThird".equals(section)
+                    || "qiyamMidnight".equals(section)
+                    || "qiyamLastThird".equals(section);
+            if (isNightPeriod) {
+                java.util.Calendar anchorCal = java.util.Calendar.getInstance();
+                anchorCal.setTimeInMillis(triggerEpochMs > 0L ? triggerEpochMs : nowMs);
+                if (anchorCal.get(java.util.Calendar.HOUR_OF_DAY) < 12) {
+                    anchorCal.add(java.util.Calendar.DAY_OF_YEAR, -1);
+                }
+                String nightDateStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(anchorCal.getTime());
+                nightOnceKey = "last_fired_qiyam_" + section + "_" + nightDateStr;
+                if (prefs.getBoolean(nightOnceKey, false)) {
+                    Log.d(TAG, "Night-anchored Qiyam period already fired tonight: " + nightOnceKey);
+                    return;
+                }
+            }
             if ("prayer_azan".equals(section) && prayerName != null) {
                 dedupKey = "last_trigger_azan_" + prayerName;
                 cooldownMs = 180_000L; // 3 minutes
-            } else if ("morningAzkar".equals(section) || "eveningAzkar".equals(section) || "musaharati".equals(section)) {
+            } else if ("morningAzkar".equals(section) || "eveningAzkar".equals(section)
+                    || "musaharati".equals(section) || "sunrise_alert".equals(section) || "duha_prayer".equals(section)) {
                 dedupKey = "last_trigger_" + section;
                 cooldownMs = 180_000L; // 3 minutes
             } else if ("salawat".equals(section)) {
@@ -198,7 +245,8 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
         serviceIntent.putExtra("silentDuringPrayer", silentDuringPrayer);
         serviceIntent.putExtra("duaAfterPrayerEnabled", duaAfterPrayerEnabled);
         serviceIntent.putExtra("duaAfterVoice", duaAfterVoice);
-        serviceIntent.putExtra("autoPlay", autoPlay);
+        serviceIntent.putExtra("notificationOnly", notificationOnly);
+        serviceIntent.putExtra("autoPlay", autoPlay && !notificationOnly);
         serviceIntent.putExtra("isTestAlarm", isTestAlarm);
 
         boolean serviceStartSucceeded = false;
@@ -256,8 +304,15 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             );
         }
 
-        if (serviceStartSucceeded && !isTestAlarm && dedupKey != null) {
-            prefs.edit().putLong(dedupKey, System.currentTimeMillis()).apply();
+        if (serviceStartSucceeded && !isTestAlarm) {
+            SharedPreferences.Editor dedupEd = prefs.edit();
+            if (dedupKey != null) {
+                dedupEd.putLong(dedupKey, System.currentTimeMillis());
+            }
+            if (nightOnceKey != null) {
+                dedupEd.putBoolean(nightOnceKey, true);
+            }
+            dedupEd.apply();
         }
 
         // Rolling schedule maintenance protected by goAsync() on a bounded executor so Android 12-16 does not kill work prematurely
@@ -412,12 +467,14 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
                     .setSmallIcon(R.drawable.ic_notification_muslim_plus)
                     .setContentTitle(resolvedTitle)
                     .setContentText(resolvedBody)
-                    .setStyle(new NotificationCompat.BigTextStyle().bigText(resolvedBody))
                     .setPriority(useAlarmStream ? NotificationCompat.PRIORITY_MAX : NotificationCompat.PRIORITY_HIGH)
                     .setCategory(category)
                     .setSound(RingtoneManager.getDefaultUri(ringtoneType), AzanAudioPolicy.legacyStreamTypeForSection(section))
                     .setAutoCancel(true)
                     .setContentIntent(pendingOpenIntent);
+            NotificationVisualResolver.applyRichVisualNotification(
+                    context, builder, section, prayerName, resolvedTitle, resolvedBody
+            );
 
             manager.notify(notifId, builder.build());
             AlarmScheduleTracker.recordPipelineEvent(
@@ -479,10 +536,12 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
                     .setSmallIcon(R.drawable.ic_notification_muslim_plus)
                     .setContentTitle(resolvedTitle)
                     .setContentText(resolvedBody)
-                    .setStyle(new NotificationCompat.BigTextStyle().bigText(resolvedBody))
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setAutoCancel(true)
                     .setContentIntent(pi);
+            NotificationVisualResolver.applyRichVisualNotification(
+                    context, builder, "custom_reminder", reminderId, resolvedTitle, resolvedBody
+            );
 
             int notifId = 7600 + Math.abs((reminderId != null ? reminderId : "custom").hashCode() % 400);
             manager.notify(notifId, builder.build());
@@ -594,6 +653,9 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setAutoCancel(true)
                     .setContentIntent(pi);
+            NotificationVisualResolver.applyRichVisualNotification(
+                    context, builder, "did_you_pray", key, title, body
+            );
 
             int notifId = 8200 + Math.abs(key.hashCode() % 50);
             manager.notify(notifId, builder.build());

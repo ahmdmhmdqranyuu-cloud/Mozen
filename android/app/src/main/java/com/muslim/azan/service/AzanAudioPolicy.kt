@@ -79,7 +79,9 @@ object AzanAudioPolicy {
     @JvmStatic
     fun defaultFallbackForSection(section: String?): String {
         return when (section) {
-            "prayer_azan" -> "makkah.mp3"
+            "prayer_azan" -> "abdulbasit.mp3"
+            "sunrise_alert" -> "salawat_1.mp3"
+            "duha_prayer" -> "duha_surah.mp3"
             "iqama" -> "iqama_1.mp3"
             "prePrayerAlert" -> "pre_prayer_15m.mp3"
             "morningAzkar" -> "azkar_sabah.mp3"
@@ -87,9 +89,12 @@ object AzanAudioPolicy {
             "salawat" -> "salawat_1.mp3"
             "musaharati" -> "musaharati_1.mp3"
             "iftar" -> "iftar_cannon.mp3"
-            "duha_prayer" -> "qiyam_first_third.mp3"
+            "qiyamFirstThird" -> "qiyam_first_third.mp3"
+            "qiyamMidnight" -> "qiyam_first_third.mp3"
+            "qiyamLastThird" -> "qiyam_last_third.mp3"
+            "qiyamCustom" -> "qiyam_first_third.mp3"
             "dua_after" -> "salawat_1.mp3"
-            else -> "makkah.mp3"
+            else -> "abdulbasit.mp3"
         }
     }
 
@@ -100,9 +105,19 @@ object AzanAudioPolicy {
         return when (clean) {
             "azkar_morning", "azkar_morning.mp3", "azkar_sabah_1", "azkar_sabah_1.mp3" -> "azkar_sabah.mp3"
             "azkar_evening", "azkar_evening.mp3", "azkar_massa_1", "azkar_massa_1.mp3" -> "azkar_massa.mp3"
-            "azan_alert", "azan_alert.mp3" -> "makkah.mp3"
+            "azan_alert", "azan_alert.mp3",
+            "makkah", "makkah.mp3",
+            "madinah", "madinah.mp3",
+            "alaqsa", "alaqsa.mp3",
+            "cairo", "cairo.mp3",
+            "ibrahim_madani", "ibrahim_madani.mp3",
+            "mohamed_rifaat", "mohamed_rifaat.mp3",
+            "mustafa_ismail", "mustafa_ismail.mp3" -> "abdulbasit.mp3"
+            "madinah_fajr", "madinah_fajr.mp3",
+            "fajr", "fajr.mp3" -> "abdulbasit_fajr.mp3"
             "iftar_cannon_1", "iftar_cannon_1.mp3" -> "iftar_cannon.mp3"
-            "qiyam_last_third" -> "qiyam_last_third.mp3"
+            "qiyam_last_third", "qiyam_last_third.mp3" -> "qiyam_last_third.mp3"
+            "qiyam_midnight", "qiyam_midnight.mp3" -> "qiyam_first_third.mp3"
             else -> if (clean.endsWith(".mp3") || clean.endsWith(".wav")) clean else "$clean.mp3"
         }
     }
@@ -119,13 +134,6 @@ object AzanAudioPolicy {
         if (normalized != null) {
             if (normalized in availableAssets) {
                 return AudioResolution(normalized, usedFallback = false, diagnosticNote = null)
-            }
-            if (normalized == "ibrahim_madani.mp3" && "madinah.mp3" in availableAssets) {
-                return AudioResolution(
-                    resolvedFileName = "madinah.mp3",
-                    usedFallback = true,
-                    diagnosticNote = "تم التحويل للصوت البديل (madinah.mp3) لعدم توفر $normalized"
-                )
             }
             if (normalized == "duha_surah.mp3" && "qiyam_first_third.mp3" in availableAssets) {
                 return AudioResolution(
@@ -148,7 +156,7 @@ object AzanAudioPolicy {
                     diagnosticNote = "تم التحويل لصوت الذكر الافتراضي (salawat_1.mp3)"
                 )
             }
-            val effectiveFallback = if (sectionFallback in availableAssets) sectionFallback else "makkah.mp3"
+            val effectiveFallback = if (sectionFallback in availableAssets) sectionFallback else "abdulbasit.mp3"
             return AudioResolution(
                 resolvedFileName = effectiveFallback,
                 usedFallback = true,
@@ -156,7 +164,7 @@ object AzanAudioPolicy {
             )
         }
 
-        val resolvedDefault = if (sectionFallback in availableAssets) sectionFallback else "makkah.mp3"
+        val resolvedDefault = if (sectionFallback in availableAssets) sectionFallback else "abdulbasit.mp3"
         return AudioResolution(
             resolvedFileName = resolvedDefault,
             usedFallback = resolvedDefault != sectionFallback,
@@ -183,12 +191,17 @@ object AzanAudioPolicy {
             "prayer_azan",
             "iqama",
             "prePrayerAlert",
+            "sunrise_alert",
             "morningAzkar",
             "eveningAzkar",
             "salawat",
             "musaharati",
             "iftar",
             "duha_prayer",
+            "qiyamFirstThird",
+            "qiyamMidnight",
+            "qiyamLastThird",
+            "qiyamCustom",
             "dua_after" -> false
             else -> false
         }
