@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   verify-and-debug:
-    name: Web Typecheck, Unit Tests, Lint & Debug APK (:app)
+    name: Web Checks, Tests & Android Debug APK (:app)
     runs-on: ubuntu-latest
     outputs:
       signing_ready: ${{ steps.signing-check.outputs.signing_ready }}
@@ -54,12 +54,23 @@ jobs:
           node-version: '20'
           cache: 'npm'
 
-      - name: Install Web Dependencies, Typecheck & Sync React Web App into Android Assets
+      # Stage 1: Deterministic Dependency Installation
+      - name: Install Web Dependencies (npm ci)
         run: |
-          npm ci || npm install
-          npx tsc --noEmit
-          npm run android:sync-web
+          if ! npm ci; then
+            echo "::error::npm ci failed. Check package.json and package-lock.json for dependency or peer-dependency conflicts."
+            exit 1
+          fi
 
+      # Stage 2: TypeScript Validation
+      - name: TypeScript Validation
+        run: |
+          if ! npx tsc --noEmit; then
+            echo "::error::TypeScript typechecking (tsc --noEmit) failed."
+            exit 1
+          fi
+
+      # Stage 3: Automated Web & Integration Tests
       - name: Run TS Web & Integration Tests
         id: ts-tests
         run: |
@@ -102,13 +113,24 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+          if [ "$TESTS_OK" != "true" ]; then
+            echo "::error::Required test suites failed:$FAILED_SUITES"
+            exit 1
+          fi
+
+      # Stage 4: Web Application Build & Sync into Android Assets
+      - name: Build Web Application & Sync Android Assets
+        run: |
+          npm run build
+          npm run android:sync-web
+
       - name: Cache Gradle & Android Wrapper
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-build-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle.properties') }}
+          key: gradle-build-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle.properties', 'android/app/proguard-rules.pro', 'gradlew') }}
           restore-keys: |
             gradle-build-${{ runner.os }}-
 
@@ -122,6 +144,7 @@ jobs:
           if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
             mkdir -p "$SDK_ROOT/cmdline-tools"
             curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+            unzip -tq /tmp/cmdline-tools.zip
             unzip -q -o /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
             rm -rf "$SDK_ROOT/cmdline-tools/latest"
             mv /tmp/cmdline-tools-extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
@@ -139,7 +162,8 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew android/gradlew
 
-      - name: Run Unit Tests, Strict Lint & Assemble Debug APK (with HTTP 429 Retry)
+      # Stage 5: Android Debug APK Build (Unit Tests + Lint + Debug APK without Release keys)
+      - name: Run Unit Tests, Lint & Build Debug APK
         id: gradle-debug
         working-directory: android
         run: |
@@ -149,7 +173,7 @@ jobs:
           ATTEMPT=1
           CHECKS_SUCCESS=false
           while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
-            echo "=== Gradle Debug verify & build attempt $ATTEMPT/$MAX_ATTEMPTS ==="
+            echo "=== Gradle Debug test, lint & assemble attempt $ATTEMPT/$MAX_ATTEMPTS ==="
             EXTRA_FLAGS=""
             if [ "$ATTEMPT" -gt 1 ]; then
               EXTRA_FLAGS="--refresh-dependencies"
@@ -168,48 +192,32 @@ jobs:
             ATTEMPT=$((ATTEMPT + 1))
           done
 
-          DEBUG_APK_READY=false
-          if find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' -size +0c | grep -q .; then
-            DEBUG_APK_READY=true
-          else
-            echo "::warning::Combined verify task did not produce Debug APK; running independent :app:assembleDebug fallback..."
-            ATTEMPT=1
-            BACKOFF_SEC=15
-            while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
-              echo "=== Independent :app:assembleDebug attempt $ATTEMPT/$MAX_ATTEMPTS ==="
-              EXTRA_FLAGS=""
-              if [ "$ATTEMPT" -gt 1 ]; then
-                EXTRA_FLAGS="--refresh-dependencies"
-              fi
-              if ./gradlew :app:assembleDebug --stacktrace $EXTRA_FLAGS \
-                -Dorg.gradle.internal.repository.max.retries=6 \
-                -Dorg.gradle.internal.repository.initial.backoff=2000; then
-                DEBUG_APK_READY=true
-                break
-              fi
-              if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
-                sleep "$BACKOFF_SEC"
-                BACKOFF_SEC=$((BACKOFF_SEC * 2))
-              fi
-              ATTEMPT=$((ATTEMPT + 1))
-            done
-          fi
-
           ./gradlew --stop || true
           echo "checks_passed=$CHECKS_SUCCESS" >> "$GITHUB_OUTPUT"
-          echo "debug_apk_built=$DEBUG_APK_READY" >> "$GITHUB_OUTPUT"
-          if [ "$DEBUG_APK_READY" != "true" ]; then
-            echo "::error::Independent :app:assembleDebug failed after $MAX_ATTEMPTS attempts."
+          if [ "$CHECKS_SUCCESS" != "true" ]; then
+            echo "debug_apk_built=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Android unit tests, lintDebug, or :app:assembleDebug failed after $MAX_ATTEMPTS attempts."
             exit 1
           fi
+          echo "debug_apk_built=true" >> "$GITHUB_OUTPUT"
 
-      - name: Verify Debug APK Alignment & Signature
+      # Stage 6: Locate, Validate & Stage Debug APK (including ZIP round-trip check)
+      - name: Validate Debug APK Archive, Alignment & Signature
         id: verify-debug-apk
         if: ${{ !cancelled() && steps.gradle-debug.outputs.debug_apk_built == 'true' }}
         run: |
-          APP_DEBUG_APK=$(find android/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+          python3 android/scripts/locate_and_verify_apk.py debug \
+            --stage-dir android/build/verified-apk/debug \
+            --github-output "$GITHUB_OUTPUT"
+
+          APP_DEBUG_APK=$(python3 -c '
+          import pathlib, sys
+          sys.path.insert(0, "android/scripts")
+          from locate_and_verify_apk import locate_apk
+          print(locate_apk(pathlib.Path("android/app/build/outputs/apk"), "debug"))
+          ')
           if [ -z "$APP_DEBUG_APK" ] || [ ! -s "$APP_DEBUG_APK" ]; then
-            echo "::error::Missing expected Debug APK output."
+            echo "::error::Missing or empty Debug APK output."
             exit 1
           fi
           ls -lh "$APP_DEBUG_APK"
@@ -224,20 +232,20 @@ jobs:
           }
           tail -n 5 /tmp/zipalign-debug.log
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APP_DEBUG_APK"
-          echo "debug_apk_ready=true" >> "$GITHUB_OUTPUT"
           {
             echo "### Debug Build Verification"
             echo "- Mobile Debug APK: \`$(basename "$APP_DEBUG_APK")\` ($(du -h "$APP_DEBUG_APK" | cut -f1))"
-            echo "- Debug APK assembled cleanly via \`:app:assembleDebug\`, \`zipalign -c -v 4\`, and \`apksigner verify\`."
+            echo "- Located from Gradle output metadata, verified ZIP extraction round-trip, \`aapt2\`, \`zipalign -c -v 4\`, and \`apksigner verify\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Stage 7: Upload Verified Debug APK Artifact
       - name: Upload Debug APK
         id: upload-debug-apk
         if: ${{ !cancelled() && steps.verify-debug-apk.outputs.debug_apk_ready == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: MuslimPlus-Debug-APK
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: ${{ steps.verify-debug-apk.outputs.staged_apk_path }}
           retention-days: 30
           overwrite: true
           if-no-files-found: error
@@ -255,7 +263,7 @@ jobs:
           if [ "${{ steps.ts-tests.outputs.tests_passed }}" != "true" ] || [ "${{ steps.gradle-debug.outputs.checks_passed }}" != "true" ]; then
             echo "signing_ready=false" >> "$GITHUB_OUTPUT"
             echo "release_signing_ready=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Release job gated because TS or Gradle checks failed; Debug APK artifact was built and uploaded independently."
+            echo "::warning::Release job gated because TS or Gradle checks failed."
           elif { [ -n "${SECRET_KEYSTORE_FILE:-}" ] || [ -n "${SECRET_KEYSTORE_BASE64:-}" ]; } \
             && [ -n "${KEYSTORE_PASSWORD:-}" ] \
             && [ -n "${KEY_ALIAS:-}" ] \
@@ -280,14 +288,14 @@ jobs:
           {
             echo "### Consolidated Verification & Debug APK Summary"
             if [ "${{ steps.ts-tests.outputs.tests_passed }}" = "true" ] && [ "${{ steps.gradle-debug.outputs.checks_passed }}" = "true" ]; then
-              echo "- **Tests & Lint**: PASSED (TypeScript, \`testDebugUnitTest\`, and \`lintDebug\`)."
+              echo "- **Tests & Lint**: PASSED (TypeScript, Jest, integration tests, \`testDebugUnitTest\`, and \`lintDebug\`)."
             else
               echo "- **Tests & Lint**: FAILED (ts_passed=${{ steps.ts-tests.outputs.tests_passed }}, gradle_checks_passed=${{ steps.gradle-debug.outputs.checks_passed }})."
             fi
             if [ "${{ steps.verify-debug-apk.outputs.debug_apk_ready }}" = "true" ]; then
-              echo "- **Debug APK Built**: YES (\`:app:assembleDebug\` verified cleanly)."
+              echo "- **Debug APK Built & Validated**: YES (\`${{ steps.verify-debug-apk.outputs.apk_name }}\`, path: \`${{ steps.verify-debug-apk.outputs.apk_path }}\`)."
             elif [ "${{ steps.gradle-debug.outputs.debug_apk_built }}" = "true" ]; then
-              echo "- **Debug APK Built**: ASSEMBLED (verification step did not complete)."
+              echo "- **Debug APK Built**: ASSEMBLED (validation step failed or skipped)."
             else
               echo "- **Debug APK Built**: NO."
             fi
@@ -305,12 +313,6 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Enforce Required Web, Unit & Lint Verification Results
-        if: ${{ steps.ts-tests.outputs.tests_passed != 'true' || steps.gradle-debug.outputs.checks_passed != 'true' }}
-        run: |
-          echo "::error::One or more required TS tests, Gradle unit tests, or lint checks failed. Debug APK was still assembled and uploaded separately."
-          exit 1
-
   build-release:
     name: Build & Verify Official Release APK (:app)
     needs: verify-and-debug
@@ -327,15 +329,17 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Node.js 20 & Sync React PWA Assets
+      - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: 'npm'
 
-      - name: Build & Sync React Web App into Android Assets
+      - name: Install Dependencies, Build & Sync React Web App into Android Assets
         run: |
-          npm ci || npm install
+          npm ci
+          npx tsc --noEmit
+          npm run build
           npm run android:sync-web
 
       - name: Cache Gradle & Android Wrapper
@@ -344,7 +348,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-build-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle.properties') }}
+          key: gradle-build-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle.properties', 'android/app/proguard-rules.pro', 'gradlew') }}
           restore-keys: |
             gradle-build-${{ runner.os }}-
 
@@ -358,6 +362,7 @@ jobs:
           if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
             mkdir -p "$SDK_ROOT/cmdline-tools"
             curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+            unzip -tq /tmp/cmdline-tools.zip
             unzip -q -o /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
             rm -rf "$SDK_ROOT/cmdline-tools/latest"
             mv /tmp/cmdline-tools-extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
@@ -456,8 +461,18 @@ jobs:
           fi
 
       - name: Verify Signed Release APK, Required Images & MP3 Assets
+        id: verify-release-apk
         run: |
-          APP_RELEASE_APK=$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
+          python3 android/scripts/locate_and_verify_apk.py release \
+            --stage-dir android/build/verified-apk/release \
+            --github-output "$GITHUB_OUTPUT"
+
+          APP_RELEASE_APK=$(python3 -c '
+          import pathlib, sys
+          sys.path.insert(0, "android/scripts")
+          from locate_and_verify_apk import locate_apk
+          print(locate_apk(pathlib.Path("android/app/build/outputs/apk"), "release"))
+          ')
           if [ -z "$APP_RELEASE_APK" ] || [ ! -s "$APP_RELEASE_APK" ]; then
             echo "::error::Release APK was not generated."
             exit 1
@@ -505,7 +520,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MuslimPlus-Release-APK
-          path: android/app/build/outputs/apk/release/*.apk
+          path: ${{ steps.verify-release-apk.outputs.staged_apk_path }}
+          retention-days: 30
+          overwrite: true
           if-no-files-found: error
 
       - name: Publish GitHub Release with Verified Official Release APK

@@ -42,14 +42,23 @@ fi
 
 # 3. Always use Gradle 8.11.1 (exact version compatible with Android Gradle Plugin 8.9.1)
 WRAPPER_DIST_DIR="${HOME}/.gradle/wrapper/dists/gradle-8.11.1"
-if [ ! -x "$WRAPPER_DIST_DIR/gradle-8.11.1/bin/gradle" ]; then
-  echo "Downloading Gradle 8.11.1..."
-  mkdir -p "$WRAPPER_DIST_DIR"
-  curl -fsSL --retry 3 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$WRAPPER_DIST_DIR/gradle-8.11.1-bin.zip.tmp"
-  unzip -q -o "$WRAPPER_DIST_DIR/gradle-8.11.1-bin.zip.tmp" -d "$WRAPPER_DIST_DIR"
-  rm -f "$WRAPPER_DIST_DIR/gradle-8.11.1-bin.zip.tmp"
-fi
 GRADLE_BIN="$WRAPPER_DIST_DIR/gradle-8.11.1/bin/gradle"
+if [ ! -x "$GRADLE_BIN" ] || ! "$GRADLE_BIN" --version >/dev/null 2>&1; then
+  echo "Downloading Gradle 8.11.1..."
+  rm -rf "$WRAPPER_DIST_DIR"
+  mkdir -p "$WRAPPER_DIST_DIR"
+  GRADLE_ZIP="$WRAPPER_DIST_DIR/gradle-8.11.1-bin.zip.tmp"
+  curl -fsSL --retry 3 --retry-delay 5 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$GRADLE_ZIP"
+  if ! unzip -tq "$GRADLE_ZIP" >/dev/null 2>&1; then
+    echo "ERROR: Downloaded Gradle distribution archive is corrupt or failed ZIP verification." >&2
+    rm -f "$GRADLE_ZIP"
+    exit 1
+  fi
+  unzip -q -o "$GRADLE_ZIP" -d "$WRAPPER_DIST_DIR"
+  rm -f "$GRADLE_ZIP"
+  chmod +x "$GRADLE_BIN"
+  "$GRADLE_BIN" --version >/dev/null
+fi
 
 # 4. If invoked as "./gradlew build", run testDebugUnitTest, assembleDebug and assembleRelease (APK only)
 if [ "$#" -eq 1 ] && [ "$1" = "build" ]; then
