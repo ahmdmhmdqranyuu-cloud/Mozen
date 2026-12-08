@@ -329,9 +329,7 @@ export const PrayerModal: React.FC<PrayerModalProps> = ({
               return (
                 <div
                   key={p.key}
-                  onClick={() =>
-                    onOpenPrayerSettings?.(isObligatoryPrayer(p.key) ? p.key : 'fajr')
-                  }
+                  onClick={() => onOpenPrayerSettings?.(p.key)}
                   className={`relative overflow-hidden flex items-center justify-between p-3 rounded-xl border transition-all bg-gradient-to-br from-[#FFFDF7] to-[#F3E8CE] cursor-pointer ${
                     isIqamaNow
                       ? 'border-2 border-[#C59B3F] ring-1 ring-[#E5C15C]'

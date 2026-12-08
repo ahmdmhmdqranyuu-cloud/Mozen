@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
   Search,
@@ -72,33 +72,55 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const catalogRef = useRef<AzanCatalogItem[]>(catalog);
+  catalogRef.current = catalog;
 
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
+    azanDownloadManager.syncWithAndroidDiskMetadata();
     setDownloadedIds(new Set(azanDownloadManager.getDownloadedList().map((d) => d.id)));
+    const initialStates: Record<string, AzanDownloadTaskState> = {};
+    catalogRef.current.forEach((item) => {
+      initialStates[item.id] = azanDownloadManager.getTaskState(item.id);
+    });
+    setTaskStates(initialStates);
 
     void fetchCloudAzanCatalog(false).then((res) => {
       if (!active) return;
       setCatalog(res.items);
       setCatalogSource(res.source);
+      const refreshedStates: Record<string, AzanDownloadTaskState> = {};
+      res.items.forEach((item) => {
+        refreshedStates[item.id] = azanDownloadManager.getTaskState(item.id);
+      });
+      setTaskStates(refreshedStates);
     });
 
     const unsub = azanDownloadManager.subscribe(() => {
       if (!active) return;
       setDownloadedIds(new Set(azanDownloadManager.getDownloadedList().map((d) => d.id)));
       const nextStates: Record<string, AzanDownloadTaskState> = {};
-      catalog.forEach((item) => {
+      catalogRef.current.forEach((item) => {
         nextStates[item.id] = azanDownloadManager.getTaskState(item.id);
       });
       setTaskStates(nextStates);
     });
 
+    const handleBack = (ev: Event) => {
+      ev.preventDefault();
+      soundService.stopAudio(true);
+      setPreviewingId(null);
+      onClose();
+    };
+    window.addEventListener('moazenBackRequested', handleBack);
+
     return () => {
       active = false;
       unsub();
+      window.removeEventListener('moazenBackRequested', handleBack);
     };
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (!isOpen && previewingId) {
@@ -132,6 +154,7 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
       return;
     }
 
+    soundService.stopAudio(true);
     setStatusMessage(null);
     const isDownloaded = downloadedIds.has(item.id);
     setPreviewingId(item.id);
@@ -432,6 +455,20 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
                     </div>
                   )}
 
+                  {/* Download Error / Retry Notice */}
+                  {taskState.status === 'error' && !isDownloaded && (
+                    <div className="mt-2.5 px-2.5 py-2 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700 flex items-center justify-between gap-2">
+                      <span>{taskState.errorMessage || 'تعذر تحميل هذا الأذان'}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleDownload(item)}
+                        className="px-2.5 py-1 rounded-lg bg-rose-600 text-white hover:bg-rose-700 text-[10px] font-black shrink-0 cursor-pointer"
+                      >
+                        إعادة المحاولة
+                      </button>
+                    </div>
+                  )}
+
                   {/* Actions Row */}
                   <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
@@ -444,6 +481,11 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
                             <>
                               <RotateCcw className="w-3.5 h-3.5" />
                               <span>استكمال التحميل</span>
+                            </>
+                          ) : taskState.status === 'error' ? (
+                            <>
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>إعادة التحميل</span>
                             </>
                           ) : (
                             <>

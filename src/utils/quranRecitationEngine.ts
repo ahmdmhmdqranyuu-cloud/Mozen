@@ -6,7 +6,70 @@
  * - Persistent Sheikh progress, range state, session reports, and recurring error log
  */
 
-import { resolveApiUrl } from './apiConfig';
+import { getApiBaseConfigInfo, resolveApiUrl } from './apiConfig';
+
+export interface SheikhHealthStatus {
+  reachable: boolean;
+  configured: boolean;
+  reason?: 'unconfigured_apk' | 'offline' | 'unreachable' | 'invalid_response';
+  model?: string;
+  message: string;
+}
+
+export async function checkSheikhServerHealth(): Promise<SheikhHealthStatus> {
+  const cfg = getApiBaseConfigInfo();
+  if (cfg.isStandaloneApk && !cfg.isConfiguredForExternalApk) {
+    return {
+      reachable: false,
+      configured: false,
+      reason: 'unconfigured_apk',
+      message: 'النسخة المثبتة على الهاتف تحتاج رابط خادم الشيخ الذكي لتشغيل التحليل الصوتي والمستندات.',
+    };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      reachable: false,
+      configured: true,
+      reason: 'offline',
+      message: 'لا يوجد اتصال بالإنترنت حالياً لفحص خادم الشيخ الذكي.',
+    };
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const res = await fetch(resolveApiUrl('/api/sheikh/health'), {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok || !ct.includes('application/json')) {
+      return {
+        reachable: false,
+        configured: false,
+        reason: 'invalid_response',
+        message: `تعذر الوصول إلى نقطة خدمة الشيخ الذكي (رمز ${res.status}). تأكد من رابط الخادم.`,
+      };
+    }
+    const json = (await res.json()) as { ok?: boolean; configured?: boolean; model?: string };
+    const configured = Boolean(json?.configured);
+    return {
+      reachable: Boolean(json?.ok),
+      configured,
+      model: json?.model,
+      message: configured
+        ? 'خادم الشيخ الذكي متصل ومهيأ للتحليل ✓'
+        : 'الخادم متصل لكن مفتاح الذكاء الاصطناعي غير مضبوط عليه حالياً.',
+    };
+  } catch {
+    return {
+      reachable: false,
+      configured: false,
+      reason: 'unreachable',
+      message: 'تعذر الاتصال بخادم الشيخ الذكي حالياً. تحقق من رابط الخادم واتصال الشبكة.',
+    };
+  }
+}
 
 export type UploadLifecycleStatus =
   | 'idle'
@@ -1014,8 +1077,30 @@ export async function prepareUploadedStudyFile(
   };
 }
 
+interface AndroidNativeMicBridge {
+  hasNativeMicPermission?: () => boolean;
+  requestNativeMicPermission?: () => void;
+  startNativeRecitationRecording?: (sensitivity: number, noiseGateLevel: string) => string;
+  getNativeRecordingStateJson?: () => string;
+  stopNativeRecitationRecordingJson?: () => string;
+  abortNativeRecitationRecording?: () => void;
+}
+
+function getNativeMicBridge(): AndroidNativeMicBridge | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as { AndroidBridge?: AndroidNativeMicBridge };
+  if (
+    win.AndroidBridge &&
+    typeof win.AndroidBridge.startNativeRecitationRecording === 'function' &&
+    typeof win.AndroidBridge.stopNativeRecitationRecordingJson === 'function'
+  ) {
+    return win.AndroidBridge;
+  }
+  return null;
+}
+
 /**
- * Browser Microphone Recorder with real-time RMS level monitoring,
+ * Browser + Android Native Microphone Recorder with real-time RMS level monitoring,
  * guaranteed AudioContext sink routing, track cleanup, and 16kHz WAV transcoding.
  */
 export class QuranMicRecorder {
@@ -1029,6 +1114,8 @@ export class QuranMicRecorder {
   private pcmChunks: Float32Array[] = [];
   private mediaChunks: Blob[] = [];
   private rafId: number | null = null;
+  private nativePollId: ReturnType<typeof setInterval> | null = null;
+  private usingNativeBridge = false;
   private startTime = 0;
   private peakRms = 0;
   private audibleFrames = 0;
@@ -1038,18 +1125,48 @@ export class QuranMicRecorder {
   private sensitivityMultiplier = 1.0;
   private noiseGateLevel: NoiseGateLevel = 'medium';
 
+  private async ensureNativePermission(bridge: AndroidNativeMicBridge): Promise<boolean> {
+    if (typeof bridge.hasNativeMicPermission !== 'function') return true;
+    if (bridge.hasNativeMicPermission()) return true;
+    if (typeof bridge.requestNativeMicPermission !== 'function') return false;
+
+    bridge.requestNativeMicPermission();
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (granted: boolean) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('androidPermissionsResume', onResume);
+        clearInterval(poll);
+        clearTimeout(timeout);
+        resolve(granted);
+      };
+      const checkNow = () => {
+        try {
+          if (bridge.hasNativeMicPermission?.()) {
+            finish(true);
+          }
+        } catch {
+          // ignore
+        }
+      };
+      const onResume = () => {
+        setTimeout(() => {
+          finish(Boolean(bridge.hasNativeMicPermission?.()));
+        }, 120);
+      };
+      window.addEventListener('androidPermissionsResume', onResume);
+      const poll = setInterval(checkNow, 300);
+      const timeout = setTimeout(() => {
+        finish(Boolean(bridge.hasNativeMicPermission?.()));
+      }, 25000);
+    });
+  }
+
   public async start(
     onLevelChange?: (level: number) => void,
     options?: { sensitivity?: number; noiseGateLevel?: NoiseGateLevel }
   ): Promise<void> {
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices ||
-      typeof navigator.mediaDevices.getUserMedia !== 'function'
-    ) {
-      throw new Error('المتصفح الحالي لا يدعم الوصول إلى الميكروفون (getUserMedia).');
-    }
-
     this.onLevelChange = onLevelChange;
     this.sensitivityMultiplier = Math.max(0.5, Math.min(2.5, options?.sensitivity ?? 1.0));
     this.noiseGateLevel = options?.noiseGateLevel ?? 'medium';
@@ -1058,6 +1175,66 @@ export class QuranMicRecorder {
     this.peakRms = 0;
     this.audibleFrames = 0;
     this.usingWavFallback = false;
+    this.usingNativeBridge = false;
+
+    const nativeBridge = getNativeMicBridge();
+    if (nativeBridge) {
+      const hasPerm = await this.ensureNativePermission(nativeBridge);
+      if (!hasPerm) {
+        const err = new Error(
+          'تم رفض إذن الميكروفون. يرجى تفعيل صلاحية الميكروفون للتطبيق من إعدادات الهاتف.'
+        );
+        err.name = 'PermissionDeniedError';
+        throw err;
+      }
+
+      const startRaw = nativeBridge.startNativeRecitationRecording!(
+        this.sensitivityMultiplier,
+        this.noiseGateLevel
+      );
+      let startParsed: { ok?: boolean; error?: string } | null = null;
+      try {
+        startParsed = JSON.parse(startRaw);
+      } catch {
+        startParsed = null;
+      }
+      if (!startParsed?.ok) {
+        throw new Error(
+          startParsed?.error || 'تعذر تشغيل ميكروفون الهاتف. تأكد من عدم استخدام الميكروفون في تطبيق آخر.'
+        );
+      }
+
+      this.usingNativeBridge = true;
+      this.startTime = Date.now();
+      this.mimeType = 'audio/wav';
+
+      if (this.nativePollId !== null) clearInterval(this.nativePollId);
+      this.nativePollId = setInterval(() => {
+        if (!this.usingNativeBridge) return;
+        try {
+          const stateRaw = nativeBridge.getNativeRecordingStateJson?.();
+          if (stateRaw) {
+            const state = JSON.parse(stateRaw) as { micLevel?: number };
+            if (typeof state.micLevel === 'number') {
+              const lvl = Math.max(0, Math.min(1, state.micLevel));
+              if (lvl > this.peakRms) this.peakRms = lvl;
+              this.onLevelChange?.(lvl);
+            }
+          }
+        } catch {
+          // ignore polling parse errors
+        }
+      }, 120);
+      return;
+    }
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function'
+    ) {
+      throw new Error('المتصفح الحالي لا يدعم الوصول إلى الميكروفون (getUserMedia).');
+    }
 
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -1154,6 +1331,48 @@ export class QuranMicRecorder {
   }
 
   public async stopAndFinalize(): Promise<RecordedAudioClip> {
+    if (this.nativePollId !== null) {
+      clearInterval(this.nativePollId);
+      this.nativePollId = null;
+    }
+
+    if (this.usingNativeBridge) {
+      this.usingNativeBridge = false;
+      const bridge = getNativeMicBridge();
+      if (!bridge || typeof bridge.stopNativeRecitationRecordingJson !== 'function') {
+        throw new Error('تعذر استرجاع التسجيل الصوتي من ميكروفون الهاتف.');
+      }
+      const rawJson = bridge.stopNativeRecitationRecordingJson();
+      let parsed: {
+        ok?: boolean;
+        error?: string;
+        audioBase64?: string;
+        mimeType?: string;
+        byteLength?: number;
+        durationMs?: number;
+        peakRms?: number;
+        hasSpeechEnergy?: boolean;
+      } | null = null;
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch {
+        parsed = null;
+      }
+      if (!parsed?.ok || !parsed.audioBase64) {
+        throw new Error(parsed?.error || 'تعذر حفظ التسجيل الصوتي من ميكروفون الهاتف.');
+      }
+      const finalMime = parsed.mimeType || 'audio/wav';
+      return {
+        audioBase64: parsed.audioBase64,
+        mimeType: finalMime,
+        byteLength: Number(parsed.byteLength) || 0,
+        durationMs: Number(parsed.durationMs) || Math.max(0, Date.now() - this.startTime),
+        peakRms: Number(parsed.peakRms) || this.peakRms,
+        hasSpeechEnergy: Boolean(parsed.hasSpeechEnergy),
+        playbackDataUrl: `data:${finalMime};base64,${parsed.audioBase64}`,
+      };
+    }
+
     let durationMs = Math.max(0, Date.now() - this.startTime);
 
     if (this.rafId !== null) {
@@ -1245,6 +1464,18 @@ export class QuranMicRecorder {
   }
 
   public abort(): void {
+    if (this.nativePollId !== null) {
+      clearInterval(this.nativePollId);
+      this.nativePollId = null;
+    }
+    if (this.usingNativeBridge) {
+      this.usingNativeBridge = false;
+      try {
+        getNativeMicBridge()?.abortNativeRecitationRecording?.();
+      } catch {
+        // ignore
+      }
+    }
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -1363,6 +1594,13 @@ export async function submitRecitationForAnalysis(
     throw new Error('لا يوجد اتصال بالإنترنت حالياً لتحليل التلاوة. تم حفظ المحاولة لإعادة الإرسال عند توفر الشبكة.');
   }
 
+  const apiCfg = getApiBaseConfigInfo();
+  if (apiCfg.isStandaloneApk && !apiCfg.isConfiguredForExternalApk) {
+    throw new Error(
+      'تطبيق الأندرويد المثبت يحتاج ضبط رابط خادم الشيخ الذكي أولاً لتشغيل التصحيح الذكي. افتح «ربط خادم الشيخ الذكي» في الإعدادات وأدخل رابط الخادم.'
+    );
+  }
+
   const adjacentText = (adjacentAyahs || [])
     .filter((a) => Math.abs(a.numberInSurah - ayahNumber) <= 2 && a.numberInSurah !== ayahNumber)
     .map((a) => `الآية ${a.numberInSurah}: ${a.text}`)
@@ -1426,7 +1664,9 @@ export async function submitRecitationForAnalysis(
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.toLowerCase().includes('application/json')) {
         if (attempt === 0) continue;
-        throw new Error(`استجاب الخادم بصيغة غير متوقعة (${res.status}). تحقق من الاتصال وأعد المحاولة.`);
+        throw new Error(
+          `استجاب الخادم بصيغة غير صالحة (${res.status}). تأكد من رابط خادم الشيخ الذكي في الإعدادات.`
+        );
       }
 
       const data = await res.json().catch(() => null);
@@ -1546,6 +1786,13 @@ export async function submitDocumentForAnalysis(
     throw new Error('لا يوجد اتصال بالإنترنت حالياً لتحليل الملف المرفوع.');
   }
 
+  const apiCfg = getApiBaseConfigInfo();
+  if (apiCfg.isStandaloneApk && !apiCfg.isConfiguredForExternalApk) {
+    throw new Error(
+      'تطبيق الأندرويد المثبت يحتاج ضبط رابط خادم الشيخ الذكي أولاً لتحليل الملفات. افتح «ربط خادم الشيخ الذكي» في الإعدادات.'
+    );
+  }
+
   const bodyObj = {
     fileName: upload.fileName,
     mimeType: upload.mimeType,
@@ -1581,7 +1828,9 @@ export async function submitDocumentForAnalysis(
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.toLowerCase().includes('application/json')) {
         if (attempt === 0) continue;
-        throw new Error(`استجاب الخادم بصيغة غير متوقعة (${res.status}).`);
+        throw new Error(
+          `استجاب الخادم بصيغة غير صالحة (${res.status}). تأكد من صحة رابط خادم الشيخ الذكي.`
+        );
       }
 
       const data = await res.json().catch(() => null);

@@ -75,8 +75,7 @@ import {
 import {
   soundService,
   DUHA_AUDIO_FILE,
-  FAJR_AZAN_VOICES,
-  AZAN_VOICES,
+  getCombinedAzanVoices,
   PRE_PRAYER_AUDIO_OPTIONS,
   SALAWAT_AUDIO_OPTIONS,
   MORNING_AZKAR_AUDIO_OPTIONS,
@@ -764,7 +763,7 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
       titleEn: '1. Fajr Azan (Independent)',
       descAr: 'صوت أذان الفجر («الصلاة خير من النوم»)',
       descEn: 'Dedicated Fajr call to prayer',
-      options: FAJR_AZAN_VOICES.map((v) => ({ id: v.id, label: v.name })),
+      options: getCombinedAzanVoices(true).map((v) => ({ id: v.id, label: v.name })),
     },
     {
       key: 'regularAzan',
@@ -772,10 +771,12 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
       titleEn: '2. Regular Prayers Azan',
       descAr: 'صوت المؤذن للصلوات الأربع',
       descEn: 'Dhuhr, Asr, Maghrib & Isha Azan voice',
-      options: AZAN_VOICES.filter((v) => !v.isFajrOnly).map((v) => ({
-        id: v.id,
-        label: v.name,
-      })),
+      options: getCombinedAzanVoices(false)
+        .filter((v) => !v.isFajrOnly)
+        .map((v) => ({
+          id: v.id,
+          label: v.name,
+        })),
     },
     {
       key: 'prePrayer',

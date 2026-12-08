@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { MapPin, Volume2, VolumeX, Clock } from 'lucide-react';
+import { MapPin, Volume2, VolumeX, Clock, Calendar, SlidersHorizontal } from 'lucide-react';
 import { CityLocation, DstMode, HighLatitudeRule, PrayerKey, PrayerTime } from '../types';
 import {
   calculatePrayerTimes,
@@ -12,7 +12,7 @@ import {
 } from '../utils/prayerTimes';
 import { hasUserConfirmedLocation } from '../data/worldCitiesData';
 import { DEFAULT_IQAMA_VOICE_ID, soundService } from '../utils/audioPlayer';
-import { isObligatoryPrayer } from '../utils/prayerSettings';
+import { reminderScheduler } from '../utils/reminderScheduler';
 import { AppLanguage, getTranslation } from '../utils/i18n';
 import {
   goldFrameGlowVariants,
@@ -33,6 +33,7 @@ interface PrayerCardProps {
   iqamaIntervals?: Partial<Record<PrayerKey, number>>;
   onOpenPrayerModal: () => void;
   onOpenPrayerSettings?: (prayerKey: PrayerKey) => void;
+  onOpenFridaySettings?: () => void;
   onOpenCitySelector: () => void;
 }
 
@@ -115,6 +116,7 @@ export const PrayerCard: React.FC<PrayerCardProps> = React.memo(({
   iqamaIntervals = DEFAULT_IQAMA_MINUTES,
   onOpenPrayerModal,
   onOpenPrayerSettings,
+  onOpenFridaySettings,
   onOpenCitySelector,
 }) => {
   const t = useMemo(() => getTranslation(language), [language]);
@@ -123,6 +125,7 @@ export const PrayerCard: React.FC<PrayerCardProps> = React.memo(({
     return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
   });
   const [refreshRevision, setRefreshRevision] = useState(0);
+  const [fridayCfg, setFridayCfg] = useState(() => reminderScheduler.getSettings().fridayKahf);
 
   const prayers: PrayerTime[] = useMemo(() => {
     void dateStamp;
@@ -219,16 +222,25 @@ export const PrayerCard: React.FC<PrayerCardProps> = React.memo(({
         setDateStamp(`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`);
       }
     };
+    const handleReminderUpdate = () => {
+      setFridayCfg(reminderScheduler.getSettings().fridayKahf);
+    };
+    const unsubscribeScheduler = reminderScheduler.subscribe((next) => {
+      setFridayCfg(next.fridayKahf);
+    });
     window.addEventListener('dstModeChanged', handleForceUpdate);
     window.addEventListener('locationUpdated', handleLocUpdate);
     window.addEventListener('prayerTimesUpdated', handleForceUpdate);
     window.addEventListener('prayerSettingsUpdated', handleForceUpdate);
+    window.addEventListener('reminderSettingsUpdated', handleReminderUpdate);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
+      unsubscribeScheduler();
       window.removeEventListener('dstModeChanged', handleForceUpdate);
       window.removeEventListener('locationUpdated', handleLocUpdate);
       window.removeEventListener('prayerTimesUpdated', handleForceUpdate);
       window.removeEventListener('prayerSettingsUpdated', handleForceUpdate);
+      window.removeEventListener('reminderSettingsUpdated', handleReminderUpdate);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
@@ -335,7 +347,7 @@ export const PrayerCard: React.FC<PrayerCardProps> = React.memo(({
                 key={prayer.key}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (isObligatoryPrayer(prayer.key) && onOpenPrayerSettings) {
+                  if (onOpenPrayerSettings) {
                     onOpenPrayerSettings(prayer.key);
                   } else {
                     onOpenPrayerModal();
@@ -421,6 +433,44 @@ export const PrayerCard: React.FC<PrayerCardProps> = React.memo(({
           </button>
         </div>
       </div>
+
+      {/* Compact Friday Surah Al-Kahf Home Sub-Widget */}
+      {onOpenFridaySettings && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenFridaySettings();
+          }}
+          className={`relative z-10 mt-1 w-full rounded-xl px-2.5 py-1 border flex items-center justify-between gap-2 text-right transition-colors cursor-pointer ${
+            new Date().getDay() === 5
+              ? 'bg-[#104B40]/10 border-[#C5A059] text-[#104B40]'
+              : 'bg-[#FAF4E4]/85 border-[#D6C18D]/80 text-[#172A28] hover:border-[#C5A059]'
+          }`}
+          title="إعدادات تذكير سورة الكهف ليوم الجمعة"
+        >
+          <span className="flex items-center gap-1.5 min-w-0">
+            <Calendar className="w-3 h-3 text-[#104B40] shrink-0" />
+            <span className="text-[9.5px] font-black text-[#104B40] truncate">
+              {language === 'en' ? 'Friday Al-Kahf' : 'ورد الجمعة · سورة الكهف (١–٣)'}
+            </span>
+          </span>
+          <span className="flex items-center gap-1.5 shrink-0">
+            <span
+              className={`text-[8.5px] font-black px-1.5 py-0.5 rounded-md tabular-nums ${
+                fridayCfg?.enabled !== false
+                  ? 'bg-emerald-100/90 text-[#104B40]'
+                  : 'bg-gray-200/80 text-gray-600'
+              }`}
+            >
+              {fridayCfg?.enabled !== false
+                ? `الجمعة ${fridayCfg?.time || '10:00'}`
+                : 'معطّل'}
+            </span>
+            <SlidersHorizontal className="w-2.5 h-2.5 text-[#9A7732]" />
+          </span>
+        </button>
+      )}
     </motion.div>
   );
 });

@@ -238,4 +238,17 @@ class AzanAudioPolicyAndAssetsTest {
             assertEquals(AzanAudioPolicy.CHANNEL_NOTIF_FALLBACK, AzanAudioPolicy.fallbackChannelIdForSection(section))
         }
     }
+
+    @Test
+    fun downloadedAdhanLibraryTracks_resolveNormalizedNameAndUseAlarmStream() {
+        val downloadedId = "lib_haram_makki_classic"
+        val normalized = AzanAudioPolicy.normalizeRequestedTrackName(downloadedId)
+        assertEquals("lib_haram_makki_classic.mp3", normalized)
+
+        val localAndPackaged = packagedAudioAssets + "lib_haram_makki_classic.mp3"
+        val resolved = AzanAudioPolicy.resolveAudioCandidate(downloadedId, "prayer_azan", localAndPackaged)
+        assertEquals("lib_haram_makki_classic.mp3", resolved.resolvedFileName)
+        assertFalse(resolved.usedFallback)
+        assertTrue(AzanAudioPolicy.shouldUseAlarmStream("prayer_azan"))
+    }
 }

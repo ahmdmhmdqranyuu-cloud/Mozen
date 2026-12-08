@@ -538,6 +538,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    fun requestMicrophonePermissionFromBridge() {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            notifyPermissionsResumedToWeb()
+        } else {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     fun dispatchWebAudioFocusChange(focusChange: Int) {
         if (!pageLoaded) return
         runOnUiThread {

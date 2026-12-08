@@ -47,10 +47,12 @@ import {
   QuranMicRecorder,
   RecordedAudioClip,
   RecitationEvaluationResult,
+  SheikhHealthStatus,
   SheikhPersistentState,
   SheikhSessionReport,
   UploadLifecycleStatus,
   WordEvaluationItem,
+  checkSheikhServerHealth,
   computeDashboardMetrics,
   fetchSheikhVoiceAudio,
   loadSheikhPersistentState,
@@ -61,6 +63,7 @@ import {
   submitRecitationForAnalysis,
   triggerMistakeVibration,
 } from '../../utils/quranRecitationEngine';
+import { getApiBaseConfigInfo, setApiBaseUrl } from '../../utils/apiConfig';
 import {
   SheikhProgressDashboard,
   SheikhVoiceSettingsPanel,
@@ -300,18 +303,52 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
     statusRef.current = uploadStatus;
   }, [uploadStatus]);
 
+  const [serverBaseInput, setServerBaseInput] = useState<string>(
+    () => getApiBaseConfigInfo().baseUrl
+  );
+  const [serverHealth, setServerHealth] = useState<SheikhHealthStatus | null>(null);
+  const [checkingServer, setCheckingServer] = useState<boolean>(false);
+  const [showServerSetup, setShowServerSetup] = useState<boolean>(false);
+
   useEffect(() => {
     if (reciterAudioRef.current) {
       reciterAudioRef.current.playbackRate = playbackSpeed;
     }
   }, [playbackSpeed]);
 
+  const refreshServerHealth = useCallback(async () => {
+    setCheckingServer(true);
+    try {
+      const status = await checkSheikhServerHealth();
+      if (mountedRef.current) {
+        setServerHealth(status);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setCheckingServer(false);
+      }
+    }
+  }, []);
+
+  const handleSaveServerBase = useCallback(() => {
+    const normalized = setApiBaseUrl(serverBaseInput);
+    setServerBaseInput(normalized);
+    refreshServerHealth();
+  }, [serverBaseInput, refreshServerHealth]);
+
   useEffect(() => {
     mountedRef.current = true;
+    refreshServerHealth();
+    const onBaseChanged = () => {
+      setServerBaseInput(getApiBaseConfigInfo().baseUrl);
+      refreshServerHealth();
+    };
+    window.addEventListener('moazenApiBaseUpdated', onBaseChanged);
     return () => {
       mountedRef.current = false;
+      window.removeEventListener('moazenApiBaseUpdated', onBaseChanged);
     };
-  }, []);
+  }, [refreshServerHealth]);
 
   useEffect(() => {
     setPersistedState((prev) => {
@@ -2072,30 +2109,82 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
 
         {/* Error Banner */}
         {errorMessage && (
-          <div className="bg-rose-50 border border-rose-300 rounded-2xl p-3 flex items-start justify-between gap-2 text-xs text-rose-900 animate-fadeIn">
-            <div className="flex items-start gap-2">
-              <WifiOff className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold leading-relaxed">{errorMessage}</p>
-                {lastRetryPayload && (
+          <div className="bg-rose-50 border border-rose-300 rounded-2xl p-3 space-y-2.5 text-xs text-rose-900 animate-fadeIn">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <WifiOff className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold leading-relaxed">{errorMessage}</p>
+                  <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                    {lastRetryPayload && (
+                      <button
+                        type="button"
+                        onClick={handleRetryLastUpload}
+                        className="px-3 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>إعادة إرسال التسجيل المحفوظ</span>
+                      </button>
+                    )}
+                    {(getApiBaseConfigInfo().isStandaloneApk ||
+                      (serverHealth && !serverHealth.reachable)) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowServerSetup((prev) => !prev)}
+                        className="px-3 py-1 rounded-lg bg-[#104B40] hover:bg-[#0c3a31] text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        <span>ربط خادم الشيخ الذكي</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setErrorMessage(null)}
+                className="text-rose-600 hover:text-rose-900 p-1 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {showServerSetup && (
+              <div className="pt-2.5 border-t border-rose-200 space-y-2 text-[11px]">
+                <label className="block font-bold text-[#104B40]">
+                  رابط خادم الشيخ الذكي (مثال: https://your-server.example.com):
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={serverBaseInput}
+                    onChange={(e) => setServerBaseInput(e.target.value)}
+                    placeholder="https://..."
+                    className="flex-1 bg-white border border-rose-300 rounded-xl px-2.5 py-1.5 text-xs text-[#172A28] focus:outline-none focus:border-[#104B40]"
+                  />
                   <button
                     type="button"
-                    onClick={handleRetryLastUpload}
-                    className="mt-1.5 px-3 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                    onClick={handleSaveServerBase}
+                    disabled={checkingServer}
+                    className="px-3 py-1.5 rounded-xl bg-[#104B40] text-white font-black text-[11px] shrink-0 cursor-pointer disabled:opacity-50"
                   >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>إعادة إرسال التسجيل المحفوظ</span>
+                    {checkingServer ? 'جاري الفحص...' : 'حفظ وفحص'}
                   </button>
+                </div>
+                {serverHealth && (
+                  <p
+                    className={`font-bold ${
+                      serverHealth.reachable && serverHealth.configured
+                        ? 'text-emerald-800'
+                        : 'text-amber-900'
+                    }`}
+                  >
+                    {serverHealth.message}
+                  </p>
                 )}
               </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setErrorMessage(null)}
-              className="text-rose-600 hover:text-rose-900 p-1 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            )}
           </div>
         )}
 
@@ -2826,6 +2915,61 @@ export const SmartSheikhTutor: React.FC<SmartSheikhTutorProps> = ({
         {/* Settings & Tajweed Guide */}
         {activeTab === 'settings' && (
           <div className="space-y-4">
+            {/* Compact Smart Sheikh Server Connection Panel */}
+            <div className="moazen-widget rounded-2xl p-4 border shadow-xs space-y-2.5">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-emerald-950/10">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sparkles className="w-4 h-4 text-[#C5A059] shrink-0" />
+                  <h3 className="text-xs sm:text-sm font-black text-[#104B40] truncate">
+                    حالة واتصال خادم الشيخ الذكي
+                  </h3>
+                </div>
+                <span
+                  className={`text-[10px] font-black px-2 py-0.5 rounded-lg shrink-0 ${
+                    checkingServer
+                      ? 'bg-sky-100 text-sky-900'
+                      : serverHealth?.reachable && serverHealth.configured
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : 'bg-amber-100 text-amber-900'
+                  }`}
+                >
+                  {checkingServer
+                    ? 'جاري الفحص...'
+                    : serverHealth?.reachable && serverHealth.configured
+                    ? 'متصل وجاهز ✓'
+                    : serverHealth?.reason === 'unconfigured_apk'
+                    ? 'غير مضبوط'
+                    : 'غير متصل'}
+                </span>
+              </div>
+
+              {serverHealth && (
+                <p className="text-[11px] font-bold text-[#4B5B58] leading-relaxed">
+                  {serverHealth.message}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="url"
+                  dir="ltr"
+                  aria-label="رابط خادم الشيخ الذكي"
+                  value={serverBaseInput}
+                  onChange={(e) => setServerBaseInput(e.target.value)}
+                  placeholder="https://your-server.example.com (اختياري على الويب)"
+                  className="flex-1 min-w-[180px] bg-white/85 border border-emerald-950/15 rounded-xl px-3 py-2 text-xs text-[#172A28] focus:outline-none focus:border-[#C5A059]"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveServerBase}
+                  disabled={checkingServer}
+                  className="px-3.5 py-2 rounded-xl bg-[#104B40] hover:bg-[#0c3a31] text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                >
+                  حفظ وفحص الاتصال
+                </button>
+              </div>
+            </div>
+
             <SheikhVoiceSettingsPanel
               micSensitivity={micSensitivity}
               noiseGateLevel={noiseGateLevel}

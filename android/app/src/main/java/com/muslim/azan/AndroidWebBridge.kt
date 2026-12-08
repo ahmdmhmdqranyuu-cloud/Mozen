@@ -554,6 +554,76 @@ class AndroidWebBridge(
         return com.muslim.azan.data.MediaFileManager.getAzanLibraryDownloadProgressJson(appContext, id)
     }
 
+    @JavascriptInterface
+    fun hasNativeMicPermission(): Boolean {
+        return com.muslim.azan.service.QuranRecitationManager.hasMicrophonePermission(appContext)
+    }
+
+    @JavascriptInterface
+    fun requestNativeMicPermission() {
+        activity.runOnUiThread {
+            activity.requestMicrophonePermissionFromBridge()
+        }
+    }
+
+    @JavascriptInterface
+    fun startNativeRecitationRecording(sensitivity: Float, noiseGateLevel: String?): String {
+        val res = com.muslim.azan.service.QuranRecitationManager.startRecording(
+            context = appContext,
+            sensitivityMultiplier = sensitivity,
+            noiseGateLevel = noiseGateLevel ?: "medium",
+            preferStandardMic = false
+        )
+        return JSONObject().apply {
+            if (res.isSuccess) {
+                put("ok", true)
+            } else {
+                put("ok", false)
+                put("error", res.exceptionOrNull()?.message ?: "تعذر بدء التسجيل من الميكروفون")
+            }
+        }.toString()
+    }
+
+    @JavascriptInterface
+    fun getNativeRecordingStateJson(): String {
+        val mgr = com.muslim.azan.service.QuranRecitationManager
+        val state = mgr.uploadState.value
+        return JSONObject().apply {
+            put("isRecording", state == com.muslim.azan.service.NativeUploadState.RECORDING)
+            put("micLevel", mgr.micLevel.value.toDouble())
+            put("recordingSeconds", mgr.recordingSeconds.value)
+            put("limitReached", mgr.recordingLimitReached.value)
+            put("uploadState", state.name)
+        }.toString()
+    }
+
+    @JavascriptInterface
+    fun stopNativeRecitationRecordingJson(): String {
+        val result = kotlinx.coroutines.runBlocking {
+            com.muslim.azan.service.QuranRecitationManager.stopAndFinalizeRecording()
+        }
+        return JSONObject().apply {
+            val clip = result.getOrNull()
+            if (result.isSuccess && clip != null) {
+                put("ok", true)
+                put("audioBase64", Base64.encodeToString(clip.wavBytes, Base64.NO_WRAP))
+                put("mimeType", clip.mimeType)
+                put("byteLength", clip.wavBytes.size)
+                put("durationMs", clip.durationMs)
+                put("peakRms", clip.peakRms)
+                put("hasSpeechEnergy", clip.hasSpeechEnergy)
+            } else {
+                put("ok", false)
+                put("error", result.exceptionOrNull()?.message ?: "تعذر حفظ التسجيل الصوتي")
+            }
+        }.toString()
+    }
+
+    @JavascriptInterface
+    fun abortNativeRecitationRecording() {
+        com.muslim.azan.service.QuranRecitationManager.abortRecording()
+    }
+
     private fun ensureChannel(
         nm: NotificationManager,
         channelId: String,

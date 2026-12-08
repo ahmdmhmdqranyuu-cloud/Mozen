@@ -1,7 +1,7 @@
 // Service Worker for المؤذن الإسلامي (Android & iOS Offline-First Application)
 // Pre-caches all sections, audio files (including Iqama 1, 2, 3), icons, images, and Quran data for 100% offline operation
 
-const CACHE_NAME = 'moazen-islamic-app-v14';
+const CACHE_NAME = 'moazen-islamic-app-v15';
 const MAP_CACHE_NAME = 'moazen-map-tiles-v1';
 const MAX_CACHED_TILES = 500;
 const OFFLINE_ASSETS = [
@@ -15,21 +15,15 @@ const OFFLINE_ASSETS = [
   '/audio/iqama_3.mp3',
   '/audio/kahf_1_3_friday.mp3',
   '/audio/sunrise_sunset_tasbih.mp3',
-  // All Azan & Islamic audio files
-  '/audio/makkah.mp3',
-  '/audio/madinah.mp3',
-  '/audio/fajr.mp3',
-  '/audio/alafasy.mp3',
+  '/audio/pre_prayer_15m.mp3',
+  // Retained 6 Core Azan Voices
   '/audio/abdulbasit.mp3',
   '/audio/abdulbasit_fajr.mp3',
-  '/audio/alaqsa.mp3',
-  '/audio/cairo.mp3',
-  '/audio/hussary.mp3',
-  '/audio/ibrahim_madani.mp3',
-  '/audio/mohamed_rifaat.mp3',
-  '/audio/mustafa_ismail.mp3',
-  '/audio/nasser_alqatami.mp3',
   '/audio/toubar_fajr.mp3',
+  '/audio/hussary.mp3',
+  '/audio/nasser_alqatami.mp3',
+  '/audio/alafasy.mp3',
+  // Azkar, Salawat, Qiyam, Ramadan, Ruqyah & Asmaa Allah audio files
   '/audio/salawat_1.mp3',
   '/audio/salawat_2.mp3',
   '/audio/salawat_3.mp3',
@@ -38,6 +32,12 @@ const OFFLINE_ASSETS = [
   '/audio/musaharati_1.mp3',
   '/audio/musaharati_2.mp3',
   '/audio/iftar_cannon.mp3',
+  '/audio/qiyam_first_third.mp3',
+  '/audio/qiyam_last_third.mp3',
+  '/audio/asmaa_allah_al_husna.mp3',
+  '/audio/ruqyah_shariah.mp3',
+  '/assets/aistudio/AudioCutter__48k__3__809214b6.mp3',
+  '/assets/aistudio/AudioCutter__48k__4__6d73c073.mp3',
   // All PNG Section & Navigation Icons
   '/assets/icons/azkar.png',
   '/assets/icons/dua.png',

@@ -29,6 +29,24 @@ function resolveServerPort(): number {
 
 const PORT = resolveServerPort();
 
+// Support Android WebView origin (https://appassets.androidplatform.net) for external APK API calls
+app.use('/api', (req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  } else {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-sheikh-meta, Authorization');
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
 // Support both JSON base64 audio payloads and raw binary audio uploads
 app.use(express.json({ limit: '25mb' }));
 app.use('/api/sheikh/evaluate-raw', express.raw({ type: '*/*', limit: '25mb' }));

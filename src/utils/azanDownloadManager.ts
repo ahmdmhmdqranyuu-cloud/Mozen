@@ -1,4 +1,4 @@
-import { AzanCatalogItem } from '../data/azanLibraryCatalog';
+import { AzanCatalogItem, SEED_AZAN_LIBRARY_CATALOG } from '../data/azanLibraryCatalog';
 import {
   registerDownloadedAzanProvider,
   verifyAudioBufferMagicAndSize,
@@ -90,6 +90,7 @@ function isRunningUnderAppAssetsOrigin(): boolean {
 
 class AzanDownloadManager {
   private activeControllers = new Map<string, AbortController>();
+  private activeAndroidPolls = new Set<string>();
   private taskStates = new Map<string, AzanDownloadTaskState>();
   private partialChunks = new Map<string, Uint8Array[]>();
   private partialBytes = new Map<string, number>();
@@ -172,20 +173,41 @@ class AzanDownloadManager {
       const nativeSet = new Set(nativeIds.map((x) => x.id));
       const existing = this.readMetaList();
       const kept = existing.filter((m) => nativeSet.has(m.id));
+      let changed = kept.length !== existing.length;
+
       for (const n of nativeIds) {
         const idx = kept.findIndex((m) => m.id === n.id);
         const safeUrl =
           n.url || `https://appassets.androidplatform.net/downloaded-azan/${n.id}.mp3`;
         if (idx >= 0) {
-          kept[idx] = {
-            ...kept[idx],
+          if (kept[idx].localUrl !== safeUrl || (n.sizeBytes && kept[idx].sizeBytes !== n.sizeBytes)) {
+            kept[idx] = {
+              ...kept[idx],
+              localUrl: safeUrl,
+              sizeBytes: n.sizeBytes || kept[idx].sizeBytes,
+              verified: true,
+            };
+            changed = true;
+          }
+        } else {
+          const catalogItem = SEED_AZAN_LIBRARY_CATALOG.find((c) => c.id === n.id);
+          kept.push({
+            id: n.id,
+            titleAr: catalogItem?.titleAr || n.id,
+            muezzinAr: catalogItem?.muezzinAr || 'مؤذن المكتبة',
+            schoolAr: catalogItem?.schoolAr || 'مكتبة الأذانات',
+            locationAr: catalogItem?.locationAr || 'مكتبة رفيق المسلم',
+            isFajr: catalogItem?.isFajr ?? n.id.includes('fajr'),
+            durationLabel: catalogItem?.durationLabel || '03:00',
+            sizeBytes: n.sizeBytes || catalogItem?.estimatedSizeBytes || 0,
             localUrl: safeUrl,
-            sizeBytes: n.sizeBytes || kept[idx].sizeBytes,
+            downloadedAt: Date.now(),
             verified: true,
-          };
+          });
+          changed = true;
         }
       }
-      if (kept.length !== existing.length) {
+      if (changed) {
         this.writeMetaList(kept);
         this.emitUpdate(true);
       }
@@ -307,8 +329,23 @@ class AzanDownloadManager {
     }
 
     // Prevent concurrent duplicate downloads of the same track
-    if (this.activeControllers.has(safeId)) {
+    if (this.activeControllers.has(safeId) || this.activeAndroidPolls.has(safeId)) {
       return { success: false, error: 'التحميل قيد التنفيذ بالفعل لهذا الأذان' };
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineErr = 'لا يوجد اتصال بالإنترنت حالياً. يرجى الاتصال بالشبكة لتحميل الأذان.';
+      this.taskStates.set(safeId, {
+        id: safeId,
+        status: 'error',
+        progressPercent: this.taskStates.get(safeId)?.progressPercent || 0,
+        receivedBytes: this.partialBytes.get(safeId) || 0,
+        totalBytes: item.estimatedSizeBytes || 0,
+        canResume: (this.partialBytes.get(safeId) || 0) > 0,
+        errorMessage: offlineErr,
+      });
+      this.emitUpdate(false);
+      return { success: false, error: offlineErr };
     }
 
     // Native Android path (APK permanent filesDir/media/azan/<id>.mp3)
@@ -532,6 +569,7 @@ class AzanDownloadManager {
       return { success: false, error: 'تعذر بدء التحميل على الجهاز' };
     }
 
+    this.activeAndroidPolls.add(safeId);
     const updateProgress = (state: AzanDownloadTaskState) => {
       this.taskStates.set(safeId, state);
       onProgress?.(state);
@@ -563,6 +601,7 @@ class AzanDownloadManager {
 
           if (statusObj.status === 'completed') {
             clearInterval(pollTimer);
+            this.activeAndroidPolls.delete(safeId);
             const meta: DownloadedAzanMeta = {
               id: safeId,
               titleAr: item.titleAr,
@@ -598,6 +637,7 @@ class AzanDownloadManager {
 
           if (statusObj.status === 'error' || statusObj.status === 'cancelled') {
             clearInterval(pollTimer);
+            this.activeAndroidPolls.delete(safeId);
             updateProgress({
               id: safeId,
               status: statusObj.status === 'cancelled' ? 'cancelled' : 'error',
@@ -622,10 +662,12 @@ class AzanDownloadManager {
 
           if (Date.now() - startedAt > 120000) {
             clearInterval(pollTimer);
+            this.activeAndroidPolls.delete(safeId);
             resolve({ success: false, error: 'انتهت مهلة التحميل' });
           }
         } catch {
           clearInterval(pollTimer);
+          this.activeAndroidPolls.delete(safeId);
           resolve({ success: false, error: 'تعذر قراءة حالة التحميل' });
         }
       }, 300);

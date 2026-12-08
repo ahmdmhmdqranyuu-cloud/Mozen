@@ -1,3 +1,5 @@
+import { isApiServerAvailable, resolveApiUrl } from '../utils/apiConfig';
+
 export type AzanLibraryStyle = 'haram' | 'fajr' | 'schools' | 'rare' | 'calm' | 'resonant';
 
 export interface AzanCatalogItem {
@@ -277,16 +279,27 @@ export function getCachedAzanCatalog(): AzanCatalogResponse {
 }
 
 export async function fetchCloudAzanCatalog(forceRefresh: boolean = false): Promise<AzanCatalogResponse> {
+  if (!isApiServerAvailable()) {
+    return getCachedAzanCatalog();
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return getCachedAzanCatalog();
+  }
   try {
-    const url = forceRefresh
+    const endpoint = forceRefresh
       ? `/api/azan-library/catalog?refresh=1&_t=${Date.now()}`
       : '/api/azan-library/catalog';
+    const url = resolveApiUrl(endpoint);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 7000);
     const res = await fetch(url, { signal: controller.signal });
     clearTimeout(timer);
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
+    }
+    const contentType = res.headers?.get?.('content-type') || '';
+    if (contentType && !contentType.toLowerCase().includes('application/json')) {
+      throw new Error('Unexpected non-JSON catalog response');
     }
     const json = (await res.json()) as {
       success?: boolean;

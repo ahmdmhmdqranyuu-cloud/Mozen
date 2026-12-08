@@ -43,6 +43,10 @@ import { ProphetsModal } from './components/modals/ProphetsModal';
 import { FirstTimeSetupModal } from './components/modals/FirstTimeSetupModal';
 import { PrayerSettingsModal } from './components/modals/PrayerSettingsModal';
 import {
+  StandaloneWidgetKey,
+  WidgetAdvancedSettingsModal,
+} from './components/modals/WidgetAdvancedSettingsModal';
+import {
   DEFAULT_FAJR_AZAN_ID,
   DEFAULT_IQAMA_VOICE_ID,
   DEFAULT_REGULAR_AZAN_ID,
@@ -374,6 +378,7 @@ export default function App() {
   const [wallpapersOpen, setWallpapersOpen] = useState(false);
   const [prophetsOpen, setProphetsOpen] = useState(false);
   const [prayerSettingsKey, setPrayerSettingsKey] = useState<PrayerKey | null>(null);
+  const [widgetSettingsKey, setWidgetSettingsKey] = useState<StandaloneWidgetKey | null>(null);
   const [firstRunPermissionsOpen, setFirstRunPermissionsOpen] = useState<boolean>(false);
   const [focusedPermissionKey, setFocusedPermissionKey] = useState<ManagedPermissionKey | null>(null);
   const [exitConfirmOpen, setExitConfirmOpen] = useState<boolean>(false);
@@ -1122,7 +1127,9 @@ export default function App() {
     setRecitationsOpen(false);
     setWallpapersOpen(false);
     setProphetsOpen(false);
+    setAzanLibraryOpen(false);
     setPrayerSettingsKey(null);
+    setWidgetSettingsKey(null);
   }, []);
 
   // Unified Hardware/Gesture Back Navigation & Exit Confirmation Dialog
@@ -1148,7 +1155,9 @@ export default function App() {
     recitationsOpen ||
     wallpapersOpen ||
     prophetsOpen ||
+    azanLibraryOpen ||
     prayerSettingsKey !== null ||
+    widgetSettingsKey !== null ||
     firstRunPermissionsOpen ||
     firstTimeSetupOpen;
 
@@ -1174,6 +1183,14 @@ export default function App() {
     }
 
     // 2. Close topmost overlay / modal WITHOUT stopping active audio or losing reading state
+    if (azanLibraryOpen) {
+      setAzanLibraryOpen(false);
+      return;
+    }
+    if (widgetSettingsKey !== null) {
+      setWidgetSettingsKey(null);
+      return;
+    }
     if (prayerSettingsKey !== null) {
       setPrayerSettingsKey(null);
       if (activeTab === 'prayer') {
@@ -1205,6 +1222,8 @@ export default function App() {
     setExitConfirmOpen(true);
   }, [
     exitConfirmOpen,
+    azanLibraryOpen,
+    widgetSettingsKey,
     prayerSettingsKey,
     activeTab,
     firstRunPermissionsOpen,
@@ -1296,7 +1315,11 @@ export default function App() {
     setPrayerOpen(true);
   }, []);
   const handleOpenPrayerSettingsFromCard = useCallback((key: PrayerKey) => {
-    setPrayerSettingsKey(key);
+    if (key === 'sunrise' || key === 'duha') {
+      setWidgetSettingsKey(key);
+    } else {
+      setPrayerSettingsKey(key);
+    }
   }, []);
 
   const handleUpdateFastingTracker = useCallback((dayNumber: number, record: Partial<RamadanFastingDayRecord>) => {
@@ -1471,6 +1494,7 @@ export default function App() {
                     language={user.language}
                     onOpenPrayerModal={handleOpenPrayerFromCard}
                     onOpenPrayerSettings={handleOpenPrayerSettingsFromCard}
+                    onOpenFridaySettings={() => setWidgetSettingsKey('friday')}
                     onOpenCitySelector={handleOpenSettingsFromHome}
                   />
                 </div>
@@ -1594,7 +1618,13 @@ export default function App() {
               calculationMethodManuallySelected: true,
             }))
           }
-          onOpenPrayerSettings={(key) => setPrayerSettingsKey(key)}
+          onOpenPrayerSettings={(key) => {
+            if (key === 'sunrise' || key === 'duha') {
+              setWidgetSettingsKey(key);
+            } else {
+              setPrayerSettingsKey(key);
+            }
+          }}
           onOpenAzanLibrary={() => setAzanLibraryOpen(true)}
           onOpenLocationSettings={() => {
             setPrayerOpen(false);
@@ -1628,6 +1658,15 @@ export default function App() {
               )
             );
           }}
+        />
+      </MotionModalPresence>
+
+      <MotionModalPresence isOpen={widgetSettingsKey !== null} modalKey="widget-advanced-settings-modal" zIndexClass="z-[58]">
+        <WidgetAdvancedSettingsModal
+          isOpen={widgetSettingsKey !== null}
+          widgetKey={widgetSettingsKey || 'sunrise'}
+          user={user}
+          onClose={() => setWidgetSettingsKey(null)}
         />
       </MotionModalPresence>
 
