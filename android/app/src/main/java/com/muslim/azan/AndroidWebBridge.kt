@@ -371,6 +371,8 @@ class AndroidWebBridge(
         val isAlarmCategory = clean == "azan" || clean == "prayer_azan" || clean == "alarm"
         val isNotificationCategory = clean == "prePrayer" || clean == "prePrayerAlert" ||
             clean == "sunrise_alert" || clean == "sunrise" ||
+            clean == "sunset_alert" || clean == "sunset" ||
+            clean == "friday_kahf" || clean == "fridayKahf" ||
             clean == "salawat" || clean == "azkar" || clean == "azkar_morning" ||
             clean == "azkar_evening" || clean == "iqama" || clean == "musaharati" ||
             clean == "iftar" || clean == "duha" || clean == "duha_prayer" ||

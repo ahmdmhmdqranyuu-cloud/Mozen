@@ -44,6 +44,7 @@ import { FirstTimeSetupModal } from './components/modals/FirstTimeSetupModal';
 import { PrayerSettingsModal } from './components/modals/PrayerSettingsModal';
 import {
   DEFAULT_FAJR_AZAN_ID,
+  DEFAULT_IQAMA_VOICE_ID,
   DEFAULT_REGULAR_AZAN_ID,
   normalizeAzanVoiceId,
 } from './utils/audioRegistry';
@@ -150,7 +151,8 @@ const DEFAULT_PROFILE: UserProfile = {
   iqamaEnabled: true,
   iqamaSoundEnabled: true,
   iqamaIntervals: DEFAULT_IQAMA_MINUTES,
-  iqamaVoice: 'iqama_1',
+  iqamaVoice: DEFAULT_IQAMA_VOICE_ID,
+  iqamaVoiceManuallySelected: false,
   quranFontSize: 'normal',
   quranNightMode: false,
   khatmaGoalDays: 30,
@@ -164,7 +166,7 @@ const DEFAULT_PROFILE: UserProfile = {
     azkar: { enabled: true, trackId: 'azkar_sabah_1', secondaryTrackId: 'azkar_massa_1', volumePercent: 100 },
     tasbihDua: { enabled: true, trackId: 'salawat_1', volumePercent: 85 },
     quran: { enabled: true, trackId: 'alafasy', volumePercent: 100 },
-    otherAlerts: { enabled: true, trackId: 'iqama_1', secondaryTrackId: 'salawat_1', volumePercent: 85 },
+    otherAlerts: { enabled: true, trackId: DEFAULT_IQAMA_VOICE_ID, secondaryTrackId: 'salawat_1', volumePercent: 85 },
   },
   prayersToday: {
     fajr: true,
@@ -243,17 +245,28 @@ export default function App() {
               }
             });
           }
+          const iqamaManuallySelected = Boolean(parsed.iqamaVoiceManuallySelected);
+          const rawIqamaVoice = typeof parsed.iqamaVoice === 'string' ? parsed.iqamaVoice : '';
+          const migratedIqamaVoice =
+            !iqamaManuallySelected && (!rawIqamaVoice || rawIqamaVoice === 'iqama_1')
+              ? DEFAULT_IQAMA_VOICE_ID
+              : rawIqamaVoice || DEFAULT_IQAMA_VOICE_ID;
+
           const normalizedPrayerConfigs: Partial<Record<PrayerKey, any>> = {
             ...(parsed.prayerConfigs || {}),
           };
           (['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] as PrayerKey[]).forEach((pk) => {
-            if (normalizedPrayerConfigs[pk]?.azanVoice) {
+            if (normalizedPrayerConfigs[pk]) {
+              const currVoice = normalizedPrayerConfigs[pk].azanVoice;
+              const currIqama = normalizedPrayerConfigs[pk].iqamaVoice;
               normalizedPrayerConfigs[pk] = {
                 ...normalizedPrayerConfigs[pk],
-                azanVoice: normalizeAzanVoiceId(
-                  normalizedPrayerConfigs[pk].azanVoice,
-                  pk === 'fajr'
-                ),
+                ...(currVoice
+                  ? { azanVoice: normalizeAzanVoiceId(currVoice, pk === 'fajr') }
+                  : {}),
+                ...(!iqamaManuallySelected && currIqama === 'iqama_1'
+                  ? { iqamaVoice: DEFAULT_IQAMA_VOICE_ID }
+                  : {}),
               };
             }
           });
@@ -273,12 +286,24 @@ export default function App() {
               trackId: normalizeAzanVoiceId(mergedAppSounds.fajrAzan.trackId, true),
             };
           }
+          if (mergedAppSounds.otherAlerts) {
+            const track = mergedAppSounds.otherAlerts.trackId;
+            mergedAppSounds.otherAlerts = {
+              ...mergedAppSounds.otherAlerts,
+              trackId:
+                !iqamaManuallySelected && (!track || track === 'iqama_1')
+                  ? DEFAULT_IQAMA_VOICE_ID
+                  : track || DEFAULT_IQAMA_VOICE_ID,
+            };
+          }
 
           return {
             ...DEFAULT_PROFILE,
             ...parsed,
             azanVoice: normalizeAzanVoiceId(parsed.azanVoice, false),
             fajrAzanVoice: normalizeAzanVoiceId(parsed.fajrAzanVoice, true),
+            iqamaVoice: migratedIqamaVoice,
+            iqamaVoiceManuallySelected: iqamaManuallySelected,
             prayerAzanVoices: normalizedPrayerAzanVoices,
             prayerConfigs: normalizedPrayerConfigs,
             onboardingCompleted: resolvedOnboardingCompleted,
@@ -832,7 +857,7 @@ export default function App() {
           lastTriggeredIqamaRef.current = iqamaTriggerKey;
 
           const pCfg = getPrayerConfig(currentUser, iqamaMatch.key);
-          const iqamaVoiceId = pCfg.iqamaVoice || currentUser.iqamaVoice || 'iqama_1';
+          const iqamaVoiceId = pCfg.iqamaVoice || currentUser.iqamaVoice || DEFAULT_IQAMA_VOICE_ID;
 
           if (iqamaVoiceId !== 'none') {
             setActiveIqamaBanner({
@@ -907,7 +932,7 @@ export default function App() {
         const pCfg = getPrayerConfig(currentUser, item.key);
         if (pCfg.didYouPrayEnabled === false) continue;
         const obligatory = isObligatoryPrayer(item.key);
-        const iqamaVoiceId = pCfg.iqamaVoice || currentUser.iqamaVoice || (obligatory ? 'iqama_1' : 'none');
+        const iqamaVoiceId = pCfg.iqamaVoice || currentUser.iqamaVoice || (obligatory ? DEFAULT_IQAMA_VOICE_ID : 'none');
         const hasIqama =
           obligatory &&
           pCfg.soundEnabled &&
@@ -1535,6 +1560,33 @@ export default function App() {
           city={user.city}
           user={user}
           onTogglePrayerToday={handleTogglePrayerToday}
+          onUpdateIqamaVoice={(voiceId) =>
+            setUser((prev) => {
+              const nextConfigs = { ...(prev.prayerConfigs || {}) };
+              (['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] as PrayerKey[]).forEach((pk) => {
+                if (nextConfigs[pk]) {
+                  nextConfigs[pk] = { ...nextConfigs[pk]!, iqamaVoice: voiceId };
+                }
+              });
+              return {
+                ...prev,
+                iqamaVoice: voiceId,
+                iqamaVoiceManuallySelected: true,
+                prayerConfigs: nextConfigs,
+                appSounds: prev.appSounds
+                  ? {
+                      ...prev.appSounds,
+                      otherAlerts: {
+                        enabled: prev.appSounds.otherAlerts?.enabled !== false,
+                        volumePercent: prev.appSounds.otherAlerts?.volumePercent ?? 85,
+                        ...(prev.appSounds.otherAlerts || {}),
+                        trackId: voiceId,
+                      },
+                    }
+                  : prev.appSounds,
+              };
+            })
+          }
           onUpdateCalculationMethod={(methodId) =>
             setUser((prev) => ({
               ...prev,
@@ -1670,6 +1722,13 @@ export default function App() {
           }
           onUpdateAzanVoice={(voice) => setUser((prev) => ({ ...prev, azanVoice: voice }))}
           onUpdateFajrAzanVoice={(voice) => setUser((prev) => ({ ...prev, fajrAzanVoice: voice }))}
+          onUpdateIqamaVoice={(voice) =>
+            setUser((prev) => ({
+              ...prev,
+              iqamaVoice: voice,
+              iqamaVoiceManuallySelected: true,
+            }))
+          }
           onToggleAutoPlayAzan={(en) => setUser((prev) => ({ ...prev, autoPlayAzan: en }))}
           onToggleSoundEnabled={(en) => setUser((prev) => ({ ...prev, soundEnabled: en }))}
           onUpdateUser={setUser}

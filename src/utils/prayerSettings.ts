@@ -1,4 +1,5 @@
 import { PrayerConfig, PrayerKey, UserProfile } from '../types';
+import { DEFAULT_IQAMA_VOICE_ID } from './audioRegistry';
 
 export const ALL_PRAYER_KEYS: PrayerKey[] = [
   'fajr',
@@ -135,7 +136,7 @@ export function getPrayerConfig(user: UserProfile, key: PrayerKey): PrayerConfig
         : obligatory
         ? user.iqamaVoice && user.iqamaVoice !== 'none'
           ? user.iqamaVoice
-          : 'iqama_1'
+          : DEFAULT_IQAMA_VOICE_ID
         : 'none';
 
     return {
@@ -162,7 +163,7 @@ export function getPrayerConfig(user: UserProfile, key: PrayerKey): PrayerConfig
   const fallbackIqamaVoice = obligatory
     ? user.iqamaVoice && user.iqamaVoice !== 'none'
       ? user.iqamaVoice
-      : 'iqama_1'
+      : DEFAULT_IQAMA_VOICE_ID
     : 'none';
 
   return {
@@ -208,7 +209,7 @@ export function normalizePrayerConfig(config: PrayerConfig): PrayerConfig {
     config.iqamaVoice && config.iqamaVoice !== 'none'
       ? config.iqamaVoice
       : obligatory
-      ? 'iqama_1'
+      ? DEFAULT_IQAMA_VOICE_ID
       : 'none';
 
   return {
@@ -348,6 +349,13 @@ export function commitPrayerDraftChanges(
     );
   }
 
+  const iqamaVoiceModified = targetKeys.some((k) => {
+    const baseCfg = baselines[k];
+    const draftCfg = drafts[k];
+    if (!baseCfg || !draftCfg) return false;
+    return computeModifiedPrayerFields(baseCfg, draftCfg).includes('iqamaVoice');
+  });
+
   return {
     ...user,
     prayerConfigs: nextConfigs,
@@ -355,6 +363,8 @@ export function commitPrayerDraftChanges(
     prayerAzanEnabled: nextEnabled,
     prayerAzanVoices: nextVoices,
     iqamaIntervals: nextIqamaIntervals,
+    iqamaVoiceManuallySelected:
+      iqamaVoiceModified || Boolean(user.iqamaVoiceManuallySelected),
   };
 }
 

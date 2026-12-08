@@ -2,21 +2,28 @@ import { audioPriorityCoordinator, getCategoryPriority } from './audioPriorityCo
 import {
   CORE_AZAN_VOICES,
   DEFAULT_FAJR_AZAN_ID,
+  DEFAULT_IQAMA_VOICE_ID,
   DEFAULT_REGULAR_AZAN_ID,
   DUA_AFTER_AZAN_AUDIO_PATH,
   DUHA_SURAH_AUDIO_PATH,
   DUHA_TRACKS,
   EVENING_AZKAR_TRACKS,
   FAJR_CORE_AZAN_VOICES,
+  FRIDAY_KAHF_TRACKS,
+  KAHF_FRIDAY_AUDIO_PATH,
   MORNING_AZKAR_TRACKS,
   NON_AZAN_LOCAL_TRACKS,
   QIYAM_TRACKS,
   SALAWAT_TRACKS,
+  SUNRISE_SUNSET_AUDIO_PATH,
   SUNRISE_TRACKS,
+  SUNSET_TRACKS,
   getDownloadedAzanRegistryEntries,
   getSelectableAzanVoices,
   normalizeAzanVoiceId,
 } from './audioRegistry';
+
+export { DEFAULT_IQAMA_VOICE_ID, KAHF_FRIDAY_AUDIO_PATH, SUNRISE_SUNSET_AUDIO_PATH };
 
 export type AudioLogEventType =
   | 'AUDIO_LOAD_REQUESTED'
@@ -246,6 +253,8 @@ export function getCombinedAzanVoices(isFajr: boolean = false): AzanVoice[] {
 
 export const DUHA_AUDIO_OPTIONS: AudioTrackOption[] = DUHA_TRACKS.map((t) => ({ ...t }));
 export const SUNRISE_AUDIO_OPTIONS: AudioTrackOption[] = SUNRISE_TRACKS.map((t) => ({ ...t }));
+export const SUNSET_AUDIO_OPTIONS: AudioTrackOption[] = SUNSET_TRACKS.map((t) => ({ ...t }));
+export const FRIDAY_KAHF_AUDIO_OPTIONS: AudioTrackOption[] = FRIDAY_KAHF_TRACKS.map((t) => ({ ...t }));
 export const QIYAM_AUDIO_OPTIONS: AudioTrackOption[] = QIYAM_TRACKS.map((t) => ({ ...t }));
 
 export const QURAN_RECITERS: QuranReciterOption[] = [
@@ -342,6 +351,12 @@ export const DUA_AFTER_AZAN_OPTIONS: AudioTrackOption[] = [
 ];
 
 export const IQAMA_VOICES: IqamaVoiceOption[] = [
+  {
+    id: DEFAULT_IQAMA_VOICE_ID,
+    name: 'الإقامة التلقائية المعتمدة (قد قامت الصلاة)',
+    muezzin: 'صوت الإقامة التلقائية الرئيسي',
+    filePath: '/audio/iqama_auto_default.mp3',
+  },
   {
     id: 'iqama_1',
     name: 'إقامة الصلاة - الشيخ مشاري راشد العفاسي',
@@ -1181,6 +1196,11 @@ class SoundService {
       resolvedCategory === 'cannon' ||
       resolvedCategory === 'duha' ||
       resolvedCategory === 'sunrise' ||
+      resolvedCategory === 'sunrise_alert' ||
+      resolvedCategory === 'sunset' ||
+      resolvedCategory === 'sunset_alert' ||
+      resolvedCategory === 'friday_kahf' ||
+      resolvedCategory === 'fridayKahf' ||
       resolvedCategory === 'qiyam' ||
       resolvedCategory === 'pre_prayer';
     const token = `${resolvedCategory}_${trackId}_${Date.now()}`;
@@ -1589,16 +1609,52 @@ class SoundService {
   }
 
   public playSunriseAlert(
-    voiceId: string = 'salawat_1',
+    voiceId: string = 'sunrise_sunset_tasbih',
     onEnded?: () => void,
     onError?: (err: unknown) => void,
     volumePercent: number = 85
   ): boolean {
-    const filePath = this.resolveGenericAudioPath(voiceId, '/audio/salawat_1.mp3');
+    const filePath = this.resolveGenericAudioPath(voiceId, SUNRISE_SUNSET_AUDIO_PATH);
     return this.playTrack(
       filePath,
       voiceId,
       'sunrise',
+      onEnded,
+      onError,
+      volumePercent,
+      { isScheduled: true }
+    );
+  }
+
+  public playSunsetAlert(
+    voiceId: string = 'sunrise_sunset_tasbih',
+    onEnded?: () => void,
+    onError?: (err: unknown) => void,
+    volumePercent: number = 85
+  ): boolean {
+    const filePath = this.resolveGenericAudioPath(voiceId, SUNRISE_SUNSET_AUDIO_PATH);
+    return this.playTrack(
+      filePath,
+      voiceId,
+      'sunset',
+      onEnded,
+      onError,
+      volumePercent,
+      { isScheduled: true }
+    );
+  }
+
+  public playFridayKahf(
+    voiceId: string = 'kahf_1_3_friday',
+    onEnded?: () => void,
+    onError?: (err: unknown) => void,
+    volumePercent: number = 90
+  ): boolean {
+    const filePath = this.resolveGenericAudioPath(voiceId, KAHF_FRIDAY_AUDIO_PATH);
+    return this.playTrack(
+      filePath,
+      voiceId,
+      'friday_kahf',
       onEnded,
       onError,
       volumePercent,
@@ -1647,7 +1703,7 @@ class SoundService {
   }
 
   public playIqama(
-    voiceId: string = 'default_iqama',
+    voiceId: string = DEFAULT_IQAMA_VOICE_ID,
     onEnded?: () => void,
     onError?: (err: unknown) => void,
     volumePercent: number = 100

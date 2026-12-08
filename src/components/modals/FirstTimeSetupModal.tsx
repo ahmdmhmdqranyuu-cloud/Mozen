@@ -187,7 +187,7 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
     },
     otherAlerts: user?.appSounds?.otherAlerts || {
       enabled: user?.iqamaEnabled !== false,
-      trackId: user?.iqamaVoice || 'iqama_1',
+      trackId: user?.iqamaVoice || 'iqama_auto_default',
       secondaryTrackId: 'salawat_1',
       volumePercent: 85,
     },
@@ -511,6 +511,9 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
           fajrAzanVoice: soundConfigs.fajrAzan.trackId,
           azanVoice: soundConfigs.regularAzan.trackId,
           iqamaVoice: soundConfigs.otherAlerts.trackId,
+          iqamaVoiceManuallySelected:
+            Boolean(prev.iqamaVoiceManuallySelected) ||
+            soundConfigs.otherAlerts.trackId !== 'iqama_auto_default',
           iqamaEnabled: soundConfigs.otherAlerts.enabled,
           iqamaSoundEnabled: soundConfigs.otherAlerts.enabled,
           prePrayerReminderEnabled: soundConfigs.prePrayer.enabled,

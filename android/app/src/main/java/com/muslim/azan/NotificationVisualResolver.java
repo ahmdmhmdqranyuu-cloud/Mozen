@@ -62,6 +62,14 @@ public final class NotificationVisualResolver {
             return new String[]{"notif_qiyam_night", "notif_evening_azkar", "img_quran_mushaf"};
         }
 
+        if ("sunset_alert".equals(sec)) {
+            return new String[]{"notif_evening_azkar", "notif_duha_sunrise", "img_hadith_mosque"};
+        }
+
+        if ("friday_kahf".equals(sec)) {
+            return new String[]{"img_quran_mushaf", "notif_azan_mosque", "notif_salawat_light"};
+        }
+
         if ("sunrise_alert".equals(sec) || "duha_prayer".equals(sec)) {
             return new String[]{"notif_duha_sunrise", "notif_morning_azkar", "img_hadith_mosque"};
         }

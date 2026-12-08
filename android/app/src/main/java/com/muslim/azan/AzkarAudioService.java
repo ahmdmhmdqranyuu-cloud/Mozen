@@ -82,9 +82,11 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             case "prePrayerAlert":
             case "duha_prayer":
             case "sunrise_alert":
+            case "sunset_alert":
                 return 3;
             case "morningAzkar":
             case "eveningAzkar":
+            case "friday_kahf":
             case "musaharati":
             case "iftar":
             case "dua_after":
@@ -123,6 +125,8 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             case "dua_after":
             case "prePrayerAlert":
             case "sunrise_alert":
+            case "sunset_alert":
+            case "friday_kahf":
             case "duha_prayer":
             case "qiyamFirstThird":
             case "qiyamMidnight":
@@ -622,6 +626,10 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 title = "اقتربت صلاة " + prayerName;
             } else if ("sunrise_alert".equals(section)) {
                 title = "حان الآن وقت شروق الشمس";
+            } else if ("sunset_alert".equals(section)) {
+                title = "تذكير الغروب والتسبيح";
+            } else if ("friday_kahf".equals(section)) {
+                title = "سورة الكهف – الآيات ١ إلى ٣";
             } else if ("morningAzkar".equals(section)) {
                 title = "أذكار الصباح المباركة";
             } else if ("eveningAzkar".equals(section)) {
@@ -713,6 +721,12 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             if (prefs.getBoolean("sunrise_alert_notification_only", false)) {
                 sectionGlobalAllowed = false;
             }
+        } else if ("sunset_alert".equals(section)) {
+            if (prefs.getBoolean("sunset_alert_notification_only", false)) {
+                sectionGlobalAllowed = false;
+            }
+        } else if ("friday_kahf".equals(section)) {
+            sectionGlobalAllowed = azkarSoundEnabled && !prefs.getBoolean("friday_kahf_notification_only", false);
         } else if ("duha_prayer".equals(section)) {
             if (prefs.getBoolean("duha_alert_notification_only", false)) {
                 sectionGlobalAllowed = false;
@@ -1383,7 +1397,7 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
 
         Intent openAppIntent = new Intent(this, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        if ("prayer_azan".equals(section) || "iqama".equals(section) || "prePrayerAlert".equals(section) || "duha_prayer".equals(section) || "sunrise_alert".equals(section)) {
+        if ("prayer_azan".equals(section) || "iqama".equals(section) || "prePrayerAlert".equals(section) || "duha_prayer".equals(section) || "sunrise_alert".equals(section) || "sunset_alert".equals(section)) {
             openAppIntent.putExtra("open_route", "prayer_times");
         }
         PendingIntent pendingOpenIntent = PendingIntent.getActivity(

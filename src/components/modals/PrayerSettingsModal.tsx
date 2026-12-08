@@ -1101,7 +1101,7 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                       value={
                         activeConfig.iqamaVoice && activeConfig.iqamaVoice !== 'none'
                           ? activeConfig.iqamaVoice
-                          : 'iqama_1'
+                          : 'iqama_auto_default'
                       }
                       onChange={(e) =>
                         updateActiveDraft((prev) => ({
@@ -1125,7 +1125,7 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                           'iqama',
                           activeConfig.iqamaVoice && activeConfig.iqamaVoice !== 'none'
                             ? activeConfig.iqamaVoice
-                            : 'iqama_1'
+                            : 'iqama_auto_default'
                         )
                       }
                       className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shadow-xs cursor-pointer shrink-0 ${

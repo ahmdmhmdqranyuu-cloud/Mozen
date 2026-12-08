@@ -154,6 +154,19 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             if ("sunrise_alert".equals(section) && !prefs.getBoolean("sunrise_alert_enabled", true)) {
                 return;
             }
+            if ("sunset_alert".equals(section) && !prefs.getBoolean("sunset_alert_enabled", true)) {
+                return;
+            }
+            if ("friday_kahf".equals(section)) {
+                if (!prefs.getBoolean("friday_kahf_enabled", true)) {
+                    return;
+                }
+                java.util.Calendar cal = java.util.Calendar.getInstance();
+                cal.setTimeInMillis(triggerEpochMs > 0L ? triggerEpochMs : nowMs);
+                if (cal.get(java.util.Calendar.DAY_OF_WEEK) != java.util.Calendar.FRIDAY) {
+                    return;
+                }
+            }
             if ("duha_prayer".equals(section) && !prefs.getBoolean("duha_alert_enabled", true)) {
                 return;
             }
@@ -199,11 +212,23 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
                     return;
                 }
             }
+            if ("friday_kahf".equals(section)) {
+                java.util.Calendar kahfCal = java.util.Calendar.getInstance();
+                kahfCal.setTimeInMillis(triggerEpochMs > 0L ? triggerEpochMs : nowMs);
+                String kahfDateStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(kahfCal.getTime());
+                nightOnceKey = "last_fired_friday_kahf_" + kahfDateStr;
+                if (prefs.getBoolean(nightOnceKey, false)) {
+                    Log.d(TAG, "Friday Surah Al-Kahf already fired today: " + nightOnceKey);
+                    return;
+                }
+            }
             if ("prayer_azan".equals(section) && prayerName != null) {
                 dedupKey = "last_trigger_azan_" + prayerName;
                 cooldownMs = 180_000L; // 3 minutes
             } else if ("morningAzkar".equals(section) || "eveningAzkar".equals(section)
-                    || "musaharati".equals(section) || "sunrise_alert".equals(section) || "duha_prayer".equals(section)) {
+                    || "musaharati".equals(section) || "sunrise_alert".equals(section)
+                    || "sunset_alert".equals(section) || "duha_prayer".equals(section)
+                    || "friday_kahf".equals(section)) {
                 dedupKey = "last_trigger_" + section;
                 cooldownMs = 180_000L; // 3 minutes
             } else if ("salawat".equals(section)) {

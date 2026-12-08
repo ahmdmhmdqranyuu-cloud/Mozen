@@ -24,6 +24,8 @@ export interface RegistryTrackOption {
     | 'dua_after'
     | 'duha'
     | 'sunrise'
+    | 'sunset'
+    | 'friday_kahf'
     | 'qiyam'
     | 'ruqyah'
     | 'musaharati'
@@ -33,6 +35,9 @@ export interface RegistryTrackOption {
 
 export const DUHA_SURAH_AUDIO_PATH = '/assets/aistudio/AudioCutter__48k__3__809214b6.mp3';
 export const DUA_AFTER_AZAN_AUDIO_PATH = '/assets/aistudio/AudioCutter__48k__4__6d73c073.mp3';
+export const KAHF_FRIDAY_AUDIO_PATH = '/audio/kahf_1_3_friday.mp3';
+export const SUNRISE_SUNSET_AUDIO_PATH = '/audio/sunrise_sunset_tasbih.mp3';
+export const DEFAULT_IQAMA_VOICE_ID = 'iqama_auto_default';
 
 export const CORE_AZAN_VOICES: RegistryAzanVoice[] = [
   {
@@ -141,6 +146,13 @@ export const DUHA_TRACKS: RegistryTrackOption[] = [
 
 export const SUNRISE_TRACKS: RegistryTrackOption[] = [
   {
+    id: 'sunrise_sunset_tasbih',
+    title: 'وَسَبِّحْ بِحَمْدِ رَبِّكَ قَبْلَ طُلُوعِ الشَّمْسِ وَقَبْلَ غُرُوبِهَا',
+    description: 'تلاوة قرآنية مخصصة لتذكير الشروق والغروب',
+    filePath: SUNRISE_SUNSET_AUDIO_PATH,
+    category: 'sunrise',
+  },
+  {
     id: 'salawat_1',
     title: 'تذكير لطيف بالشروق (الصلاة على النبي ﷺ)',
     description: 'نغمة تذكير هادئة لحلول وقت شروق الشمس',
@@ -167,6 +179,47 @@ export const SUNRISE_TRACKS: RegistryTrackOption[] = [
     description: 'تنبيه روحاني عند طلوع الشمس',
     filePath: '/audio/asmaa_allah_al_husna.mp3',
     category: 'sunrise',
+  },
+];
+
+export const SUNSET_TRACKS: RegistryTrackOption[] = [
+  {
+    id: 'sunrise_sunset_tasbih',
+    title: 'وَسَبِّحْ بِحَمْدِ رَبِّكَ قَبْلَ طُلُوعِ الشَّمْسِ وَقَبْلَ غُرُوبِهَا',
+    description: 'تلاوة قرآنية مخصصة لتذكير الشروق والغروب',
+    filePath: SUNRISE_SUNSET_AUDIO_PATH,
+    category: 'sunset',
+  },
+  {
+    id: 'azkar_massa_1',
+    title: 'أذكار المساء بصوت خاشع',
+    description: 'ذكر هادئ عند غروب الشمس',
+    filePath: '/audio/azkar_massa.mp3',
+    category: 'sunset',
+  },
+  {
+    id: 'salawat_1',
+    title: 'الصلاة على النبي ﷺ (١)',
+    description: 'تذكير لطيف عند غروب الشمس',
+    filePath: '/audio/salawat_1.mp3',
+    category: 'sunset',
+  },
+  {
+    id: 'asmaa_allah_al_husna',
+    title: 'أسماء الله الحسنى',
+    description: 'تنبيه روحاني قبل الغروب',
+    filePath: '/audio/asmaa_allah_al_husna.mp3',
+    category: 'sunset',
+  },
+];
+
+export const FRIDAY_KAHF_TRACKS: RegistryTrackOption[] = [
+  {
+    id: 'kahf_1_3_friday',
+    title: 'سورة الكهف – الآيات ١ إلى ٣',
+    description: 'التلاوة المخصصة لتذكير يوم الجمعة المبارك',
+    filePath: KAHF_FRIDAY_AUDIO_PATH,
+    category: 'friday_kahf',
   },
 ];
 
@@ -304,10 +357,19 @@ export const EVENING_AZKAR_TRACKS: RegistryTrackOption[] = [
 export const NON_AZAN_LOCAL_TRACKS: RegistryTrackOption[] = [
   ...DUHA_TRACKS,
   ...SUNRISE_TRACKS,
+  ...SUNSET_TRACKS,
+  ...FRIDAY_KAHF_TRACKS,
   ...QIYAM_TRACKS,
   ...SALAWAT_TRACKS,
   ...MORNING_AZKAR_TRACKS,
   ...EVENING_AZKAR_TRACKS,
+  {
+    id: DEFAULT_IQAMA_VOICE_ID,
+    title: 'الإقامة التلقائية المعتمدة (قد قامت الصلاة)',
+    description: 'صوت إقامة الصلاة الافتراضي في التطبيق',
+    filePath: '/audio/iqama_auto_default.mp3',
+    category: 'iqama',
+  },
   {
     id: 'pre_prayer_15m',
     title: 'تنبيه قبل الصلاة بـ 15 دقيقة',

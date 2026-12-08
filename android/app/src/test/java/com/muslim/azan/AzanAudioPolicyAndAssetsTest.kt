@@ -19,9 +19,12 @@ class AzanAudioPolicyAndAssetsTest {
         "hussary.mp3",
         "nasser_alqatami.mp3",
         "alafasy.mp3",
+        "iqama_auto_default.mp3",
         "iqama_1.mp3",
         "iqama_2.mp3",
         "iqama_3.mp3",
+        "sunrise_sunset_tasbih.mp3",
+        "kahf_1_3_friday.mp3",
         "pre_prayer_15m.mp3",
         "azkar_sabah.mp3",
         "azkar_massa.mp3",
@@ -45,9 +48,12 @@ class AzanAudioPolicyAndAssetsTest {
         assertEquals("salawat_1.mp3", AzanAudioPolicy.resolveAudioCandidate("salawat_1", "salawat", packagedAudioAssets).resolvedFileName)
         assertEquals("salawat_2.mp3", AzanAudioPolicy.resolveAudioCandidate("salawat_2", "salawat", packagedAudioAssets).resolvedFileName)
         assertEquals("salawat_3.mp3", AzanAudioPolicy.resolveAudioCandidate("salawat_3", "salawat", packagedAudioAssets).resolvedFileName)
-        assertEquals("salawat_1.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "sunrise_alert", packagedAudioAssets).resolvedFileName)
+        assertEquals("sunrise_sunset_tasbih.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "sunrise_alert", packagedAudioAssets).resolvedFileName)
+        assertEquals("sunrise_sunset_tasbih.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "sunset_alert", packagedAudioAssets).resolvedFileName)
+        assertEquals("kahf_1_3_friday.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "friday_kahf", packagedAudioAssets).resolvedFileName)
         assertEquals("pre_prayer_15m.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "prePrayerAlert", packagedAudioAssets).resolvedFileName)
-        assertEquals("iqama_1.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "iqama", packagedAudioAssets).resolvedFileName)
+        assertEquals("iqama_auto_default.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "iqama", packagedAudioAssets).resolvedFileName)
+        assertEquals("iqama_1.mp3", AzanAudioPolicy.resolveAudioCandidate("iqama_1", "iqama", packagedAudioAssets).resolvedFileName)
         assertEquals("iqama_2.mp3", AzanAudioPolicy.resolveAudioCandidate("iqama_2", "iqama", packagedAudioAssets).resolvedFileName)
 
         // Default & all 6 retained Azan voices
@@ -90,7 +96,7 @@ class AzanAudioPolicyAndAssetsTest {
         assertNotNull(azanRes.diagnosticNote)
 
         val iqamaRes = AzanAudioPolicy.resolveAudioCandidate("missing_iqama", "iqama", packagedAudioAssets)
-        assertEquals("iqama_1.mp3", iqamaRes.resolvedFileName)
+        assertEquals("iqama_auto_default.mp3", iqamaRes.resolvedFileName)
         assertTrue(iqamaRes.usedFallback)
 
         val sabahRes = AzanAudioPolicy.resolveAudioCandidate("missing_sabah", "morningAzkar", packagedAudioAssets)
@@ -106,8 +112,16 @@ class AzanAudioPolicyAndAssetsTest {
         assertTrue(salawatRes.usedFallback)
 
         val sunriseRes = AzanAudioPolicy.resolveAudioCandidate("missing_sunrise", "sunrise_alert", packagedAudioAssets)
-        assertEquals("salawat_1.mp3", sunriseRes.resolvedFileName)
+        assertEquals("sunrise_sunset_tasbih.mp3", sunriseRes.resolvedFileName)
         assertTrue(sunriseRes.usedFallback)
+
+        val sunsetRes = AzanAudioPolicy.resolveAudioCandidate("missing_sunset", "sunset_alert", packagedAudioAssets)
+        assertEquals("sunrise_sunset_tasbih.mp3", sunsetRes.resolvedFileName)
+        assertTrue(sunsetRes.usedFallback)
+
+        val kahfRes = AzanAudioPolicy.resolveAudioCandidate("missing_kahf", "friday_kahf", packagedAudioAssets)
+        assertEquals("kahf_1_3_friday.mp3", kahfRes.resolvedFileName)
+        assertTrue(kahfRes.usedFallback)
 
         val preRes = AzanAudioPolicy.resolveAudioCandidate("missing_pre", "prePrayerAlert", packagedAudioAssets)
         assertEquals("pre_prayer_15m.mp3", preRes.resolvedFileName)
@@ -121,6 +135,8 @@ class AzanAudioPolicyAndAssetsTest {
             "iqama",
             "prePrayerAlert",
             "sunrise_alert",
+            "sunset_alert",
+            "friday_kahf",
             "duha_prayer",
             "qiyamFirstThird",
             "qiyamMidnight",
@@ -166,8 +182,18 @@ class AzanAudioPolicyAndAssetsTest {
             AzkarAudioService.getSectionPriority("morningAzkar") >
                 AzkarAudioService.getSectionPriority("salawat")
         )
+        assertTrue(
+            AzkarAudioService.getSectionPriority("sunset_alert") >
+                AzkarAudioService.getSectionPriority("friday_kahf")
+        )
+        assertTrue(
+            AzkarAudioService.getSectionPriority("friday_kahf") >
+                AzkarAudioService.getSectionPriority("salawat")
+        )
         assertTrue(AzkarAudioService.shouldQueueWhenBlocked("morningAzkar"))
         assertTrue(AzkarAudioService.shouldQueueWhenBlocked("eveningAzkar"))
+        assertTrue(AzkarAudioService.shouldQueueWhenBlocked("sunset_alert"))
+        assertTrue(AzkarAudioService.shouldQueueWhenBlocked("friday_kahf"))
         assertTrue(AzkarAudioService.shouldQueueWhenBlocked("salawat"))
         assertTrue(AzkarAudioService.shouldQueueWhenBlocked("prePrayerAlert"))
     }
@@ -188,6 +214,8 @@ class AzanAudioPolicyAndAssetsTest {
             "eveningAzkar",
             "prePrayerAlert",
             "sunrise_alert",
+            "sunset_alert",
+            "friday_kahf",
             "iqama",
             "duha_prayer",
             "musaharati",

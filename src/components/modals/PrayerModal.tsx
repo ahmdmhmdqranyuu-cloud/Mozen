@@ -25,7 +25,7 @@ import {
   ActiveIqamaCountdown,
 } from '../../utils/prayerTimes';
 import { hasUserConfirmedLocation } from '../../data/worldCitiesData';
-import { getCombinedAzanVoices, IQAMA_VOICES, soundService } from '../../utils/audioPlayer';
+import { DEFAULT_IQAMA_VOICE_ID, getCombinedAzanVoices, IQAMA_VOICES, soundService } from '../../utils/audioPlayer';
 import { getPrayerConfig, isObligatoryPrayer } from '../../utils/prayerSettings';
 
 const QADA_STORAGE_KEY = 'moazen_qada_counts_v1';
@@ -424,7 +424,7 @@ export const PrayerModal: React.FC<PrayerModalProps> = ({
 
             <div className="grid grid-cols-1 gap-2">
               {IQAMA_VOICES.map((voice) => {
-                const isSelected = (user.iqamaVoice || 'iqama_1') === voice.id;
+                const isSelected = (user.iqamaVoice || DEFAULT_IQAMA_VOICE_ID) === voice.id;
                 const isPlaying = playingIqamaVoice === voice.id;
                 return (
                   <div

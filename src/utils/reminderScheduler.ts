@@ -27,6 +27,8 @@ import { getPrayerConfig, loadStoredPrayerConfigs } from './prayerSettings';
 import { soundService } from './audioPlayer';
 import { DEFAULT_QIYAM_REMINDER_TEXT, normalizeQiyamTime } from './qiyamReminders';
 
+import { DEFAULT_IQAMA_VOICE_ID } from './audioRegistry';
+
 const STORAGE_KEY = 'azan_comprehensive_reminders_v1';
 const FIRED_STORAGE_KEY = 'moazen_fired_reminders_v2';
 
@@ -39,6 +41,8 @@ export interface ScheduledSlot {
     | 'iftarCannon'
     | 'prePrayerAlert'
     | 'sunrise_alert'
+    | 'sunset_alert'
+    | 'friday_kahf'
     | 'duha_prayer'
     | 'qiyamFirstThird'
     | 'qiyamMidnight'
@@ -324,9 +328,13 @@ class ReminderScheduler {
         const parsed = JSON.parse(saved);
         const isV2 = Number(parsed.defaultsVersion || 0) >= 2;
         const isV3 = Number(parsed.defaultsVersion || 0) >= 3;
+        const isV4 = Number(parsed.defaultsVersion || 0) >= 4;
         const rawMorning = parsed.morningAzkar || {};
         const rawEvening = parsed.eveningAzkar || {};
         const rawSalawat = parsed.salawat || {};
+        const rawSunrise = parsed.sunriseAlert || {};
+        const rawSunset = parsed.sunsetAlert || {};
+        const rawKahf = parsed.fridayKahf || {};
 
         const upgradedMorningStart =
           !isV2 && rawMorning.startTime === '06:30'
@@ -344,11 +352,15 @@ class ReminderScheduler {
           !isV3 && (rawSalawat.endTime === '22:00' || !rawSalawat.endTime)
             ? '23:59'
             : rawSalawat.endTime || DEFAULT_REMINDERS_SETTINGS.salawat.endTime;
+        const upgradedSunriseAudio =
+          !isV4 && (!rawSunrise.audioFile || rawSunrise.audioFile === 'salawat_1')
+            ? 'sunrise_sunset_tasbih'
+            : rawSunrise.audioFile || DEFAULT_REMINDERS_SETTINGS.sunriseAlert!.audioFile;
 
         this.settings = {
           ...DEFAULT_REMINDERS_SETTINGS,
           ...parsed,
-          defaultsVersion: 3,
+          defaultsVersion: 4,
           azkarVolumePercent: parsed.azkarVolumePercent ?? 100,
           morningAzkar: {
             ...DEFAULT_REMINDERS_SETTINGS.morningAzkar,
@@ -396,7 +408,16 @@ class ReminderScheduler {
           },
           sunriseAlert: {
             ...DEFAULT_REMINDERS_SETTINGS.sunriseAlert!,
-            ...(parsed.sunriseAlert || {}),
+            ...rawSunrise,
+            audioFile: upgradedSunriseAudio,
+          },
+          sunsetAlert: {
+            ...DEFAULT_REMINDERS_SETTINGS.sunsetAlert!,
+            ...rawSunset,
+          },
+          fridayKahf: {
+            ...DEFAULT_REMINDERS_SETTINGS.fridayKahf!,
+            ...rawKahf,
           },
           duhaAlert: {
             ...DEFAULT_REMINDERS_SETTINGS.duhaAlert!,
@@ -423,7 +444,7 @@ class ReminderScheduler {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ ...this.settings, defaultsVersion: 3 })
+        JSON.stringify({ ...this.settings, defaultsVersion: 4 })
       );
     } catch (e) {
       console.warn('Failed to save reminders settings:', e);
@@ -502,10 +523,12 @@ class ReminderScheduler {
         key.startsWith('prePrayerAlert_') ||
         key.startsWith('iftarCannon_') ||
         key.startsWith('sunrise_alert_') ||
+        key.startsWith('sunset_alert_') ||
         key.startsWith('duha_prayer_') ||
         key.startsWith('qiyamFirstThird_') ||
         key.startsWith('qiyamMidnight_') ||
-        key.startsWith('qiyamLastThird_')
+        key.startsWith('qiyamLastThird_') ||
+        (reason === 'friday_kahf_changed' && key.startsWith('friday_kahf_'))
       ) {
         keysToDelete.push(key);
       }
@@ -623,6 +646,16 @@ class ReminderScheduler {
     // 7. Sunrise Alert (Independent from Fajr & prePrayerAlert)
     if (this.settings.sunriseAlert?.enabled && this.currentCity) {
       slots.push(...this.computeSunriseSlots(referenceDate));
+    }
+
+    // 7b. Sunset Alert (Calculated dynamically from Maghrib + offset)
+    if (this.settings.sunsetAlert?.enabled && this.currentCity) {
+      slots.push(...this.computeSunsetSlots(referenceDate));
+    }
+
+    // 7c. Friday Surah Al-Kahf Reminder (Every Friday at user-configured time)
+    if (this.settings.fridayKahf?.enabled) {
+      slots.push(...this.computeFridayKahfSlots(referenceDate));
     }
 
     // 8. Duha Prayer Alert (Calculated dynamically from Sunrise)
@@ -916,14 +949,93 @@ class ReminderScheduler {
         section: 'sunrise_alert',
         prayerKey: 'sunrise',
         prayerName: 'الشروق',
-        title: 'حان الآن وقت شروق الشمس',
-        body: `أشرقت الشمس في ${this.currentCity!.name} • انتهى وقت الفجر ودخل النهار المبارك`,
+        title: 'تذكير الشروق • وسبح بحمد ربك',
+        body: `«وَسَبِّحْ بِحَمْدِ رَبِّكَ قَبْلَ طُلُوعِ الشَّمْسِ وَقَبْلَ غُرُوبِهَا» • توقيت الشروق في ${this.currentCity!.name}`,
         triggerTime,
-        audioTrackId: cfg.audioFile || 'salawat_1',
+        audioTrackId: cfg.audioFile || 'sunrise_sunset_tasbih',
         autoPlay: !cfg.notificationOnly,
         volumePercent: cfg.volumePercent ?? 85,
         notificationOnly: Boolean(cfg.notificationOnly),
       });
+    });
+
+    return results;
+  }
+
+  private computeSunsetSlots(referenceDate: Date): ScheduledSlot[] {
+    const results: ScheduledSlot[] = [];
+    if (!this.currentCity) return results;
+    const cfg = this.settings.sunsetAlert || DEFAULT_REMINDERS_SETTINGS.sunsetAlert!;
+    if (!cfg.enabled) return results;
+
+    const prof = this.resolveUserProfile();
+    const calcMethod = prof?.calculationMethodManuallySelected
+      ? resolveCalculationMethodId(prof.calculationMethod || 'egypt')
+      : resolveRecommendedMethodForCity(this.currentCity, prof?.calculationMethod || 'egypt');
+
+    [0, 1, 2, 3, 4, 5, 6].forEach((dayOffset) => {
+      const baseDate = new Date(referenceDate);
+      baseDate.setDate(baseDate.getDate() + dayOffset);
+      const prayers = calculatePrayerTimes(
+        this.currentCity!,
+        baseDate,
+        calcMethod,
+        prof?.asrJuristicMethod || 'standard',
+        prof?.manualPrayerAdjustments || {},
+        prof?.dstMode,
+        prof?.highLatitudeRule || 'angle_based'
+      );
+      const maghrib = prayers.find((p) => p.key === 'maghrib');
+      if (!maghrib) return;
+
+      const offsetMs = Math.max(-30, Math.min(30, cfg.offsetMinutes || 0)) * 60000;
+      const triggerTime = new Date(maghrib.timestamp.getTime() + offsetMs);
+      results.push({
+        section: 'sunset_alert',
+        prayerKey: 'maghrib',
+        prayerName: 'الغروب',
+        title: 'تذكير الغروب • وسبح بحمد ربك',
+        body: `«وَسَبِّحْ بِحَمْدِ رَبِّكَ قَبْلَ طُلُوعِ الشَّمْسِ وَقَبْلَ غُرُوبِهَا» • توقيت الغروب في ${this.currentCity!.name}`,
+        triggerTime,
+        audioTrackId: cfg.audioFile || 'sunrise_sunset_tasbih',
+        autoPlay: !cfg.notificationOnly,
+        volumePercent: cfg.volumePercent ?? 85,
+        notificationOnly: Boolean(cfg.notificationOnly),
+      });
+    });
+
+    return results;
+  }
+
+  private computeFridayKahfSlots(referenceDate: Date): ScheduledSlot[] {
+    const results: ScheduledSlot[] = [];
+    const cfg = this.settings.fridayKahf || DEFAULT_REMINDERS_SETTINGS.fridayKahf!;
+    if (!cfg.enabled) return results;
+
+    const [rawH, rawM] = String(cfg.time || '10:00').split(':').map(Number);
+    const hours = Number.isFinite(rawH) ? Math.max(0, Math.min(23, rawH)) : 10;
+    const minutes = Number.isFinite(rawM) ? Math.max(0, Math.min(59, rawM)) : 0;
+
+    [0, 1, 2, 3, 4, 5, 6].forEach((dayOffset) => {
+      const baseDate = new Date(referenceDate);
+      baseDate.setDate(baseDate.getDate() + dayOffset);
+      if (baseDate.getDay() !== 5) return;
+
+      const triggerTime = new Date(baseDate);
+      triggerTime.setHours(hours, minutes, 0, 0);
+      if (triggerTime.getTime() >= referenceDate.getTime() - 60000) {
+        results.push({
+          section: 'friday_kahf',
+          title: 'سورة الكهف – الآيات ١ إلى ٣',
+          body: 'نور ما بين الجمعتين • تذكير يوم الجمعة المبارك لقراءة والاستماع إلى سورة الكهف',
+          triggerTime,
+          audioTrackId: cfg.audioFile || 'kahf_1_3_friday',
+          autoPlay: !cfg.notificationOnly,
+          volumePercent: cfg.volumePercent ?? 90,
+          notificationOnly: Boolean(cfg.notificationOnly),
+          repeatIntervalMs: 0,
+        });
+      }
     });
 
     return results;
@@ -1151,6 +1263,8 @@ class ReminderScheduler {
           slot.section === 'morningAzkar' ||
           slot.section === 'eveningAzkar' ||
           slot.section === 'sunrise_alert' ||
+          slot.section === 'sunset_alert' ||
+          slot.section === 'friday_kahf' ||
           slot.section === 'duha_prayer' ||
           slot.section === 'qiyamFirstThird' ||
           slot.section === 'qiyamMidnight' ||
@@ -1325,10 +1439,32 @@ class ReminderScheduler {
         const sCfg = this.settings.sunriseAlert;
         if (!otherEnabled || sCfg?.notificationOnly) return;
         soundService.playSunriseAlert(
-          audioTrackId || sCfg?.audioFile || 'salawat_1',
+          audioTrackId || sCfg?.audioFile || 'sunrise_sunset_tasbih',
           undefined,
           undefined,
           volumeOverride ?? sCfg?.volumePercent ?? otherVol
+        );
+        break;
+      }
+      case 'sunset_alert': {
+        const snCfg = this.settings.sunsetAlert;
+        if (!otherEnabled || snCfg?.notificationOnly) return;
+        soundService.playSunsetAlert(
+          audioTrackId || snCfg?.audioFile || 'sunrise_sunset_tasbih',
+          undefined,
+          undefined,
+          volumeOverride ?? snCfg?.volumePercent ?? otherVol
+        );
+        break;
+      }
+      case 'friday_kahf': {
+        const kCfg = this.settings.fridayKahf;
+        if (!azkarEnabled || kCfg?.notificationOnly) return;
+        soundService.playFridayKahf(
+          audioTrackId || kCfg?.audioFile || 'kahf_1_3_friday',
+          undefined,
+          undefined,
+          volumeOverride ?? kCfg?.volumePercent ?? azkarVol
         );
         break;
       }
@@ -1612,7 +1748,7 @@ class ReminderScheduler {
 
               // Iqama Slot (independent of Azan soundEnabled toggle unless alertMode is silent/vibrate_only)
               const resolvedIqamaVoice =
-                pCfg?.iqamaVoice || resolvedProf?.iqamaVoice || 'iqama_1';
+                pCfg?.iqamaVoice || resolvedProf?.iqamaVoice || DEFAULT_IQAMA_VOICE_ID;
               const iqamaAllowed =
                 resolvedProf?.iqamaEnabled !== false &&
                 resolvedProf?.iqamaSoundEnabled !== false &&
@@ -1732,7 +1868,8 @@ class ReminderScheduler {
             pre_prayer_volume_percent: resolvedProf?.appSounds?.prePrayer?.volumePercent ?? 90,
             azkar_sound_enabled: resolvedProf?.appSounds?.azkar?.enabled !== false,
             iqama_enabled: resolvedProf?.iqamaEnabled !== false && resolvedProf?.iqamaSoundEnabled !== false,
-            iqama_voice: resolvedProf?.iqamaVoice || 'iqama_1',
+            iqama_voice: resolvedProf?.iqamaVoice || DEFAULT_IQAMA_VOICE_ID,
+            iqama_voice_manually_selected: Boolean(resolvedProf?.iqamaVoiceManuallySelected),
             other_alerts_volume_percent: resolvedProf?.appSounds?.otherAlerts?.volumePercent ?? 85,
             offset_fajr: adj.fajr ?? 0,
             offset_sunrise: adj.sunrise ?? 0,
@@ -1764,9 +1901,20 @@ class ReminderScheduler {
             evening_azkar_volume_percent: this.settings.eveningAzkar.volumePercent ?? azkarVol,
             evening_azkar_notification_only: Boolean(this.settings.eveningAzkar.notificationOnly),
             sunrise_alert_enabled: this.settings.sunriseAlert?.enabled !== false,
-            sunrise_alert_audio: this.settings.sunriseAlert?.audioFile || 'salawat_1',
+            sunrise_alert_offset_minutes: this.settings.sunriseAlert?.offsetMinutes ?? 0,
+            sunrise_alert_audio: this.settings.sunriseAlert?.audioFile || 'sunrise_sunset_tasbih',
             sunrise_alert_volume_percent: this.settings.sunriseAlert?.volumePercent ?? 85,
             sunrise_alert_notification_only: Boolean(this.settings.sunriseAlert?.notificationOnly),
+            sunset_alert_enabled: this.settings.sunsetAlert?.enabled !== false,
+            sunset_alert_offset_minutes: this.settings.sunsetAlert?.offsetMinutes ?? 0,
+            sunset_alert_audio: this.settings.sunsetAlert?.audioFile || 'sunrise_sunset_tasbih',
+            sunset_alert_volume_percent: this.settings.sunsetAlert?.volumePercent ?? 85,
+            sunset_alert_notification_only: Boolean(this.settings.sunsetAlert?.notificationOnly),
+            friday_kahf_enabled: this.settings.fridayKahf?.enabled !== false,
+            friday_kahf_time: this.settings.fridayKahf?.time || '10:00',
+            friday_kahf_audio: this.settings.fridayKahf?.audioFile || 'kahf_1_3_friday',
+            friday_kahf_volume_percent: this.settings.fridayKahf?.volumePercent ?? 90,
+            friday_kahf_notification_only: Boolean(this.settings.fridayKahf?.notificationOnly),
             duha_alert_enabled: this.settings.duhaAlert?.enabled !== false,
             duha_minutes_after_sunrise: this.settings.duhaAlert?.minutesAfterSunrise ?? 20,
             duha_alert_audio: this.settings.duhaAlert?.audioFile || 'duha_surah',

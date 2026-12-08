@@ -148,6 +148,7 @@ export interface UserProfile {
   iqamaSoundEnabled?: boolean;
   iqamaIntervals?: Partial<Record<PrayerKey, number>>;
   iqamaVoice?: string;
+  iqamaVoiceManuallySelected?: boolean;
   quranFontSize?: 'normal' | 'large' | 'xlarge' | string;
   quranNightMode?: boolean;
   khatmaGoalDays?: number;

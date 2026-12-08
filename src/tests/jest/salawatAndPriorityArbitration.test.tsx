@@ -129,6 +129,17 @@ describe('Continuous 24h Salawat, Strict 3-Tier Audio Priority Arbitration & Aud
     expect(audioPriorityCoordinator.getActive()?.category).toBe('salawat');
     // And Salawat setting remains enabled 24 hours
     expect(reminderScheduler.getSettings().salawat.enabled).toBe(true);
+
+    // 7. Sunset Tasbih (p=3) preempts Friday Kahf (p=2) & Salawat (p=1), and Iqama (p=4) preempts Sunset
+    soundService.stopAudio(false);
+    audioPriorityCoordinator.resetAll();
+    expect(soundService.playFridayKahf('kahf_1_3_friday', undefined, undefined, 90)).toBe(true);
+    expect(audioPriorityCoordinator.getActive()?.category).toBe('friday_kahf');
+    expect(soundService.playSunsetAlert('sunrise_sunset_tasbih', undefined, undefined, 85)).toBe(true);
+    expect(audioPriorityCoordinator.getActive()?.category).toBe('sunset');
+    expect(soundService.playIqama('iqama_auto_default', undefined, undefined, 85)).toBe(true);
+    expect(audioPriorityCoordinator.getActive()?.category).toBe('iqama');
+    expect(createdAudioInstances[createdAudioInstances.length - 1].src).toContain('iqama_auto_default');
   });
 
   test('records all 13 structured AudioLogTracer events and exposes filter/copy/clear only in unlocked dev UI', async () => {

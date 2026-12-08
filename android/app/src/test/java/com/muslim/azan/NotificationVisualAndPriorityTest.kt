@@ -20,6 +20,8 @@ class NotificationVisualAndPriorityTest {
         val qiyamImg = NotificationVisualResolver.selectImageKey("qiyamLastThird", "", 0)
         val duhaImg = NotificationVisualResolver.selectImageKey("duha_prayer", "", 0)
         val sunriseImg = NotificationVisualResolver.selectImageKey("sunrise_alert", "", 0)
+        val sunsetImg = NotificationVisualResolver.selectImageKey("sunset_alert", "", 0)
+        val kahfImg = NotificationVisualResolver.selectImageKey("friday_kahf", "", 0)
 
         assertEquals("notif_morning_azkar", sabahImg)
         assertEquals("notif_evening_azkar", massaImg)
@@ -27,13 +29,16 @@ class NotificationVisualAndPriorityTest {
         assertEquals("notif_qiyam_night", qiyamImg)
         assertEquals("notif_duha_sunrise", duhaImg)
         assertEquals("notif_duha_sunrise", sunriseImg)
+        assertEquals("notif_evening_azkar", sunsetImg)
+        assertEquals("img_quran_mushaf", kahfImg)
 
         // All resolved drawables must map to valid non-zero R.drawable constants
         val allSections = listOf(
             "prayer_azan", "iqama", "morningAzkar", "eveningAzkar",
             "salawat", "qiyamFirstThird", "qiyamMidnight", "qiyamLastThird",
-            "qiyamCustom", "duha_prayer", "sunrise_alert", "musaharati",
-            "iftar", "prePrayerAlert", "custom_reminder", "did_you_pray"
+            "qiyamCustom", "duha_prayer", "sunrise_alert", "sunset_alert",
+            "friday_kahf", "musaharati", "iftar", "prePrayerAlert",
+            "custom_reminder", "did_you_pray"
         )
         allSections.forEach { sec ->
             val resId = NotificationVisualResolver.selectDrawableResId(sec, "fajr", 2)
@@ -45,12 +50,15 @@ class NotificationVisualAndPriorityTest {
     fun strictThreeTierPriority_andPriorityQueueOrdering_enforceAdhanGtAzkarGtSalawat() {
         val azanP = AzkarAudioService.getSectionPriority("prayer_azan")
         val iqamaP = AzkarAudioService.getSectionPriority("iqama")
+        val sunsetP = AzkarAudioService.getSectionPriority("sunset_alert")
         val azkarP = AzkarAudioService.getSectionPriority("morningAzkar")
+        val kahfP = AzkarAudioService.getSectionPriority("friday_kahf")
         val qiyamP = AzkarAudioService.getSectionPriority("qiyamLastThird")
         val salawatP = AzkarAudioService.getSectionPriority("salawat")
 
         assertTrue("Priority 1 (Adhan/Iqama) > Priority 2 (Azkar/Qiyam)", azanP > azkarP && iqamaP > azkarP)
-        assertTrue("Priority 2 (Azkar/Qiyam) > Priority 3 (Salawat)", azkarP > salawatP && qiyamP > salawatP)
+        assertTrue("Sunrise/Sunset (p=3) > Azkar/Kahf (p=2)", sunsetP > azkarP && sunsetP > kahfP)
+        assertTrue("Priority 2 (Azkar/Kahf/Qiyam) > Priority 3 (Salawat)", azkarP > salawatP && kahfP > salawatP && qiyamP > salawatP)
 
         val queue = FifoAudioQueue<String>(maxCapacity = 5)
         queue.enqueuePrioritized("salawat_1", "salawat", salawatP)

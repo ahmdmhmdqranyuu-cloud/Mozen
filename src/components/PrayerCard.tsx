@@ -11,7 +11,7 @@ import {
   detectDaylightSavingStatus,
 } from '../utils/prayerTimes';
 import { hasUserConfirmedLocation } from '../data/worldCitiesData';
-import { soundService } from '../utils/audioPlayer';
+import { DEFAULT_IQAMA_VOICE_ID, soundService } from '../utils/audioPlayer';
 import { isObligatoryPrayer } from '../utils/prayerSettings';
 import { AppLanguage, getTranslation } from '../utils/i18n';
 import {
@@ -108,7 +108,7 @@ export const PrayerCard: React.FC<PrayerCardProps> = React.memo(({
   dstMode,
   highLatitudeRule = 'angle_based',
   azanVoice = 'abdulbasit',
-  iqamaVoice = 'iqama_1',
+  iqamaVoice = DEFAULT_IQAMA_VOICE_ID,
   calculationMethod = 'egypt',
   asrJuristicMethod = 'standard',
   manualAdjustments = {},

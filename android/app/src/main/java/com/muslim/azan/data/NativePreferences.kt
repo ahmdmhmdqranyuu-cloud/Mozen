@@ -52,6 +52,20 @@ class NativePreferences(context: Context) {
             editor.putBoolean("salawat_auto_after_fajr_iqama", false)
             editor.putInt("reminders_defaults_version", 3).apply()
         }
+        val verAfterV3 = prefs.getInt("reminders_defaults_version", 1)
+        if (verAfterV3 < 4) {
+            val editor = prefs.edit()
+            val manuallySelected = prefs.getBoolean("iqama_voice_manually_selected", false)
+            val prevIqama = prefs.getString("iqama_voice", null)
+            if (!manuallySelected && (prevIqama.isNullOrBlank() || prevIqama == "iqama_1")) {
+                editor.putString("iqama_voice", "iqama_auto_default")
+            }
+            val prevSunriseAudio = prefs.getString("sunrise_alert_audio", null)
+            if (prevSunriseAudio.isNullOrBlank() || prevSunriseAudio == "salawat_1") {
+                editor.putString("sunrise_alert_audio", "sunrise_sunset_tasbih")
+            }
+            editor.putInt("reminders_defaults_version", 4).apply()
+        }
     }
 
     private fun isEgyptLocation(timezoneId: String?, name: String?): Boolean {
@@ -223,7 +237,24 @@ class NativePreferences(context: Context) {
             if (o.has("pre_prayer_volume_percent")) editor.putInt("pre_prayer_volume_percent", o.optInt("pre_prayer_volume_percent", 90).coerceIn(0, 100))
             if (o.has("azkar_sound_enabled")) editor.putBoolean("azkar_sound_enabled", o.optBoolean("azkar_sound_enabled", true))
             if (o.has("iqama_enabled")) editor.putBoolean("iqama_enabled", o.optBoolean("iqama_enabled", true))
-            if (o.has("iqama_voice")) editor.putString("iqama_voice", o.optString("iqama_voice", "iqama_1"))
+            val iqamaManualInPayload = if (o.has("iqama_voice_manually_selected")) {
+                o.optBoolean("iqama_voice_manually_selected", false).also {
+                    editor.putBoolean("iqama_voice_manually_selected", it)
+                }
+            } else {
+                prefs.getBoolean("iqama_voice_manually_selected", false)
+            }
+            if (o.has("iqama_voice")) {
+                val rawIqama = o.optString("iqama_voice", "iqama_auto_default").trim()
+                val normalizedIqama = if (!iqamaManualInPayload && (rawIqama.isEmpty() || rawIqama == "iqama_1")) {
+                    "iqama_auto_default"
+                } else if (rawIqama.isEmpty()) {
+                    "iqama_auto_default"
+                } else {
+                    rawIqama
+                }
+                editor.putString("iqama_voice", normalizedIqama)
+            }
             if (o.has("other_alerts_volume_percent")) editor.putInt("other_alerts_volume_percent", o.optInt("other_alerts_volume_percent", 85).coerceIn(0, 100))
             ALL_PRAYER_KEYS.forEach { key ->
                 val offsetKey = "offset_$key"
@@ -254,10 +285,20 @@ class NativePreferences(context: Context) {
             if (o.has("evening_azkar_volume_percent")) editor.putInt("evening_azkar_volume_percent", o.optInt("evening_azkar_volume_percent", 100).coerceIn(0, 100))
             if (o.has("evening_azkar_notification_only")) editor.putBoolean("evening_azkar_notification_only", o.optBoolean("evening_azkar_notification_only", false))
             if (o.has("sunrise_alert_enabled")) editor.putBoolean("sunrise_alert_enabled", o.optBoolean("sunrise_alert_enabled", true))
-            if (o.has("sunrise_alert_audio")) editor.putString("sunrise_alert_audio", o.optString("sunrise_alert_audio", "salawat_1"))
+            if (o.has("sunrise_alert_audio")) editor.putString("sunrise_alert_audio", o.optString("sunrise_alert_audio", "sunrise_sunset_tasbih"))
             if (o.has("sunrise_alert_volume_percent")) editor.putInt("sunrise_alert_volume_percent", o.optInt("sunrise_alert_volume_percent", 85).coerceIn(0, 100))
             if (o.has("sunrise_alert_notification_only")) editor.putBoolean("sunrise_alert_notification_only", o.optBoolean("sunrise_alert_notification_only", false))
             if (o.has("sunrise_alert_offset_minutes")) editor.putInt("sunrise_alert_offset_minutes", o.optInt("sunrise_alert_offset_minutes", 0).coerceIn(-30, 30))
+            if (o.has("sunset_alert_enabled")) editor.putBoolean("sunset_alert_enabled", o.optBoolean("sunset_alert_enabled", true))
+            if (o.has("sunset_alert_audio")) editor.putString("sunset_alert_audio", o.optString("sunset_alert_audio", "sunrise_sunset_tasbih"))
+            if (o.has("sunset_alert_volume_percent")) editor.putInt("sunset_alert_volume_percent", o.optInt("sunset_alert_volume_percent", 85).coerceIn(0, 100))
+            if (o.has("sunset_alert_notification_only")) editor.putBoolean("sunset_alert_notification_only", o.optBoolean("sunset_alert_notification_only", false))
+            if (o.has("sunset_alert_offset_minutes")) editor.putInt("sunset_alert_offset_minutes", o.optInt("sunset_alert_offset_minutes", 0).coerceIn(-30, 30))
+            if (o.has("friday_kahf_enabled")) editor.putBoolean("friday_kahf_enabled", o.optBoolean("friday_kahf_enabled", true))
+            if (o.has("friday_kahf_time")) editor.putString("friday_kahf_time", o.optString("friday_kahf_time", "10:00"))
+            if (o.has("friday_kahf_audio")) editor.putString("friday_kahf_audio", o.optString("friday_kahf_audio", "kahf_1_3_friday"))
+            if (o.has("friday_kahf_volume_percent")) editor.putInt("friday_kahf_volume_percent", o.optInt("friday_kahf_volume_percent", 90).coerceIn(0, 100))
+            if (o.has("friday_kahf_notification_only")) editor.putBoolean("friday_kahf_notification_only", o.optBoolean("friday_kahf_notification_only", false))
             if (o.has("duha_alert_enabled")) editor.putBoolean("duha_alert_enabled", o.optBoolean("duha_alert_enabled", true))
             if (o.has("duha_minutes_after_sunrise")) editor.putInt("duha_minutes_after_sunrise", o.optInt("duha_minutes_after_sunrise", 20).coerceIn(15, 180))
             if (o.has("duha_alert_audio")) editor.putString("duha_alert_audio", o.optString("duha_alert_audio", "duha_surah"))
@@ -311,7 +352,7 @@ class NativePreferences(context: Context) {
                                 alertMode = cfg.optString("alertMode", "full_azan"),
                                 iqamaEnabled = cfg.optBoolean("iqamaEnabled", key !in listOf("sunrise", "duha")),
                                 iqamaMinutes = cfg.optInt("iqamaMinutes", if (key == "maghrib") 7 else 15).coerceIn(0, 60),
-                                iqamaVoice = cfg.optString("iqamaVoice", "iqama_1"),
+                                iqamaVoice = cfg.optString("iqamaVoice", "iqama_auto_default"),
                                 duaAfterPrayerEnabled = cfg.optBoolean("duaAfterPrayerEnabled", true),
                                 duaAfterVoice = cfg.optString("duaAfterVoice", "dua_after_azan"),
                                 didYouPrayEnabled = cfg.optBoolean("didYouPrayEnabled", true)
@@ -420,8 +461,19 @@ class NativePreferences(context: Context) {
         get() = prefs.getBoolean("iqama_enabled", true)
         set(value) = prefs.edit().putBoolean("iqama_enabled", value).apply()
 
+    var iqamaVoiceManuallySelected: Boolean
+        get() = prefs.getBoolean("iqama_voice_manually_selected", false)
+        set(value) = prefs.edit().putBoolean("iqama_voice_manually_selected", value).apply()
+
     var iqamaVoice: String
-        get() = prefs.getString("iqama_voice", "iqama_1") ?: "iqama_1"
+        get() {
+            val raw = prefs.getString("iqama_voice", "iqama_auto_default") ?: "iqama_auto_default"
+            return if (!iqamaVoiceManuallySelected && (raw.isBlank() || raw == "iqama_1")) {
+                "iqama_auto_default"
+            } else {
+                raw
+            }
+        }
         set(value) {
             prefs.edit().putString("iqama_voice", value).apply()
             listOf("fajr", "dhuhr", "asr", "maghrib", "isha").forEach { key ->
@@ -429,6 +481,46 @@ class NativePreferences(context: Context) {
                 savePrayerConfig(cur.copy(iqamaVoice = if (iqamaEnabled) value else "none"))
             }
         }
+
+    var sunsetAlertEnabled: Boolean
+        get() = prefs.getBoolean("sunset_alert_enabled", true)
+        set(value) = prefs.edit().putBoolean("sunset_alert_enabled", value).apply()
+
+    var sunsetAlertOffsetMinutes: Int
+        get() = prefs.getInt("sunset_alert_offset_minutes", 0).coerceIn(-30, 30)
+        set(value) = prefs.edit().putInt("sunset_alert_offset_minutes", value.coerceIn(-30, 30)).apply()
+
+    var sunsetAlertAudio: String
+        get() = prefs.getString("sunset_alert_audio", "sunrise_sunset_tasbih") ?: "sunrise_sunset_tasbih"
+        set(value) = prefs.edit().putString("sunset_alert_audio", value).apply()
+
+    var sunsetAlertVolumePercent: Int
+        get() = prefs.getInt("sunset_alert_volume_percent", 85).coerceIn(0, 100)
+        set(value) = prefs.edit().putInt("sunset_alert_volume_percent", value.coerceIn(0, 100)).apply()
+
+    var sunsetAlertNotificationOnly: Boolean
+        get() = prefs.getBoolean("sunset_alert_notification_only", false)
+        set(value) = prefs.edit().putBoolean("sunset_alert_notification_only", value).apply()
+
+    var fridayKahfEnabled: Boolean
+        get() = prefs.getBoolean("friday_kahf_enabled", true)
+        set(value) = prefs.edit().putBoolean("friday_kahf_enabled", value).apply()
+
+    var fridayKahfTime: String
+        get() = prefs.getString("friday_kahf_time", "10:00") ?: "10:00"
+        set(value) = prefs.edit().putString("friday_kahf_time", value).apply()
+
+    var fridayKahfAudio: String
+        get() = prefs.getString("friday_kahf_audio", "kahf_1_3_friday") ?: "kahf_1_3_friday"
+        set(value) = prefs.edit().putString("friday_kahf_audio", value).apply()
+
+    var fridayKahfVolumePercent: Int
+        get() = prefs.getInt("friday_kahf_volume_percent", 90).coerceIn(0, 100)
+        set(value) = prefs.edit().putInt("friday_kahf_volume_percent", value.coerceIn(0, 100)).apply()
+
+    var fridayKahfNotificationOnly: Boolean
+        get() = prefs.getBoolean("friday_kahf_notification_only", false)
+        set(value) = prefs.edit().putBoolean("friday_kahf_notification_only", value).apply()
 
     var otherAlertsVolumePercent: Int
         get() = prefs.getInt("other_alerts_volume_percent", 85).coerceIn(0, 100)
@@ -669,7 +761,7 @@ class NativePreferences(context: Context) {
                 alertMode = if (isObligatory || isDuha) "full_azan" else "short_tone",
                 iqamaEnabled = if (isObligatory) iqamaEnabled else false,
                 iqamaMinutes = fallbackIqamaMins,
-                iqamaVoice = if (isObligatory) "iqama_1" else "none",
+                iqamaVoice = if (isObligatory) "iqama_auto_default" else "none",
                 duaAfterPrayerEnabled = isObligatory,
                 duaAfterVoice = "dua_after_azan",
                 didYouPrayEnabled = true
@@ -677,7 +769,12 @@ class NativePreferences(context: Context) {
         }
         return try {
             val o = JSONObject(raw)
-            val parsedIqamaVoice = o.optString("iqamaVoice", if (isObligatory) "iqama_1" else "none")
+            val rawParsedIqamaVoice = o.optString("iqamaVoice", if (isObligatory) "iqama_auto_default" else "none")
+            val parsedIqamaVoice = if (!iqamaVoiceManuallySelected && isObligatory && (rawParsedIqamaVoice.isBlank() || rawParsedIqamaVoice == "iqama_1")) {
+                "iqama_auto_default"
+            } else {
+                rawParsedIqamaVoice
+            }
             val parsedIqamaEnabled = if (o.has("iqamaEnabled")) {
                 o.optBoolean("iqamaEnabled", isObligatory)
             } else {
@@ -702,7 +799,7 @@ class NativePreferences(context: Context) {
                 alertMode = o.optString("alertMode", if (isObligatory) "full_azan" else "short_tone"),
                 iqamaEnabled = parsedIqamaEnabled,
                 iqamaMinutes = parsedIqamaMins,
-                iqamaVoice = if (parsedIqamaVoice == "none" && isObligatory) "iqama_1" else parsedIqamaVoice,
+                iqamaVoice = if (parsedIqamaVoice == "none" && isObligatory) "iqama_auto_default" else parsedIqamaVoice,
                 duaAfterPrayerEnabled = o.optBoolean("duaAfterPrayerEnabled", isObligatory),
                 duaAfterVoice = o.optString("duaAfterVoice", "dua_after_azan"),
                 didYouPrayEnabled = o.optBoolean("didYouPrayEnabled", true)

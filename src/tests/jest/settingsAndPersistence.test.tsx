@@ -246,4 +246,136 @@ describe('Adhan, Qiyam Al-Layl, Audio Persistence & React-Native Synchronization
       expect(activeCount).toBeLessThanOrEqual(secondRes.scheduledSlots);
     });
   });
+
+  test('defaults Automatic Iqama to iqama_auto_default while preserving manual custom voices across restarts', () => {
+    const freshUser = createSampleUser(cairo);
+    delete (freshUser as Partial<UserProfile>).iqamaVoice;
+    delete (freshUser as Partial<UserProfile>).iqamaVoiceManuallySelected;
+    const fajrFresh = getPrayerConfig(freshUser, 'fajr');
+    expect(fajrFresh.iqamaVoice).toBe('iqama_auto_default');
+
+    const manualUser: UserProfile = {
+      ...createSampleUser(cairo),
+      iqamaVoice: 'iqama_2',
+      iqamaVoiceManuallySelected: true,
+    };
+    const dhuhrManual = getPrayerConfig(manualUser, 'dhuhr');
+    expect(dhuhrManual.iqamaVoice).toBe('iqama_2');
+  });
+
+  test('schedules Friday Surah Al-Kahf ONLY on Fridays with default 10:00 and syncs Sunrise/Sunset Tasbih verse to Android', () => {
+    const syncedConfigs: Array<Record<string, unknown>> = [];
+    (window as unknown as { AndroidBridge?: unknown }).AndroidBridge = {
+      isNativeAndroid: () => true,
+      scheduleAlarm: jest.fn(),
+      syncNativePrayerConfig: (json: string) => {
+        syncedConfigs.push(JSON.parse(json));
+      },
+    };
+
+    jest.isolateModules(() => {
+      const { reminderScheduler } = require('../../utils/reminderScheduler');
+      reminderScheduler.setUserProfile(createSampleUser(cairo));
+      reminderScheduler.setCity(cairo);
+      reminderScheduler.updateSettings((prev: ComprehensiveRemindersSettings) => ({
+        ...prev,
+        sunriseAlert: {
+          enabled: true,
+          audioFile: 'sunrise_sunset_tasbih',
+          volumePercent: 85,
+          notificationOnly: false,
+          offsetMinutes: 0,
+        },
+        sunsetAlert: {
+          enabled: true,
+          audioFile: 'sunrise_sunset_tasbih',
+          volumePercent: 88,
+          notificationOnly: false,
+          offsetMinutes: -10,
+        },
+        fridayKahf: {
+          enabled: true,
+          time: '10:00',
+          audioFile: 'kahf_1_3_friday',
+          volumePercent: 90,
+          notificationOnly: false,
+        },
+      }));
+
+      // Thursday 2026-05-14 -> 48h window includes Friday 2026-05-15 at 10:00 ONLY once
+      const slots = reminderScheduler.calculateUpcomingSlots(new Date(2026, 4, 14, 15, 0, 0));
+      const kahfSlots = slots.filter(
+        (s: { section: string; triggerTime: Date }) => s.section === 'friday_kahf'
+      );
+      expect(kahfSlots.length).toBe(1);
+      expect(kahfSlots[0].triggerTime.getDay()).toBe(5);
+      expect(kahfSlots[0].triggerTime.getHours()).toBe(10);
+      expect(kahfSlots[0].audioTrackId).toBe('kahf_1_3_friday');
+
+      const sunsetSlot = slots.find((s: { section: string }) => s.section === 'sunset_alert');
+      const sunriseSlot = slots.find((s: { section: string }) => s.section === 'sunrise_alert');
+      expect(sunriseSlot?.audioTrackId).toBe('sunrise_sunset_tasbih');
+      expect(sunsetSlot?.audioTrackId).toBe('sunrise_sunset_tasbih');
+      expect(sunsetSlot?.body).toContain('وَسَبِّحْ بِحَمْدِ رَبِّكَ');
+    });
+
+    const latestSync = syncedConfigs[syncedConfigs.length - 1];
+    expect(latestSync.sunrise_alert_audio).toBe('sunrise_sunset_tasbih');
+    expect(latestSync.sunset_alert_audio).toBe('sunrise_sunset_tasbih');
+    expect(latestSync.sunset_alert_offset_minutes).toBe(-10);
+    expect(latestSync.friday_kahf_enabled).toBe(true);
+    expect(latestSync.friday_kahf_time).toBe('10:00');
+    expect(latestSync.friday_kahf_audio).toBe('kahf_1_3_friday');
+
+    delete (window as unknown as { AndroidBridge?: unknown }).AndroidBridge;
+  });
+
+  test('SettingsModal holds Friday Kahf and Sunset changes in draft until Save and discards cleanly on Discard', () => {
+    const profile = createSampleUser(cairo);
+    localStorage.setItem('azan_user_profile', JSON.stringify(profile));
+    const initialReminders = {
+      ...DEFAULT_REMINDERS_SETTINGS,
+      fridayKahf: {
+        enabled: true,
+        time: '10:00',
+        audioFile: 'kahf_1_3_friday',
+        volumePercent: 90,
+        notificationOnly: false,
+      },
+    };
+    localStorage.setItem('moazen_reminders_settings', JSON.stringify(initialReminders));
+
+    const onClose = jest.fn();
+    render(
+      <SettingsModal
+        isOpen={true}
+        onClose={onClose}
+        user={profile}
+        onUpdateCity={jest.fn()}
+        onUpdateCalculationMethod={jest.fn()}
+        onUpdateAzanVoice={jest.fn()}
+        onUpdateUser={jest.fn()}
+      />
+    );
+
+    // Navigate to Azkar & Reminders group and expand Friday Kahf section
+    fireEvent.click(screen.getByText(/التحكم في الأذكار|Azkar & Reminders/i));
+    fireEvent.click(screen.getByText(/سورة الكهف – الآيات ١ إلى ٣ \(تنبيه أسبوعي كل جمعة\)/i));
+
+    // Shift Friday Kahf reminder time via TimeSliderPicker (+ 15 min => 10:15)
+    fireEvent.click(screen.getByText('+ 15 د'));
+    expect(screen.getByText('10:15')).toBeTruthy();
+
+    // Before clicking Save, localStorage must still hold '10:00'
+    const beforeSave = JSON.parse(localStorage.getItem('moazen_reminders_settings')!);
+    expect(beforeSave.fridayKahf.time).toBe('10:00');
+
+    // Attempt to close triggers Unsaved Changes dialog; choose Discard
+    fireEvent.click(screen.getByTitle(/إغلاق|Close/i));
+    fireEvent.click(screen.getByText('Discard'));
+
+    const afterDiscard = JSON.parse(localStorage.getItem('moazen_reminders_settings')!);
+    expect(afterDiscard.fridayKahf.time).toBe('10:00');
+    expect(onClose).toHaveBeenCalled();
+  });
 });

@@ -67,9 +67,20 @@ jobs:
           TESTS_OK=true
           FAILED_SUITES=""
 
+          echo "=== Running Jest Unit & RTL Tests ==="
+          npm test
+          JEST_RC=$?
+          if [ "$JEST_RC" -ne 0 ]; then
+            echo "::error::Jest test suite failed (exit code $JEST_RC)"
+            TESTS_OK=false
+            FAILED_SUITES="${FAILED_SUITES} jest"
+          fi
+
           for suite in \
             src/tests/azanSchedulingAndAudioIntegration.test.ts \
+            src/tests/azanOverhaul20Scenarios.test.ts \
             src/tests/advancedPrayerSettings.test.ts \
+            src/tests/comprehensiveFixesVerification.test.ts \
             src/tests/muslimPlusFeatureUpdates.test.ts; do
             echo "=== Running $suite ==="
             npx tsx "$suite"
@@ -85,7 +96,7 @@ jobs:
           {
             echo "### Web & Integration Test Results"
             if [ "$TESTS_OK" = "true" ]; then
-              echo "- All TS integration test suites passed."
+              echo "- All Jest and TS integration test suites passed."
             else
               echo "- Failed test suites:\`$FAILED_SUITES\`"
             fi

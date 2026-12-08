@@ -21,10 +21,12 @@ import {
   FullZikrItem,
   FullAzkarCategory,
 } from '../../data/azkarFullData';
-import { soundService } from '../../utils/audioPlayer';
+import { KAHF_FRIDAY_AUDIO_PATH, soundService } from '../../utils/audioPlayer';
 import { userStatsTracker } from '../../utils/userStatsTracker';
 import { shareIslamicText, shareOrDownloadAsImageCard } from '../../utils/shareContent';
 import { SectionAudioConfig } from '../../types';
+import { reminderScheduler } from '../../utils/reminderScheduler';
+import { DEFAULT_REMINDERS_SETTINGS, FridayKahfSettings } from '../../types/reminders';
 
 const AZKAR_PROGRESS_KEY = 'moazen_azkar_progress_v3';
 
@@ -87,6 +89,19 @@ export const AzkarModal: React.FC<AzkarModalProps> = ({
   const [tasbihCount, setTasbihCount] = useState(0);
   const [tasbihGoal, setTasbihGoal] = useState(33);
   const [beadRotation, setBeadRotation] = useState(0);
+  const [fridayKahf, setFridayKahf] = useState<FridayKahfSettings>(() => ({
+    ...DEFAULT_REMINDERS_SETTINGS.fridayKahf!,
+    ...(reminderScheduler.getSettings().fridayKahf || {}),
+  }));
+
+  useEffect(() => {
+    const unsub = reminderScheduler.subscribe((next) => {
+      if (next.fridayKahf) {
+        setFridayKahf({ ...DEFAULT_REMINDERS_SETTINGS.fridayKahf!, ...next.fridayKahf });
+      }
+    });
+    return () => unsub();
+  }, []);
 
   useEffect(() => {
     try {
@@ -124,15 +139,33 @@ export const AzkarModal: React.FC<AzkarModalProps> = ({
 
   const currentDhikrOption = TASBIH_DHIKR_OPTIONS[selectedTasbihIdx] || TASBIH_DHIKR_OPTIONS[0];
 
-  const toggleAudioTrack = (trackPath: string) => {
+  const toggleAudioTrack = (trackPath: string, category: string = 'azkar', volumeOverride?: number) => {
     if (playingTrack === trackPath) {
       soundService.stopAudio();
       setPlayingTrack(null);
     } else {
-      if (azkarSoundConfig && azkarSoundConfig.enabled === false) return;
-      const vol = azkarSoundConfig?.volumePercent ?? 100;
+      if (category === 'azkar' && azkarSoundConfig && azkarSoundConfig.enabled === false) return;
+      const vol = volumeOverride ?? azkarSoundConfig?.volumePercent ?? 100;
       setPlayingTrack(trackPath);
-      soundService.playTrack(trackPath, trackPath, 'azkar', () => setPlayingTrack(null), undefined, vol);
+      if (category === 'friday_kahf') {
+        soundService.playFridayKahf(
+          'kahf_1_3_friday',
+          () => setPlayingTrack(null),
+          () => setPlayingTrack(null),
+          vol
+        );
+      } else {
+        soundService.playTrack(trackPath, trackPath, category, () => setPlayingTrack(null), undefined, vol);
+      }
+    }
+  };
+
+  const updateFridayKahfSetting = (patch: Partial<FridayKahfSettings>) => {
+    const updated: FridayKahfSettings = { ...fridayKahf, ...patch };
+    setFridayKahf(updated);
+    reminderScheduler.updateSection('fridayKahf', patch);
+    if (patch.time !== undefined || patch.enabled !== undefined) {
+      reminderScheduler.cancelAndRescheduleAll('friday_kahf_changed');
     }
   };
 
@@ -431,6 +464,113 @@ export const AzkarModal: React.FC<AzkarModalProps> = ({
                 )}
               </button>
             </div>
+          </div>
+
+          {/* Dedicated Friday Quranic Reminder: Surah Al-Kahf Verses 1-3 */}
+          <div className="moazen-widget rounded-2xl p-3.5 border border-[#C5A059]/60 shadow-xs space-y-2.5 bg-gradient-to-b from-[#FFFDF7] to-[#FAF4E4]/65">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs sm:text-sm font-black text-[#104B40] font-cairo">
+                    سورة الكهف – الآيات ١ إلى ٣
+                  </span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#104B40]/10 text-[#104B40]">
+                    كل جمعة • دون إنترنت
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#4B5B58] mt-0.5">
+                  تذكير أسبوعي كل يوم جمعة بتلاوة أول ثلاث آيات من سورة الكهف
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="تفعيل تنبيه سورة الكهف – الآيات ١ إلى ٣ كل جمعة"
+                checked={fridayKahf.enabled !== false}
+                onChange={(e) => updateFridayKahfSetting({ enabled: e.target.checked })}
+                className="w-5 h-5 accent-[#104B40] rounded cursor-pointer shrink-0 mt-0.5"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#C5A059]/25">
+              <div className="flex items-center gap-2">
+                <label className="text-[11px] font-bold text-[#172A28]" htmlFor="azkar-kahf-time">
+                  موعد التذكير يوم الجمعة:
+                </label>
+                <input
+                  id="azkar-kahf-time"
+                  type="time"
+                  value={fridayKahf.time || '10:00'}
+                  disabled={!fridayKahf.enabled}
+                  onChange={(e) =>
+                    updateFridayKahfSetting({ time: e.target.value || '10:00' })
+                  }
+                  className="bg-white border border-[#C5A059]/60 rounded-lg px-2 py-1 text-xs font-bold text-[#104B40] disabled:opacity-50"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  toggleAudioTrack(
+                    KAHF_FRIDAY_AUDIO_PATH,
+                    'friday_kahf',
+                    fridayKahf.volumePercent ?? 90
+                  )
+                }
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all shrink-0 ${
+                  playingTrack === KAHF_FRIDAY_AUDIO_PATH
+                    ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                    : 'bg-[#104B40] hover:bg-[#0B3D35] text-white border-[#104B40]'
+                }`}
+              >
+                {playingTrack === KAHF_FRIDAY_AUDIO_PATH ? (
+                  <>
+                    <VolumeX className="w-3.5 h-3.5" />
+                    <span>إيقاف المعاينة</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5 text-[#E8CF8A]" />
+                    <span>معاينة التلاوة</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {fridayKahf.enabled && (
+              <div className="space-y-2 pt-1.5 border-t border-[#C5A059]/20">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[#374B47]">
+                    مستوى الصوت: {fridayKahf.volumePercent ?? 90}%
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    disabled={Boolean(fridayKahf.notificationOnly)}
+                    value={fridayKahf.volumePercent ?? 90}
+                    onChange={(e) =>
+                      updateFridayKahfSetting({ volumePercent: Number(e.target.value) })
+                    }
+                    className="w-40 accent-[#104B40] cursor-pointer disabled:opacity-45"
+                  />
+                </div>
+                <label className="flex items-center justify-between gap-2 cursor-pointer">
+                  <span className="text-[10.5px] font-bold text-[#4B5B58]">
+                    إشعار صامت فقط يوم الجمعة (بدون صوت)
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(fridayKahf.notificationOnly)}
+                    onChange={(e) =>
+                      updateFridayKahfSetting({ notificationOnly: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-[#104B40] cursor-pointer"
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
           {AZKAR_CATEGORIES.map((cat, idx) => {

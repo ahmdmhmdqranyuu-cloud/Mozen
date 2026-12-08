@@ -137,7 +137,11 @@ public class BootReceiver extends BroadcastReceiver {
             int prePrayerVolumePercent = Math.max(0, Math.min(100, prefs.getInt("pre_prayer_volume_percent", 90)));
             boolean azkarSoundEnabled = prefs.getBoolean("azkar_sound_enabled", true);
             boolean iqamaEnabled = prefs.getBoolean("iqama_enabled", true);
-            String iqamaVoice = prefs.getString("iqama_voice", "iqama_1");
+            boolean iqamaVoiceManuallySelected = prefs.getBoolean("iqama_voice_manually_selected", false);
+            String iqamaVoice = prefs.getString("iqama_voice", "iqama_auto_default");
+            if (!iqamaVoiceManuallySelected && (iqamaVoice == null || iqamaVoice.trim().isEmpty() || "iqama_1".equals(iqamaVoice))) {
+                iqamaVoice = "iqama_auto_default";
+            }
             int otherAlertsVolumePercent = Math.max(0, Math.min(100, prefs.getInt("other_alerts_volume_percent", 85)));
 
             int fajrOff = prefs.getInt("offset_fajr", 0);
@@ -171,10 +175,31 @@ public class BootReceiver extends BroadcastReceiver {
             boolean eveningAzkarNotificationOnly = prefs.getBoolean("evening_azkar_notification_only", false);
 
             boolean sunriseAlertEnabled = prefs.getBoolean("sunrise_alert_enabled", true);
-            String sunriseAlertAudio = prefs.getString("sunrise_alert_audio", "salawat_1");
+            String sunriseAlertAudio = prefs.getString("sunrise_alert_audio", "sunrise_sunset_tasbih");
+            if (sunriseAlertAudio == null || sunriseAlertAudio.trim().isEmpty()) {
+                sunriseAlertAudio = "sunrise_sunset_tasbih";
+            }
             int sunriseAlertVolumePercent = Math.max(0, Math.min(100, prefs.getInt("sunrise_alert_volume_percent", 85)));
             boolean sunriseAlertNotificationOnly = prefs.getBoolean("sunrise_alert_notification_only", false);
             int sunriseAlertOffsetMinutes = Math.max(-30, Math.min(30, prefs.getInt("sunrise_alert_offset_minutes", 0)));
+
+            boolean sunsetAlertEnabled = prefs.getBoolean("sunset_alert_enabled", true);
+            String sunsetAlertAudio = prefs.getString("sunset_alert_audio", "sunrise_sunset_tasbih");
+            if (sunsetAlertAudio == null || sunsetAlertAudio.trim().isEmpty()) {
+                sunsetAlertAudio = "sunrise_sunset_tasbih";
+            }
+            int sunsetAlertVolumePercent = Math.max(0, Math.min(100, prefs.getInt("sunset_alert_volume_percent", 85)));
+            boolean sunsetAlertNotificationOnly = prefs.getBoolean("sunset_alert_notification_only", false);
+            int sunsetAlertOffsetMinutes = Math.max(-30, Math.min(30, prefs.getInt("sunset_alert_offset_minutes", 0)));
+
+            boolean fridayKahfEnabled = prefs.getBoolean("friday_kahf_enabled", true);
+            String fridayKahfTime = prefs.getString("friday_kahf_time", "10:00");
+            String fridayKahfAudio = prefs.getString("friday_kahf_audio", "kahf_1_3_friday");
+            if (fridayKahfAudio == null || fridayKahfAudio.trim().isEmpty()) {
+                fridayKahfAudio = "kahf_1_3_friday";
+            }
+            int fridayKahfVolumePercent = Math.max(0, Math.min(100, prefs.getInt("friday_kahf_volume_percent", 90)));
+            boolean fridayKahfNotificationOnly = prefs.getBoolean("friday_kahf_notification_only", false);
 
             boolean duhaAlertEnabled = prefs.getBoolean("duha_alert_enabled", true);
             int duhaMinutesAfterSunrise = Math.max(15, Math.min(180, prefs.getInt("duha_minutes_after_sunrise", 20)));
@@ -282,8 +307,11 @@ public class BootReceiver extends BroadcastReceiver {
                         iqamaMinutesArr[i] = isObligatory
                                 ? Math.max(1, Math.min(60, cfg.optInt("iqamaMinutes", fallbackIqamaMins)))
                                 : 0;
+                        String finalParsedIqVoice = (!iqamaVoiceManuallySelected && "iqama_1".equals(parsedIqVoice))
+                                ? "iqama_auto_default"
+                                : parsedIqVoice;
                         iqamaVoiceArr[i] = iqamaEnabledArr[i]
-                                ? ("none".equals(parsedIqVoice) ? "iqama_1" : parsedIqVoice)
+                                ? ("none".equals(finalParsedIqVoice) ? "iqama_auto_default" : finalParsedIqVoice)
                                 : "none";
                         duaAfterArr[i] = cfg.optBoolean("duaAfterPrayerEnabled", duaAfterArr[i]);
                         duaAfterVoiceArr[i] = cfg.optString("duaAfterVoice", "dua_after_azan");
@@ -444,13 +472,54 @@ public class BootReceiver extends BroadcastReceiver {
                         srObj.put("prayerName", "الشروق");
                         srObj.put("cityName", cityName);
                         srObj.put("title", "حان الآن وقت شروق الشمس");
-                        srObj.put("body", "أشرقت الشمس في " + cityName + " • انتهى وقت الفجر ودخل النهار المبارك");
+                        srObj.put("body", "«وَسَبِّحْ بِحَمْدِ رَبِّكَ قَبْلَ طُلُوعِ الشَّمْسِ وَقَبْلَ غُرُوبِهَا» • أشرقت الشمس في " + cityName);
                         srObj.put("triggerEpochMs", sunriseTriggerMs);
                         srObj.put("audioTrackId", sunriseAlertAudio);
                         srObj.put("volumePercent", sunriseAlertVolumePercent);
                         srObj.put("notificationOnly", sunriseAlertNotificationOnly);
                         srObj.put("autoPlay", !sunriseAlertNotificationOnly);
                         priorityArray.put(srObj);
+                    }
+                }
+
+                // Independent Sunset Tasbih Alert (computed dynamically from Maghrib + configured offset)
+                long maghribBaseEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(cityDayCal, times.maghribMinutes);
+                if (sunsetAlertEnabled) {
+                    long sunsetTriggerMs = maghribBaseEpochMs + (sunsetAlertOffsetMinutes * 60_000L);
+                    if (sunsetTriggerMs > nowMs) {
+                        JSONObject ssObj = new JSONObject();
+                        ssObj.put("section", "sunset_alert");
+                        ssObj.put("prayerKey", "maghrib");
+                        ssObj.put("prayerName", "الغروب");
+                        ssObj.put("cityName", cityName);
+                        ssObj.put("title", "تذكير الغروب والتسبيح");
+                        ssObj.put("body", "«وَسَبِّحْ بِحَمْدِ رَبِّكَ قَبْلَ طُلُوعِ الشَّمْسِ وَقَبْلَ غُرُوبِهَا» • حان وقت التسبيح والذكر قبل الغروب في " + cityName);
+                        ssObj.put("triggerEpochMs", sunsetTriggerMs);
+                        ssObj.put("audioTrackId", sunsetAlertAudio);
+                        ssObj.put("volumePercent", sunsetAlertVolumePercent);
+                        ssObj.put("notificationOnly", sunsetAlertNotificationOnly);
+                        ssObj.put("autoPlay", !sunsetAlertNotificationOnly);
+                        priorityArray.put(ssObj);
+                    }
+                }
+
+                // Friday Surah Al-Kahf (Verses 1-3) weekly notification & Quranic audio
+                if (fridayKahfEnabled && deviceDayCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY) {
+                    int kahfMins = parseHHmm(fridayKahfTime, 10, 0);
+                    long kahfEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(deviceDayCal, kahfMins);
+                    if (kahfEpochMs > nowMs) {
+                        boolean kNotifOnly = !azkarSoundEnabled || fridayKahfNotificationOnly;
+                        JSONObject kfObj = new JSONObject();
+                        kfObj.put("section", "friday_kahf");
+                        kfObj.put("prayerKey", "kahf");
+                        kfObj.put("title", "سورة الكهف – الآيات ١ إلى ٣");
+                        kfObj.put("body", "الجمعة المباركة • «الْحَمْدُ لِلَّهِ الَّذِي أَنزَلَ عَلَىٰ عَبْدِهِ الْكِتَابَ وَلَمْ يَجْعَل لَّهُ عِوَجًا»");
+                        kfObj.put("triggerEpochMs", kahfEpochMs);
+                        kfObj.put("audioTrackId", fridayKahfAudio);
+                        kfObj.put("volumePercent", fridayKahfVolumePercent);
+                        kfObj.put("notificationOnly", kNotifOnly);
+                        kfObj.put("autoPlay", !kNotifOnly);
+                        priorityArray.put(kfObj);
                     }
                 }
 

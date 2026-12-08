@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   CORE_AZAN_VOICES,
   DEFAULT_FAJR_AZAN_ID,
+  DEFAULT_IQAMA_VOICE_ID,
   DEFAULT_REGULAR_AZAN_ID,
   NON_AZAN_LOCAL_TRACKS,
   dedupeAudioOptionsById,
@@ -15,6 +16,7 @@ import {
   AZAN_VOICES,
   EVENING_AZKAR_AUDIO_OPTIONS,
   FAJR_AZAN_VOICES,
+  IQAMA_VOICES,
   MORNING_AZKAR_AUDIO_OPTIONS,
   QIYAM_AUDIO_OPTIONS,
   QURAN_RECITERS,
@@ -216,9 +218,12 @@ async function run20Scenarios() {
       'salawat_1.mp3',
       'salawat_2.mp3',
       'salawat_3.mp3',
+      'iqama_auto_default.mp3',
       'iqama_1.mp3',
       'iqama_2.mp3',
       'iqama_3.mp3',
+      'kahf_1_3_friday.mp3',
+      'sunrise_sunset_tasbih.mp3',
       'pre_prayer_15m.mp3',
       'musaharati_1.mp3',
       'musaharati_2.mp3',
@@ -237,6 +242,15 @@ async function run20Scenarios() {
       }
     }
     assert.ok(NON_AZAN_LOCAL_TRACKS.some((t) => t.id === 'ruqyah_shariah'));
+    assert.ok(NON_AZAN_LOCAL_TRACKS.some((t) => t.id === 'iqama_auto_default'));
+    assert.ok(NON_AZAN_LOCAL_TRACKS.some((t) => t.id === 'kahf_1_3_friday'));
+    assert.ok(NON_AZAN_LOCAL_TRACKS.some((t) => t.id === 'sunrise_sunset_tasbih'));
+    assert.equal(DEFAULT_IQAMA_VOICE_ID, 'iqama_auto_default');
+    assert.equal(IQAMA_VOICES[0].id, 'iqama_auto_default');
+    assert.ok(IQAMA_VOICES.some((v) => v.id === 'iqama_1'));
+    assert.ok(IQAMA_VOICES.some((v) => v.id === 'iqama_2'));
+    assert.ok(IQAMA_VOICES.some((v) => v.id === 'iqama_3'));
+    assert.ok(IQAMA_VOICES.some((v) => v.id === 'default_iqama'));
   });
 
   // Scenario 3: Alafasy Azan renamed everywhere to "مشاري الفجر" while Quran reciter stays unchanged
@@ -488,9 +502,12 @@ async function run20Scenarios() {
     assert.equal(applied.prayerConfigs!.isha!.azanVoice, 'nasser_alqatami');
   });
 
-  // Scenario 11: Sunrise Alert independent of Fajr & honors notificationOnly
-  await check('Scenario 11: Sunrise Alert operates independently of Fajr and suppresses audio in notificationOnly mode', () => {
+  // Scenario 11: Sunrise & Sunset Tasbih Alerts share authoritative Audio 2 & honor notificationOnly + offsets
+  await check('Scenario 11: Sunrise & Sunset Alerts default to sunrise_sunset_tasbih, include Tasbih verse & honor notificationOnly', () => {
     const cairo = CITIES_LIST.find((c) => c.id === 'cairo')!;
+    assert.equal(DEFAULT_REMINDERS_SETTINGS.sunriseAlert?.audioFile, 'sunrise_sunset_tasbih');
+    assert.equal(DEFAULT_REMINDERS_SETTINGS.sunsetAlert?.audioFile, 'sunrise_sunset_tasbih');
+
     const user = makeFakeUser({
       prayerConfigs: {
         fajr: { ...getPrayerConfig(makeFakeUser(), 'fajr'), soundEnabled: false, offsetMinutes: 0 },
@@ -502,22 +519,48 @@ async function run20Scenarios() {
       ...prev,
       sunriseAlert: {
         enabled: true,
-        audioFile: 'salawat_2',
+        audioFile: 'sunrise_sunset_tasbih',
         volumePercent: 75,
         notificationOnly: true,
         offsetMinutes: 0,
+      },
+      sunsetAlert: {
+        enabled: true,
+        audioFile: 'sunrise_sunset_tasbih',
+        volumePercent: 85,
+        notificationOnly: false,
+        offsetMinutes: -5,
+      },
+      fridayKahf: {
+        enabled: true,
+        time: '10:00',
+        audioFile: 'kahf_1_3_friday',
+        volumePercent: 90,
+        notificationOnly: false,
       },
       duhaAlert: { ...DEFAULT_REMINDERS_SETTINGS.duhaAlert!, enabled: false },
       qiyam: { ...DEFAULT_REMINDERS_SETTINGS.qiyam, firstThirdEnabled: false, midnightEnabled: false, lastThirdEnabled: false },
     }));
 
+    // 2026-05-15 is a Friday!
     const slots = reminderScheduler.calculateUpcomingSlots(new Date(2026, 4, 15, 3, 0, 0));
     const sunriseSlots = slots.filter((s) => s.section === 'sunrise_alert');
+    const sunsetSlots = slots.filter((s) => s.section === 'sunset_alert');
+    const kahfSlots = slots.filter((s) => s.section === 'friday_kahf');
     assert.ok(sunriseSlots.length >= 7);
-    assert.equal(sunriseSlots[0].audioTrackId, 'salawat_2');
+    assert.ok(sunsetSlots.length >= 7);
+    assert.ok(kahfSlots.length >= 1);
+    assert.equal(sunriseSlots[0].audioTrackId, 'sunrise_sunset_tasbih');
     assert.equal(sunriseSlots[0].volumePercent, 75);
     assert.equal(sunriseSlots[0].notificationOnly, true);
     assert.equal(sunriseSlots[0].autoPlay, false);
+    assert.ok(sunriseSlots[0].body.includes('وَسَبِّحْ بِحَمْدِ رَبِّكَ'));
+    assert.equal(sunsetSlots[0].audioTrackId, 'sunrise_sunset_tasbih');
+    assert.equal(sunsetSlots[0].autoPlay, true);
+    assert.ok(sunsetSlots[0].body.includes('وَسَبِّحْ بِحَمْدِ رَبِّكَ'));
+    assert.equal(kahfSlots[0].triggerTime.getDay(), 5);
+    assert.equal(kahfSlots[0].audioTrackId, 'kahf_1_3_friday');
+    assert.equal(kahfSlots[0].title, 'سورة الكهف – الآيات ١ إلى ٣');
   });
 
   // Scenario 12: Duha Alert dynamically tracks Sunrise + minutesAfterSunrise
@@ -726,11 +769,17 @@ async function run20Scenarios() {
     assert.match(calcJava, /class NightThirds/);
     assert.match(calcJava, /calculateNightThirds/);
     assert.match(bootJava, /sunrise_alert/);
+    assert.match(bootJava, /sunset_alert/);
+    assert.match(bootJava, /friday_kahf/);
+    assert.match(bootJava, /iqama_auto_default/);
     assert.match(bootJava, /duha_prayer/);
     assert.match(bootJava, /qiyamFirstThird/);
     assert.match(bootJava, /qiyamMidnight/);
     assert.match(bootJava, /qiyamLastThird/);
     assert.match(prefsKt, /normalizeBuiltInAzanVoice/);
+    assert.match(prefsKt, /iqama_voice_manually_selected/);
+    assert.match(prefsKt, /sunset_alert_enabled/);
+    assert.match(prefsKt, /friday_kahf_enabled/);
   });
 
   // Scenario 20: Existing UI Theme, Navigation Flows & Bilingual Unsaved Dialog Preserved

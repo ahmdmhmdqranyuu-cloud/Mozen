@@ -80,9 +80,11 @@ object AzanAudioPolicy {
     fun defaultFallbackForSection(section: String?): String {
         return when (section) {
             "prayer_azan" -> "abdulbasit.mp3"
-            "sunrise_alert" -> "salawat_1.mp3"
+            "sunrise_alert" -> "sunrise_sunset_tasbih.mp3"
+            "sunset_alert" -> "sunrise_sunset_tasbih.mp3"
+            "friday_kahf" -> "kahf_1_3_friday.mp3"
             "duha_prayer" -> "duha_surah.mp3"
-            "iqama" -> "iqama_1.mp3"
+            "iqama" -> "iqama_auto_default.mp3"
             "prePrayerAlert" -> "pre_prayer_15m.mp3"
             "morningAzkar" -> "azkar_sabah.mp3"
             "eveningAzkar" -> "azkar_massa.mp3"
@@ -115,6 +117,11 @@ object AzanAudioPolicy {
             "mustafa_ismail", "mustafa_ismail.mp3" -> "abdulbasit.mp3"
             "madinah_fajr", "madinah_fajr.mp3",
             "fajr", "fajr.mp3" -> "abdulbasit_fajr.mp3"
+            "iqama_auto_default", "iqama_auto_default.mp3",
+            "iqama_auto", "iqama_auto.mp3" -> "iqama_auto_default.mp3"
+            "kahf_1_3_friday", "kahf_1_3_friday.mp3",
+            "friday_kahf", "friday_kahf.mp3" -> "kahf_1_3_friday.mp3"
+            "sunrise_sunset_tasbih", "sunrise_sunset_tasbih.mp3" -> "sunrise_sunset_tasbih.mp3"
             "iftar_cannon_1", "iftar_cannon_1.mp3" -> "iftar_cannon.mp3"
             "qiyam_last_third", "qiyam_last_third.mp3" -> "qiyam_last_third.mp3"
             "qiyam_midnight", "qiyam_midnight.mp3" -> "qiyam_first_third.mp3"
@@ -192,6 +199,8 @@ object AzanAudioPolicy {
             "iqama",
             "prePrayerAlert",
             "sunrise_alert",
+            "sunset_alert",
+            "friday_kahf",
             "morningAzkar",
             "eveningAzkar",
             "salawat",

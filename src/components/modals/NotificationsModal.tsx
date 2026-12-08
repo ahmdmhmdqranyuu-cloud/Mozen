@@ -17,9 +17,11 @@ type NotificationSettingKey =
   | 'maghrib'
   | 'isha'
   | 'sunrise'
+  | 'sunset'
   | 'duha'
   | 'sabahAzkar'
   | 'masaaAzkar'
+  | 'fridayKahf'
   | 'salawat'
   | 'qiyamFirst'
   | 'qiyamMidnight'
@@ -39,9 +41,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     maghrib: true,
     isha: true,
     sunrise: true,
+    sunset: true,
     duha: true,
     sabahAzkar: true,
     masaaAzkar: true,
+    fridayKahf: true,
     salawat: true,
     qiyamFirst: true,
     qiyamMidnight: false,
@@ -77,12 +81,16 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     switch (key) {
       case 'sunrise':
         return remState.sunriseAlert?.enabled !== false;
+      case 'sunset':
+        return remState.sunsetAlert?.enabled !== false;
       case 'duha':
         return remState.duhaAlert?.enabled !== false;
       case 'sabahAzkar':
         return remState.morningAzkar.enabled;
       case 'masaaAzkar':
         return remState.eveningAzkar.enabled;
+      case 'fridayKahf':
+        return remState.fridayKahf?.enabled !== false;
       case 'salawat':
         return remState.salawat.enabled;
       case 'qiyamFirst':
@@ -134,9 +142,22 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         ...prev,
         sunriseAlert: {
           enabled: nextVal,
-          audioFile: prev.sunriseAlert?.audioFile || 'salawat_1',
+          audioFile: prev.sunriseAlert?.audioFile || 'sunrise_sunset_tasbih',
           volumePercent: prev.sunriseAlert?.volumePercent ?? 85,
           notificationOnly: Boolean(prev.sunriseAlert?.notificationOnly),
+          offsetMinutes: prev.sunriseAlert?.offsetMinutes ?? 0,
+        },
+      }));
+      reminderScheduler.rescheduleAll();
+    } else if (key === 'sunset') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        sunsetAlert: {
+          enabled: nextVal,
+          audioFile: prev.sunsetAlert?.audioFile || 'sunrise_sunset_tasbih',
+          volumePercent: prev.sunsetAlert?.volumePercent ?? 85,
+          notificationOnly: Boolean(prev.sunsetAlert?.notificationOnly),
+          offsetMinutes: prev.sunsetAlert?.offsetMinutes ?? 0,
         },
       }));
       reminderScheduler.rescheduleAll();
@@ -162,6 +183,18 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
       reminderScheduler.updateSettings((prev) => ({
         ...prev,
         eveningAzkar: { ...prev.eveningAzkar, enabled: nextVal },
+      }));
+      reminderScheduler.rescheduleAll();
+    } else if (key === 'fridayKahf') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        fridayKahf: {
+          enabled: nextVal,
+          time: prev.fridayKahf?.time || '10:00',
+          audioFile: prev.fridayKahf?.audioFile || 'kahf_1_3_friday',
+          volumePercent: prev.fridayKahf?.volumePercent ?? 90,
+          notificationOnly: Boolean(prev.fridayKahf?.notificationOnly),
+        },
       }));
       reminderScheduler.rescheduleAll();
     } else if (key === 'salawat') {
@@ -257,10 +290,12 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
             </h4>
             {(
               [
-                { id: 'sunrise', label: 'تنبيه وقت الشروق المستقل' },
+                { id: 'sunrise', label: 'تنبيه وقت الشروق المستقل (وسبح بحمد ربك)' },
+                { id: 'sunset', label: 'تنبيه وقت الغروب المستقل (وسبح بحمد ربك)' },
                 { id: 'duha', label: 'تنبيه صلاة الضحى (الأوابين)' },
                 { id: 'sabahAzkar', label: 'تذكير أذكار الصباح' },
                 { id: 'masaaAzkar', label: 'تذكير أذكار المساء' },
+                { id: 'fridayKahf', label: 'سورة الكهف – الآيات ١ إلى ٣ (كل جمعة)' },
                 { id: 'salawat', label: 'تذكير الصلاة على النبي ﷺ' },
                 { id: 'qiyamFirst', label: 'قيام الليل — الثلث الأول من الليل' },
                 { id: 'qiyamMidnight', label: 'قيام الليل — منتصف الليل الشرعي' },

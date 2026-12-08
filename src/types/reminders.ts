@@ -77,6 +77,22 @@ export interface SunriseAlertSettings {
   offsetMinutes?: number;
 }
 
+export interface SunsetAlertSettings {
+  enabled: boolean;
+  audioFile: string;
+  volumePercent: number;
+  notificationOnly: boolean;
+  offsetMinutes?: number;
+}
+
+export interface FridayKahfSettings {
+  enabled: boolean;
+  time: string;
+  audioFile: string;
+  volumePercent: number;
+  notificationOnly: boolean;
+}
+
 export interface DuhaAlertSettings {
   enabled: boolean;
   minutesAfterSunrise: number;
@@ -120,6 +136,8 @@ export interface ComprehensiveRemindersSettings {
   iftarReminder: IftarReminderSettings;
   prePrayerAlert: PrePrayerAlertSettings;
   sunriseAlert?: SunriseAlertSettings;
+  sunsetAlert?: SunsetAlertSettings;
+  fridayKahf?: FridayKahfSettings;
   duhaAlert?: DuhaAlertSettings;
   qiyam: QiyamReminderSettings;
   ruqyah: RuqyahReminderSettings;
@@ -191,10 +209,24 @@ export const DEFAULT_REMINDERS_SETTINGS: ComprehensiveRemindersSettings = {
   },
   sunriseAlert: {
     enabled: true,
-    audioFile: 'salawat_1',
+    audioFile: 'sunrise_sunset_tasbih',
     volumePercent: 85,
     notificationOnly: false,
     offsetMinutes: 0,
+  },
+  sunsetAlert: {
+    enabled: true,
+    audioFile: 'sunrise_sunset_tasbih',
+    volumePercent: 85,
+    notificationOnly: false,
+    offsetMinutes: 0,
+  },
+  fridayKahf: {
+    enabled: true,
+    time: '10:00',
+    audioFile: 'kahf_1_3_friday',
+    volumePercent: 90,
+    notificationOnly: false,
   },
   duhaAlert: {
     enabled: true,

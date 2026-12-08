@@ -45,6 +45,8 @@ export function getCategoryPriority(category: string): number {
     case 'duha_prayer':
     case 'sunrise':
     case 'sunrise_alert':
+    case 'sunset':
+    case 'sunset_alert':
     case 'qiyam':
     case 'qiyamFirstThird':
     case 'qiyamMidnight':
@@ -55,6 +57,8 @@ export function getCategoryPriority(category: string): number {
     case 'morningAzkar':
     case 'massa':
     case 'eveningAzkar':
+    case 'friday_kahf':
+    case 'fridayKahf':
     case 'musaharati':
     case 'cannon':
     case 'iftar':
