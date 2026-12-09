@@ -66,8 +66,16 @@ public final class NotificationVisualResolver {
             return new String[]{"notif_evening_azkar", "notif_duha_sunrise", "img_hadith_mosque"};
         }
 
-        if ("friday_kahf".equals(sec)) {
+        if ("friday_kahf".equals(sec) || "friday_kahf_read".equals(sec)) {
             return new String[]{"img_quran_mushaf", "notif_azan_mosque", "notif_salawat_light"};
+        }
+
+        if ("friday_grooming".equals(sec)) {
+            return new String[]{"img_hadith_mosque", "notif_azan_mosque", "notif_salawat_light"};
+        }
+
+        if ("surah_mulk".equals(sec)) {
+            return new String[]{"notif_qiyam_night", "img_quran_mushaf", "notif_evening_azkar"};
         }
 
         if ("sunrise_alert".equals(sec) || "duha_prayer".equals(sec)) {
@@ -196,7 +204,7 @@ public final class NotificationVisualResolver {
         if (builder == null) return;
         String safeTitle = title != null ? title : "";
         String safeBody = body != null ? body : "";
-        int resId = selectDrawableResId(section, prayerKey, nextRotationSeed());
+        int resId = selectDrawableResId(section, prayerKey, 0L);
         Bitmap bitmap = decodeBoundedBitmap(context, resId);
         if (bitmap != null) {
             builder.setLargeIcon(bitmap)

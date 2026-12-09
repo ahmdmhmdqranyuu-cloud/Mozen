@@ -21,7 +21,10 @@ type NotificationSettingKey =
   | 'duha'
   | 'sabahAzkar'
   | 'masaaAzkar'
+  | 'fridayGrooming'
+  | 'fridayKahfRead'
   | 'fridayKahf'
+  | 'surahMulk'
   | 'salawat'
   | 'qiyamFirst'
   | 'qiyamMidnight'
@@ -45,7 +48,10 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
     duha: true,
     sabahAzkar: true,
     masaaAzkar: true,
+    fridayGrooming: true,
+    fridayKahfRead: true,
     fridayKahf: true,
+    surahMulk: true,
     salawat: true,
     qiyamFirst: true,
     qiyamMidnight: false,
@@ -89,8 +95,14 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         return remState.morningAzkar.enabled;
       case 'masaaAzkar':
         return remState.eveningAzkar.enabled;
+      case 'fridayGrooming':
+        return remState.fridayGrooming?.enabled !== false;
+      case 'fridayKahfRead':
+        return remState.fridayKahfRead?.enabled !== false;
       case 'fridayKahf':
         return remState.fridayKahf?.enabled !== false;
+      case 'surahMulk':
+        return remState.surahMulk?.enabled !== false;
       case 'salawat':
         return remState.salawat.enabled;
       case 'qiyamFirst':
@@ -166,6 +178,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         ...prev,
         duhaAlert: {
           enabled: nextVal,
+          fixedTime: prev.duhaAlert?.fixedTime || '10:00',
           minutesAfterSunrise: prev.duhaAlert?.minutesAfterSunrise ?? 20,
           audioFile: prev.duhaAlert?.audioFile || 'duha_surah',
           volumePercent: prev.duhaAlert?.volumePercent ?? 90,
@@ -185,6 +198,27 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         eveningAzkar: { ...prev.eveningAzkar, enabled: nextVal },
       }));
       reminderScheduler.rescheduleAll();
+    } else if (key === 'fridayGrooming') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        fridayGrooming: {
+          enabled: nextVal,
+          time: prev.fridayGrooming?.time || '10:30',
+          audioFile: prev.fridayGrooming?.audioFile || 'friday_dosari_jumuah',
+          volumePercent: prev.fridayGrooming?.volumePercent ?? 90,
+          notificationOnly: Boolean(prev.fridayGrooming?.notificationOnly),
+        },
+      }));
+      reminderScheduler.rescheduleAll();
+    } else if (key === 'fridayKahfRead') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        fridayKahfRead: {
+          enabled: nextVal,
+          time: prev.fridayKahfRead?.time || '11:00',
+        },
+      }));
+      reminderScheduler.rescheduleAll();
     } else if (key === 'fridayKahf') {
       reminderScheduler.updateSettings((prev) => ({
         ...prev,
@@ -194,6 +228,18 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
           audioFile: prev.fridayKahf?.audioFile || 'kahf_1_3_friday',
           volumePercent: prev.fridayKahf?.volumePercent ?? 90,
           notificationOnly: Boolean(prev.fridayKahf?.notificationOnly),
+        },
+      }));
+      reminderScheduler.rescheduleAll();
+    } else if (key === 'surahMulk') {
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        surahMulk: {
+          enabled: nextVal,
+          time: prev.surahMulk?.time || '21:00',
+          audioFile: prev.surahMulk?.audioFile || 'surah_mulk_9pm',
+          volumePercent: prev.surahMulk?.volumePercent ?? 90,
+          notificationOnly: Boolean(prev.surahMulk?.notificationOnly),
         },
       }));
       reminderScheduler.rescheduleAll();
@@ -220,26 +266,26 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#fcfbf7] flex flex-col overflow-hidden select-none animate-fadeIn">
-      <div className="w-full h-full max-w-md mx-auto flex flex-col overflow-hidden bg-[#fcfbf7] relative">
+    <div className="fixed inset-0 z-50 bg-[#FAF4E4] flex flex-col overflow-hidden select-none animate-fadeIn">
+      <div className="w-full h-full max-w-md mx-auto flex flex-col overflow-hidden bg-[#FAF4E4] relative">
         <div
-          className="bg-white text-[#172A28] px-4 pt-5 pb-3.5 flex items-center justify-between shadow-sm border-b border-gray-100 shrink-0"
+          className="bg-gradient-to-b from-[#F4EBD2] to-[#FAF4E4] text-[#172A28] px-4 pt-5 pb-3.5 flex items-center justify-between shadow-sm border-b border-[#D6C18D]/65 shrink-0"
           dir="rtl"
         >
           <div className="flex items-center gap-2.5">
             <button
               onClick={onClose}
-              className="w-10 h-10 rounded-full bg-[#F7F6F2] hover:bg-gray-200 flex items-center justify-center text-[#172A28] transition-colors cursor-pointer"
+              className="w-10 h-10 rounded-full bg-[#FFFDF7] hover:bg-[#F3E8CE] border border-[#D6C18D] flex items-center justify-center text-[#104B40] transition-colors cursor-pointer"
               aria-label="رجوع"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
             <div>
-              <h2 className="text-base sm:text-lg font-bold font-cairo text-[#172A28]">
+              <h2 className="text-base sm:text-lg font-bold font-cairo text-[#104B40]">
                 تنبيهات الأذان والأذكار
               </h2>
-              <p className="text-[11px] text-gray-500">
-                إدارة إشعارات الصلوات الخمس والشروق والضحى والأذكار وقيام الليل
+              <p className="text-[11px] text-[#4B5B58]">
+                إدارة إشعارات الصلوات الخمس والشروق والضحى والجمعة وسورة الملك
               </p>
             </div>
           </div>
@@ -247,8 +293,8 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="moazen-widget p-4 rounded-2xl border border-gray-100 shadow-xs space-y-2.5">
-            <h4 className="text-xs font-bold text-gray-800 text-right pb-1 border-b border-gray-100">
+          <div className="moazen-widget p-4 rounded-2xl border border-[#D6C18D] shadow-xs space-y-2.5">
+            <h4 className="text-xs font-bold text-[#104B40] text-right pb-1 border-b border-[#D6C18D]/40">
               تنبيهات صوت الأذان عند دخول الوقت:
             </h4>
             {(
@@ -265,11 +311,11 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 <div
                   key={item.id}
                   onClick={() => toggleSetting(item.id)}
-                  className="flex items-center justify-between p-2.5 rounded-xl hover:bg-gray-50 cursor-pointer transition-colors"
+                  className="flex items-center justify-between p-2.5 rounded-xl hover:bg-[#F3E8CE]/45 cursor-pointer transition-colors"
                 >
                   <div
                     className={`w-10 h-6 rounded-full p-1 transition-colors ${
-                      active ? 'bg-emerald-600' : 'bg-gray-200'
+                      active ? 'bg-emerald-600' : 'bg-[#D7D2C3]'
                     }`}
                   >
                     <div
@@ -278,24 +324,27 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                       }`}
                     />
                   </div>
-                  <span className="text-xs font-bold text-gray-700">{item.label}</span>
+                  <span className="text-xs font-bold text-[#172A28]">{item.label}</span>
                 </div>
               );
             })}
           </div>
 
-          <div className="moazen-widget p-4 rounded-2xl border border-gray-100 shadow-xs space-y-2.5">
-            <h4 className="text-xs font-bold text-gray-800 text-right pb-1 border-b border-gray-100">
-              تنبيهات الشروق والضحى والطاعات والأذكار:
+          <div className="moazen-widget p-4 rounded-2xl border border-[#D6C18D] shadow-xs space-y-2.5">
+            <h4 className="text-xs font-bold text-[#104B40] text-right pb-1 border-b border-[#D6C18D]/40">
+              تنبيهات الشروق والضحى والجمعة وسورة الملك والأذكار:
             </h4>
             {(
               [
                 { id: 'sunrise', label: 'تنبيه وقت الشروق المستقل (وسبح بحمد ربك)' },
                 { id: 'sunset', label: 'تنبيه وقت الغروب المستقل (وسبح بحمد ربك)' },
-                { id: 'duha', label: 'تنبيه صلاة الضحى (الأوابين)' },
+                { id: 'duha', label: 'تنبيه صلاة الضحى (ثابت ١٠:٠٠ صباحاً يومياً)' },
                 { id: 'sabahAzkar', label: 'تذكير أذكار الصباح' },
                 { id: 'masaaAzkar', label: 'تذكير أذكار المساء' },
-                { id: 'fridayKahf', label: 'سورة الكهف – الآيات ١ إلى ٣ (كل جمعة)' },
+                { id: 'fridayGrooming', label: 'التذكير بالتطيب والاستحمام (يوم الجمعة)' },
+                { id: 'fridayKahfRead', label: 'التذكير بقراءة سورة الكهف (يوم الجمعة)' },
+                { id: 'fridayKahf', label: 'إشعار صوتي: سورة الكهف – الآيات ١ إلى ٣ (الجمعة)' },
+                { id: 'surahMulk', label: 'تذكير قراءة سورة الملك يومياً (٩:٠٠ مساءً)' },
                 { id: 'salawat', label: 'تذكير الصلاة على النبي ﷺ' },
                 { id: 'qiyamFirst', label: 'قيام الليل — الثلث الأول من الليل' },
                 { id: 'qiyamMidnight', label: 'قيام الليل — منتصف الليل الشرعي' },
@@ -307,7 +356,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                 <div
                   key={item.id}
                   onClick={() => toggleSetting(item.id)}
-                  className="flex items-center justify-between p-2.5 rounded-xl hover:bg-gray-50 cursor-pointer transition-colors"
+                  className="flex items-center justify-between p-2.5 rounded-xl hover:bg-[#F3E8CE]/45 cursor-pointer transition-colors"
                 >
                   <div
                     className={`w-10 h-6 rounded-full p-1 transition-colors ${

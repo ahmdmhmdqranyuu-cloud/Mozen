@@ -26,7 +26,11 @@ import { userStatsTracker } from '../../utils/userStatsTracker';
 import { shareIslamicText, shareOrDownloadAsImageCard } from '../../utils/shareContent';
 import { SectionAudioConfig } from '../../types';
 import { reminderScheduler } from '../../utils/reminderScheduler';
-import { DEFAULT_REMINDERS_SETTINGS, FridayKahfSettings } from '../../types/reminders';
+import {
+  DEFAULT_REMINDERS_SETTINGS,
+  EveningAzkarSettings,
+  FridayKahfSettings,
+} from '../../types/reminders';
 
 const AZKAR_PROGRESS_KEY = 'moazen_azkar_progress_v3';
 
@@ -93,11 +97,18 @@ export const AzkarModal: React.FC<AzkarModalProps> = ({
     ...DEFAULT_REMINDERS_SETTINGS.fridayKahf!,
     ...(reminderScheduler.getSettings().fridayKahf || {}),
   }));
+  const [eveningAzkar, setEveningAzkar] = useState<EveningAzkarSettings>(() => ({
+    ...DEFAULT_REMINDERS_SETTINGS.eveningAzkar,
+    ...(reminderScheduler.getSettings().eveningAzkar || {}),
+  }));
 
   useEffect(() => {
     const unsub = reminderScheduler.subscribe((next) => {
       if (next.fridayKahf) {
         setFridayKahf({ ...DEFAULT_REMINDERS_SETTINGS.fridayKahf!, ...next.fridayKahf });
+      }
+      if (next.eveningAzkar) {
+        setEveningAzkar({ ...DEFAULT_REMINDERS_SETTINGS.eveningAzkar, ...next.eveningAzkar });
       }
     });
     return () => unsub();
@@ -166,6 +177,15 @@ export const AzkarModal: React.FC<AzkarModalProps> = ({
     reminderScheduler.updateSection('fridayKahf', patch);
     if (patch.time !== undefined || patch.enabled !== undefined) {
       reminderScheduler.cancelAndRescheduleAll('friday_kahf_changed');
+    }
+  };
+
+  const updateEveningAzkarSetting = (patch: Partial<EveningAzkarSettings>) => {
+    const updated: EveningAzkarSettings = { ...eveningAzkar, ...patch };
+    setEveningAzkar(updated);
+    reminderScheduler.updateSection('eveningAzkar', patch);
+    if (patch.startTime !== undefined || patch.enabled !== undefined) {
+      reminderScheduler.cancelAndRescheduleAll('evening_azkar_changed');
     }
   };
 
@@ -444,7 +464,13 @@ export const AzkarModal: React.FC<AzkarModalProps> = ({
 
               <button
                 type="button"
-                onClick={() => toggleAudioTrack('/audio/azkar_massa.mp3')}
+                onClick={() =>
+                  toggleAudioTrack(
+                    '/audio/azkar_massa.mp3',
+                    'azkar_evening',
+                    eveningAzkar.volumePercent ?? 100
+                  )
+                }
                 className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
                   playingTrack === '/audio/azkar_massa.mp3'
                     ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
@@ -463,6 +489,91 @@ export const AzkarModal: React.FC<AzkarModalProps> = ({
                   </>
                 )}
               </button>
+            </div>
+
+            {/* Evening Azkar Reminder Quick Control */}
+            <div className="pt-2.5 border-t border-[#C5A059]/25 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-xs font-black text-[#104B40] block">
+                    التحكم في أذكار المساء
+                  </span>
+                  <span className="text-[10.5px] text-[#4B5B58] block">
+                    تفعيل وضبط موعد وصوت إشعار أذكار المساء يومياً
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label="تفعيل إشعار أذكار المساء اليومي"
+                  checked={eveningAzkar.enabled}
+                  onChange={(e) =>
+                    updateEveningAzkarSetting({ enabled: e.target.checked })
+                  }
+                  className="w-5 h-5 accent-[#104B40] rounded cursor-pointer shrink-0"
+                />
+              </div>
+
+              {eveningAzkar.enabled && (
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="azkar-evening-time"
+                      className="text-[11px] font-bold text-[#172A28]"
+                    >
+                      موعد أذكار المساء:
+                    </label>
+                    <input
+                      id="azkar-evening-time"
+                      type="time"
+                      dir="ltr"
+                      value={eveningAzkar.startTime || '21:00'}
+                      onChange={(e) =>
+                        updateEveningAzkarSetting({
+                          startTime: e.target.value || '21:00',
+                        })
+                      }
+                      className="bg-white border border-[#C5A059]/60 rounded-lg px-2 py-1 text-xs font-bold text-[#104B40]"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[#374B47]">
+                      مستوى صوت المساء: {eveningAzkar.volumePercent ?? 100}%
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      disabled={Boolean(eveningAzkar.notificationOnly)}
+                      value={eveningAzkar.volumePercent ?? 100}
+                      onChange={(e) =>
+                        updateEveningAzkarSetting({
+                          volumePercent: Number(e.target.value),
+                        })
+                      }
+                      className="w-40 accent-[#104B40] cursor-pointer disabled:opacity-45"
+                    />
+                  </div>
+
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="text-[10.5px] font-bold text-[#4B5B58]">
+                      إشعار صامت فقط لأذكار المساء (بدون صوت)
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(eveningAzkar.notificationOnly)}
+                      onChange={(e) =>
+                        updateEveningAzkarSetting({
+                          notificationOnly: e.target.checked,
+                          autoPlaySound: !e.target.checked,
+                        })
+                      }
+                      className="w-4 h-4 accent-[#104B40] cursor-pointer"
+                    />
+                  </label>
+                </div>
+              )}
             </div>
           </div>
 

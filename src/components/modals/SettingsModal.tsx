@@ -33,6 +33,7 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { TimeSliderPicker } from '../common/TimeSliderPicker';
+import { AudioPreviewControls } from '../common/AudioPreviewControls';
 import {
   CALCULATION_METHODS,
   ASR_METHODS,
@@ -88,6 +89,10 @@ import {
   SUNRISE_AUDIO_OPTIONS,
   SUNSET_AUDIO_OPTIONS,
   FRIDAY_KAHF_AUDIO_OPTIONS,
+  FRIDAY_GROOMING_AUDIO_OPTIONS,
+  FRIDAY_DOSARI_AUDIO_PATH,
+  SURAH_MULK_AUDIO_OPTIONS,
+  SURAH_MULK_AUDIO_PATH,
   QIYAM_AUDIO_OPTIONS,
   DUA_AFTER_AZAN_AUDIO_FILE,
   getCombinedAzanVoices,
@@ -245,10 +250,10 @@ function buildNormalizedAppSounds(
       volumePercent: 90,
     },
     azkar: sourceUser.appSounds?.azkar || {
-      enabled: sourceReminders.morningAzkar.enabled || sourceReminders.eveningAzkar.enabled,
+      enabled: sourceReminders.morningAzkar.enabled,
       trackId: sourceReminders.morningAzkar.audioFile || 'azkar_sabah_1',
       secondaryTrackId: sourceReminders.eveningAzkar.audioFile || 'azkar_massa_1',
-      volumePercent: sourceReminders.azkarVolumePercent ?? 100,
+      volumePercent: sourceReminders.morningAzkar.volumePercent ?? sourceReminders.azkarVolumePercent ?? 100,
     },
     tasbihDua: sourceUser.appSounds?.tasbihDua || {
       enabled: true,
@@ -821,7 +826,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       friday_kahf_audio: remindersToSync.fridayKahf?.audioFile || 'kahf_1_3_friday',
       friday_kahf_volume_percent: remindersToSync.fridayKahf?.volumePercent ?? 90,
       friday_kahf_notification_only: Boolean(remindersToSync.fridayKahf?.notificationOnly),
+      friday_grooming_enabled: remindersToSync.fridayGrooming?.enabled !== false,
+      friday_grooming_time: remindersToSync.fridayGrooming?.time || '10:30',
+      friday_grooming_audio:
+        remindersToSync.fridayGrooming?.audioFile || 'friday_dosari_jumuah',
+      friday_grooming_volume_percent: remindersToSync.fridayGrooming?.volumePercent ?? 90,
+      friday_grooming_notification_only: Boolean(
+        remindersToSync.fridayGrooming?.notificationOnly
+      ),
+      friday_kahf_read_enabled: remindersToSync.fridayKahfRead?.enabled !== false,
+      friday_kahf_read_time: remindersToSync.fridayKahfRead?.time || '11:00',
+      surah_mulk_enabled: remindersToSync.surahMulk?.enabled !== false,
+      surah_mulk_time: remindersToSync.surahMulk?.time || '21:00',
+      surah_mulk_audio: remindersToSync.surahMulk?.audioFile || 'surah_mulk_9pm',
+      surah_mulk_volume_percent: remindersToSync.surahMulk?.volumePercent ?? 90,
+      surah_mulk_notification_only: Boolean(remindersToSync.surahMulk?.notificationOnly),
       duha_alert_enabled: remindersToSync.duhaAlert?.enabled !== false,
+      duha_fixed_time: remindersToSync.duhaAlert?.fixedTime || '10:00',
       duha_minutes_after_sunrise: remindersToSync.duhaAlert?.minutesAfterSunrise ?? 20,
       duha_alert_audio: remindersToSync.duhaAlert?.audioFile || 'duha_surah',
       duha_alert_volume_percent: remindersToSync.duhaAlert?.volumePercent ?? 90,
@@ -936,14 +957,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       reminderScheduler.updateSettings(() => committedReminders);
       if (
         JSON.stringify(committedReminders.fridayKahf) !==
-        JSON.stringify(baselineSnapshot.reminders.fridayKahf)
+          JSON.stringify(baselineSnapshot.reminders.fridayKahf) ||
+        JSON.stringify(committedReminders.fridayGrooming) !==
+          JSON.stringify(baselineSnapshot.reminders.fridayGrooming) ||
+        JSON.stringify(committedReminders.fridayKahfRead) !==
+          JSON.stringify(baselineSnapshot.reminders.fridayKahfRead)
       ) {
         reminderScheduler.cancelAndRescheduleAll('friday_kahf_changed', committedUser);
       } else if (
         JSON.stringify(committedReminders.sunriseAlert) !==
           JSON.stringify(baselineSnapshot.reminders.sunriseAlert) ||
         JSON.stringify(committedReminders.sunsetAlert) !==
-          JSON.stringify(baselineSnapshot.reminders.sunsetAlert)
+          JSON.stringify(baselineSnapshot.reminders.sunsetAlert) ||
+        JSON.stringify(committedReminders.duhaAlert) !==
+          JSON.stringify(baselineSnapshot.reminders.duhaAlert) ||
+        JSON.stringify(committedReminders.surahMulk) !==
+          JSON.stringify(baselineSnapshot.reminders.surahMulk)
       ) {
         reminderScheduler.cancelAndRescheduleAll('settings_changed', committedUser);
       } else {
@@ -1169,12 +1198,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           ...prev.morningAzkar,
           enabled: updatedSection.enabled,
           audioFile: updatedSection.trackId,
-          volumePercent: updatedSection.volumePercent,
-        },
-        eveningAzkar: {
-          ...prev.eveningAzkar,
-          enabled: updatedSection.enabled,
-          audioFile: updatedSection.secondaryTrackId || prev.eveningAzkar.audioFile,
           volumePercent: updatedSection.volumePercent,
         },
       }));
@@ -2869,18 +2892,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               },
                               {
                                 key: 'azkar',
-                                title: '4. أذكار الصباح والمساء',
-                                subtitle: 'تلاوة أذكار اليوم والليلة',
-                                options: dedupeAudioOptionsById([
-                                  ...MORNING_AZKAR_AUDIO_OPTIONS.map((v) => ({
-                                    id: v.id,
-                                    label: v.title,
-                                  })),
-                                  ...EVENING_AZKAR_AUDIO_OPTIONS.map((v) => ({
-                                    id: v.id,
-                                    label: v.title,
-                                  })),
-                                ]),
+                                title: '4. أذكار الصباح',
+                                subtitle: 'تلاوة أذكار الصباح (التحكم في أذكار المساء ضمن قسم التحكم في الأذكار)',
+                                options: MORNING_AZKAR_AUDIO_OPTIONS.map((v) => ({
+                                  id: v.id,
+                                  label: v.title,
+                                })),
                               },
                               {
                                 key: 'tasbihDua',
@@ -3468,10 +3485,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   </select>
                                 </div>
 
-                                <div className="flex items-center gap-2">
+                                <div className="space-y-2">
                                   <select
                                     value={sunriseCfg.audioFile || 'sunrise_sunset_tasbih'}
-                                    onChange={(e) =>
+                                    onChange={(e) => {
+                                      soundService.stopAudio();
                                       handleUpdateReminder((prev) => ({
                                         ...prev,
                                         sunriseAlert: {
@@ -3481,9 +3499,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                           notificationOnly: Boolean(prev.sunriseAlert?.notificationOnly),
                                           offsetMinutes: prev.sunriseAlert?.offsetMinutes ?? 0,
                                         },
-                                      }))
-                                    }
-                                    className="flex-1 bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
+                                      }));
+                                    }}
+                                    className="w-full bg-white border border-amber-300 rounded-lg px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
                                   >
                                     {SUNRISE_AUDIO_OPTIONS.map((opt) => (
                                       <option key={opt.id} value={opt.id}>
@@ -3491,27 +3509,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       </option>
                                     ))}
                                   </select>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (playingReminderTrack === 'sunrise_preview') {
-                                        soundService.stopAudio();
-                                        setPlayingReminderTrack(null);
-                                      } else {
-                                        const opt =
-                                          SUNRISE_AUDIO_OPTIONS.find((o) => o.id === sunriseCfg.audioFile) ||
-                                          SUNRISE_AUDIO_OPTIONS[0];
-                                        handleAuditionReminderAudio(
-                                          'sunrise_preview',
-                                          opt.filePath,
-                                          'sunrise'
-                                        );
-                                      }
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 hover:bg-amber-50 text-[#104B40] text-[11px] font-bold shrink-0 cursor-pointer"
-                                  >
-                                    {playingReminderTrack === 'sunrise_preview' ? 'إيقاف' : 'استماع'}
-                                  </button>
+                                  {(() => {
+                                    const opt =
+                                      SUNRISE_AUDIO_OPTIONS.find((o) => o.id === sunriseCfg.audioFile) ||
+                                      SUNRISE_AUDIO_OPTIONS[0];
+                                    return (
+                                      <AudioPreviewControls
+                                        compact
+                                        trackId={opt.id}
+                                        trackLabel={opt.title}
+                                        filePath={opt.filePath}
+                                        onPlay={() =>
+                                          soundService.playSunriseAlert(
+                                            opt.id,
+                                            undefined,
+                                            undefined,
+                                            sunriseCfg.volumePercent ?? 85
+                                          )
+                                        }
+                                      />
+                                    );
+                                  })()}
                                 </div>
 
                                 <div className="flex items-center justify-between gap-2">
@@ -3642,10 +3660,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   </select>
                                 </div>
 
-                                <div className="flex items-center gap-2">
+                                <div className="space-y-2">
                                   <select
                                     value={sunsetCfg.audioFile || 'sunrise_sunset_tasbih'}
-                                    onChange={(e) =>
+                                    onChange={(e) => {
+                                      soundService.stopAudio();
                                       handleUpdateReminder((prev) => ({
                                         ...prev,
                                         sunsetAlert: {
@@ -3655,9 +3674,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                           notificationOnly: Boolean(prev.sunsetAlert?.notificationOnly),
                                           offsetMinutes: prev.sunsetAlert?.offsetMinutes ?? 0,
                                         },
-                                      }))
-                                    }
-                                    className="flex-1 bg-white border border-[#D6C18D] rounded-lg px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
+                                      }));
+                                    }}
+                                    className="w-full bg-white border border-[#D6C18D] rounded-lg px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
                                   >
                                     {SUNSET_AUDIO_OPTIONS.map((opt) => (
                                       <option key={opt.id} value={opt.id}>
@@ -3665,27 +3684,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       </option>
                                     ))}
                                   </select>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (playingReminderTrack === 'sunset_preview') {
-                                        soundService.stopAudio();
-                                        setPlayingReminderTrack(null);
-                                      } else {
-                                        const opt =
-                                          SUNSET_AUDIO_OPTIONS.find((o) => o.id === sunsetCfg.audioFile) ||
-                                          SUNSET_AUDIO_OPTIONS[0];
-                                        handleAuditionReminderAudio(
-                                          'sunset_preview',
-                                          opt.filePath,
-                                          'sunset'
-                                        );
-                                      }
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-white border border-[#D6C18D] hover:bg-[#FAF4E4] text-[#104B40] text-[11px] font-bold shrink-0 cursor-pointer"
-                                  >
-                                    {playingReminderTrack === 'sunset_preview' ? 'إيقاف' : 'استماع'}
-                                  </button>
+                                  {(() => {
+                                    const opt =
+                                      SUNSET_AUDIO_OPTIONS.find((o) => o.id === sunsetCfg.audioFile) ||
+                                      SUNSET_AUDIO_OPTIONS[0];
+                                    return (
+                                      <AudioPreviewControls
+                                        compact
+                                        trackId={opt.id}
+                                        trackLabel={opt.title}
+                                        filePath={opt.filePath}
+                                        onPlay={() =>
+                                          soundService.playSunsetAlert(
+                                            opt.id,
+                                            undefined,
+                                            undefined,
+                                            sunsetCfg.volumePercent ?? 85
+                                          )
+                                        }
+                                      />
+                                    );
+                                  })()}
                                 </div>
 
                                 <div className="flex items-center justify-between gap-2">
@@ -3743,33 +3762,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         );
                       })()}
 
-                      {/* Duha Prayer Alert Configuration */}
+                      {/* Duha Prayer Alert Configuration (Fixed 10:00 AM Local Globally) */}
                       {(() => {
-                        const sunriseP = ramadanPrayers.find((p) => p.key === 'sunrise');
                         const duhaCfg = reminderSettings.duhaAlert || {
                           enabled: true,
+                          fixedTime: '10:00',
                           minutesAfterSunrise: 20,
                           audioFile: 'duha_surah',
                           volumePercent: 90,
                           notificationOnly: false,
                         };
-                        const duhaCalcTime = sunriseP
-                          ? new Date(
-                              sunriseP.timestamp.getTime() + (duhaCfg.minutesAfterSunrise ?? 20) * 60000
-                            ).toLocaleTimeString(currentLang === 'ar' ? 'ar-EG' : 'en-US', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })
-                          : '--:--';
+                        const opt =
+                          DUHA_AUDIO_OPTIONS.find((o) => o.id === duhaCfg.audioFile) ||
+                          DUHA_AUDIO_OPTIONS[0];
                         return (
                           <div className="moazen-widget p-3 rounded-xl border border-[#D6C18D] bg-white space-y-2.5 text-xs">
                             <div className="flex items-center justify-between gap-2">
                               <div>
                                 <span className="font-black text-[#104B40] block">
-                                  تنبيه صلاة الضحى ({duhaCalcTime})
+                                  تنبيه صلاة الضحى (ثابت الساعة 10:00 صباحاً)
                                 </span>
-                                <span className="text-[10px] text-gray-500 block">
-                                  يُحسب تلقائياً بعد الشروق بـ {duhaCfg.minutesAfterSunrise ?? 20} دقيقة ويصل في الخلفية
+                                <span className="text-[10px] text-[#4B5B58] block">
+                                  موعد ثابت في الساعة 10:00 ص بالتوقيت المحلي لموقعك في جميع دول العالم — مستقل تماماً عن ودجت مواقيت الصلاة
                                 </span>
                               </div>
                               <input
@@ -3780,6 +3794,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     ...prev,
                                     duhaAlert: {
                                       enabled: e.target.checked,
+                                      fixedTime: prev.duhaAlert?.fixedTime || '10:00',
                                       minutesAfterSunrise: prev.duhaAlert?.minutesAfterSunrise ?? 20,
                                       audioFile: prev.duhaAlert?.audioFile || 'duha_surah',
                                       volumePercent: prev.duhaAlert?.volumePercent ?? 90,
@@ -3792,77 +3807,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </div>
 
                             {duhaCfg.enabled !== false && (
-                              <div className="space-y-2 pt-2 border-t border-gray-100">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[10.5px] font-bold text-gray-700">
-                                    توقيت التنبيه بعد الشروق:
-                                  </span>
-                                  <select
-                                    value={duhaCfg.minutesAfterSunrise ?? 20}
-                                    onChange={(e) =>
-                                      handleUpdateReminder((prev) => ({
-                                        ...prev,
-                                        duhaAlert: {
-                                          enabled: prev.duhaAlert?.enabled !== false,
-                                          minutesAfterSunrise: Number(e.target.value) || 20,
-                                          audioFile: prev.duhaAlert?.audioFile || 'duha_surah',
-                                          volumePercent: prev.duhaAlert?.volumePercent ?? 90,
-                                          notificationOnly: Boolean(prev.duhaAlert?.notificationOnly),
-                                        },
-                                      }))
-                                    }
-                                    className="bg-gray-50 border border-gray-200 rounded-lg px-2 py-1 text-[11px] font-bold text-[#104B40]"
-                                  >
-                                    <option value={15}>بعد الشروق بـ 15 دقيقة</option>
-                                    <option value={20}>بعد الشروق بـ 20 دقيقة (السنة)</option>
-                                    <option value={30}>بعد الشروق بـ 30 دقيقة</option>
-                                    <option value={45}>بعد الشروق بـ 45 دقيقة</option>
-                                    <option value={60}>بعد الشروق بـ 60 دقيقة</option>
-                                    <option value={90}>بعد الشروق بـ 90 دقيقة</option>
-                                  </select>
-                                </div>
+                              <div className="space-y-2 pt-2 border-t border-[#D6C18D]/40">
+                                <select
+                                  value={duhaCfg.audioFile || 'duha_surah'}
+                                  onChange={(e) => {
+                                    soundService.stopAudio();
+                                    handleUpdateReminder((prev) => ({
+                                      ...prev,
+                                      duhaAlert: {
+                                        enabled: prev.duhaAlert?.enabled !== false,
+                                        fixedTime: prev.duhaAlert?.fixedTime || '10:00',
+                                        minutesAfterSunrise: prev.duhaAlert?.minutesAfterSunrise ?? 20,
+                                        audioFile: e.target.value,
+                                        volumePercent: prev.duhaAlert?.volumePercent ?? 90,
+                                        notificationOnly: Boolean(prev.duhaAlert?.notificationOnly),
+                                      },
+                                    }));
+                                  }}
+                                  className="w-full bg-white border border-[#D6C18D] rounded-lg px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
+                                >
+                                  {DUHA_AUDIO_OPTIONS.map((o) => (
+                                    <option key={o.id} value={o.id}>
+                                      {o.title}
+                                    </option>
+                                  ))}
+                                </select>
 
-                                <div className="flex items-center gap-2">
-                                  <select
-                                    value={duhaCfg.audioFile || 'duha_surah'}
-                                    onChange={(e) =>
-                                      handleUpdateReminder((prev) => ({
-                                        ...prev,
-                                        duhaAlert: {
-                                          enabled: prev.duhaAlert?.enabled !== false,
-                                          minutesAfterSunrise: prev.duhaAlert?.minutesAfterSunrise ?? 20,
-                                          audioFile: e.target.value,
-                                          volumePercent: prev.duhaAlert?.volumePercent ?? 90,
-                                          notificationOnly: Boolean(prev.duhaAlert?.notificationOnly),
-                                        },
-                                      }))
-                                    }
-                                    className="flex-1 bg-white border border-gray-200 rounded-lg px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
-                                  >
-                                    {DUHA_AUDIO_OPTIONS.map((opt) => (
-                                      <option key={opt.id} value={opt.id}>
-                                        {opt.title}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (playingReminderTrack === 'duha_surah') {
-                                        soundService.stopAudio();
-                                        setPlayingReminderTrack(null);
-                                      } else {
-                                        const opt =
-                                          DUHA_AUDIO_OPTIONS.find((o) => o.id === duhaCfg.audioFile) ||
-                                          DUHA_AUDIO_OPTIONS[0];
-                                        handleAuditionReminderAudio('duha_surah', opt.filePath, 'duha');
-                                      }
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg bg-white border border-gray-200 hover:bg-amber-50 text-[#172A28] text-[11px] font-bold cursor-pointer shrink-0"
-                                  >
-                                    {playingReminderTrack === 'duha_surah' ? 'إيقاف' : 'استماع'}
-                                  </button>
-                                </div>
+                                <AudioPreviewControls
+                                  compact
+                                  trackId={opt.id}
+                                  trackLabel={opt.title}
+                                  filePath={opt.filePath || DUHA_AUDIO_FILE}
+                                  onPlay={() =>
+                                    soundService.playDuha(
+                                      undefined,
+                                      undefined,
+                                      duhaCfg.volumePercent ?? 90,
+                                      opt.id
+                                    )
+                                  }
+                                />
 
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[10px] font-bold text-gray-700">
@@ -3880,6 +3864,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         ...prev,
                                         duhaAlert: {
                                           enabled: prev.duhaAlert?.enabled !== false,
+                                          fixedTime: prev.duhaAlert?.fixedTime || '10:00',
                                           minutesAfterSunrise: prev.duhaAlert?.minutesAfterSunrise ?? 20,
                                           audioFile: prev.duhaAlert?.audioFile || 'duha_surah',
                                           volumePercent: Number(e.target.value),
@@ -3903,6 +3888,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                         ...prev,
                                         duhaAlert: {
                                           enabled: prev.duhaAlert?.enabled !== false,
+                                          fixedTime: prev.duhaAlert?.fixedTime || '10:00',
                                           minutesAfterSunrise: prev.duhaAlert?.minutesAfterSunrise ?? 20,
                                           audioFile: prev.duhaAlert?.audioFile || 'duha_surah',
                                           volumePercent: prev.duhaAlert?.volumePercent ?? 90,
@@ -3959,27 +3945,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {/* 6. Azkar & Reminders Subpage */}
                 {activeWidgetId === 'azkar_reminders' && (
                   <div className="space-y-2.5">
-                    {/* Group 1: Morning & Evening Azkar */}
+                    {/* Group 1a: Morning Azkar */}
                     <div className="moazen-widget rounded-2xl border border-[#D6C18D] overflow-hidden shadow-2xs">
                       <button
                         type="button"
-                        onClick={() => toggleGroup('azkar_sabah_massa')}
+                        onClick={() => toggleGroup('azkar_sabah')}
                         className="w-full p-3.5 flex items-center justify-between text-right cursor-pointer hover:bg-gray-50/70"
                       >
-                        <span className="text-xs font-black text-gray-900">
-                          أذكار الصباح وأذكار المساء (تصل مرة واحدة في موعدها)
-                        </span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-black text-gray-900 truncate">
+                            أذكار الصباح المباركة (تصل مرة واحدة في موعدها)
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                              reminderSettings.morningAzkar.enabled
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-gray-100 text-gray-500'
+                            }`}
+                          >
+                            {reminderSettings.morningAzkar.enabled
+                              ? reminderSettings.morningAzkar.startTime || '08:00'
+                              : 'معطّل'}
+                          </span>
+                        </div>
                         <ChevronDown
-                          className={`w-4 h-4 text-gray-500 transition-transform ${
-                            expandedGroup === 'azkar_sabah_massa'
+                          className={`w-4 h-4 text-gray-500 transition-transform shrink-0 ${
+                            expandedGroup === 'azkar_sabah'
                               ? 'rotate-180 text-[#104B40]'
                               : ''
                           }`}
                         />
                       </button>
-                      {expandedGroup === 'azkar_sabah_massa' && (
+                      {expandedGroup === 'azkar_sabah' && (
                         <div className="p-3.5 bg-[#FAF4E4]/75 border-t border-[#D6C18D]/50 space-y-2.5">
-                          {/* Morning Azkar */}
                           <div className="moazen-widget rounded-2xl p-3 border border-[#D6C18D] shadow-2xs space-y-2.5">
                             <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                               <div className="flex items-center gap-2">
@@ -4023,45 +4021,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   }
                                 />
 
-                                {/* Independent Morning Audio & Volume & Notification Only */}
-                                <div className="flex items-center gap-2">
-                                  <select
-                                    value={reminderSettings.morningAzkar.audioFile || 'azkar_sabah_1'}
-                                    onChange={(e) =>
-                                      handleUpdateReminder((prev) => ({
-                                        ...prev,
-                                        morningAzkar: {
-                                          ...prev.morningAzkar,
-                                          audioFile: e.target.value,
-                                        },
-                                      }))
-                                    }
-                                    className="flex-1 bg-white border border-[#D6C18D] rounded-xl px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
-                                  >
-                                    {MORNING_AZKAR_AUDIO_OPTIONS.map((opt) => (
-                                      <option key={opt.id} value={opt.id}>
-                                        {opt.title}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const opt =
-                                        MORNING_AZKAR_AUDIO_OPTIONS.find(
-                                          (o) => o.id === reminderSettings.morningAzkar.audioFile
-                                        ) || MORNING_AZKAR_AUDIO_OPTIONS[0];
-                                      handleAuditionReminderAudio(
-                                        'morning_azkar_preview',
-                                        opt.filePath,
-                                        'azkar_morning'
-                                      );
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-xl bg-[#104B40] text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                                  >
-                                    {playingReminderTrack === 'morning_azkar_preview' ? 'إيقاف' : 'استماع'}
-                                  </button>
-                                </div>
+                                <select
+                                  value={reminderSettings.morningAzkar.audioFile || 'azkar_sabah_1'}
+                                  onChange={(e) => {
+                                    soundService.stopAudio();
+                                    handleUpdateReminder((prev) => ({
+                                      ...prev,
+                                      morningAzkar: {
+                                        ...prev.morningAzkar,
+                                        audioFile: e.target.value,
+                                      },
+                                    }));
+                                  }}
+                                  className="w-full bg-white border border-[#D6C18D] rounded-xl px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
+                                >
+                                  {MORNING_AZKAR_AUDIO_OPTIONS.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>
+                                      {opt.title}
+                                    </option>
+                                  ))}
+                                </select>
+
+                                {(() => {
+                                  const morningOpt =
+                                    MORNING_AZKAR_AUDIO_OPTIONS.find(
+                                      (o) => o.id === reminderSettings.morningAzkar.audioFile
+                                    ) || MORNING_AZKAR_AUDIO_OPTIONS[0];
+                                  return (
+                                    <AudioPreviewControls
+                                      compact
+                                      trackId={morningOpt.id}
+                                      trackLabel={morningOpt.title}
+                                      filePath={morningOpt.filePath}
+                                      onPlay={() =>
+                                        soundService.playTrack(
+                                          morningOpt.filePath,
+                                          morningOpt.id,
+                                          'azkar_morning',
+                                          undefined,
+                                          undefined,
+                                          reminderSettings.morningAzkar.volumePercent ?? 100
+                                        )
+                                      }
+                                    />
+                                  );
+                                })()}
 
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[10.5px] font-bold text-gray-700">
@@ -4109,9 +4113,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 </label>
                               </div>
                             )}
-                          </div>
 
-                          {/* Evening Azkar */}
+                            <button
+                              type="button"
+                              onClick={() => setAzkarPreviewCategory('sabah')}
+                              className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#104B40] to-[#175F50] hover:from-[#0C3E34] hover:to-[#135144] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer border border-[#C5A059]/50"
+                            >
+                              <Sun className="w-3.5 h-3.5 text-amber-300" />
+                              <span>معاينة أذكار الصباح (للقراءة فقط)</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Group 1b-evening: Dedicated Full Evening Azkar Controls */}
+                    <div className="moazen-widget rounded-2xl border border-[#D6C18D] overflow-hidden shadow-2xs">
+                      <button
+                        type="button"
+                        onClick={() => toggleGroup('azkar_massa')}
+                        className="w-full p-3.5 flex items-center justify-between text-right cursor-pointer hover:bg-gray-50/70"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-black text-gray-900 truncate">
+                            أذكار المساء المباركة (التحكم الكامل في الموعد والصوت)
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                              reminderSettings.eveningAzkar.enabled
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-gray-100 text-gray-500'
+                            }`}
+                          >
+                            {reminderSettings.eveningAzkar.enabled
+                              ? reminderSettings.eveningAzkar.startTime || '21:00'
+                              : 'معطّل'}
+                          </span>
+                        </div>
+                        <ChevronDown
+                          className={`w-4 h-4 text-gray-500 transition-transform shrink-0 ${
+                            expandedGroup === 'azkar_massa'
+                              ? 'rotate-180 text-[#104B40]'
+                              : ''
+                          }`}
+                        />
+                      </button>
+                      {expandedGroup === 'azkar_massa' && (
+                        <div className="p-3.5 bg-[#FAF4E4]/75 border-t border-[#D6C18D]/50 space-y-2.5">
                           <div className="moazen-widget rounded-2xl p-3 border border-[#D6C18D] shadow-2xs space-y-2.5">
                             <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                               <div className="flex items-center gap-2">
@@ -4119,12 +4167,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 <div>
                                   <h5 className="text-xs font-black text-gray-900">أذكار المساء المباركة</h5>
                                   <span className="text-[10px] text-gray-500 font-sans">
-                                    تصل مرة واحدة يومياً في موعدها المحدد
+                                    تصل مرة واحدة يومياً في موعدها المحدد دون إنترنت
                                   </span>
                                 </div>
                               </div>
                               <input
                                 type="checkbox"
+                                aria-label="تفعيل تذكير أذكار المساء"
                                 checked={reminderSettings.eveningAzkar.enabled}
                                 onChange={(e) =>
                                   handleUpdateReminder((prev) => ({
@@ -4155,45 +4204,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   }
                                 />
 
-                                {/* Independent Evening Audio & Volume & Notification Only */}
-                                <div className="flex items-center gap-2">
-                                  <select
-                                    value={reminderSettings.eveningAzkar.audioFile || 'azkar_massa_1'}
-                                    onChange={(e) =>
-                                      handleUpdateReminder((prev) => ({
-                                        ...prev,
-                                        eveningAzkar: {
-                                          ...prev.eveningAzkar,
-                                          audioFile: e.target.value,
-                                        },
-                                      }))
-                                    }
-                                    className="flex-1 bg-white border border-[#D6C18D] rounded-xl px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
-                                  >
-                                    {EVENING_AZKAR_AUDIO_OPTIONS.map((opt) => (
-                                      <option key={opt.id} value={opt.id}>
-                                        {opt.title}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const opt =
-                                        EVENING_AZKAR_AUDIO_OPTIONS.find(
-                                          (o) => o.id === reminderSettings.eveningAzkar.audioFile
-                                        ) || EVENING_AZKAR_AUDIO_OPTIONS[0];
-                                      handleAuditionReminderAudio(
-                                        'evening_azkar_preview',
-                                        opt.filePath,
-                                        'azkar_evening'
-                                      );
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-xl bg-[#104B40] text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                                  >
-                                    {playingReminderTrack === 'evening_azkar_preview' ? 'إيقاف' : 'استماع'}
-                                  </button>
-                                </div>
+                                <select
+                                  value={reminderSettings.eveningAzkar.audioFile || 'azkar_massa_1'}
+                                  onChange={(e) => {
+                                    soundService.stopAudio();
+                                    handleUpdateReminder((prev) => ({
+                                      ...prev,
+                                      eveningAzkar: {
+                                        ...prev.eveningAzkar,
+                                        audioFile: e.target.value,
+                                      },
+                                    }));
+                                  }}
+                                  className="w-full bg-white border border-[#D6C18D] rounded-xl px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
+                                >
+                                  {EVENING_AZKAR_AUDIO_OPTIONS.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>
+                                      {opt.title}
+                                    </option>
+                                  ))}
+                                </select>
+
+                                {(() => {
+                                  const eveningOpt =
+                                    EVENING_AZKAR_AUDIO_OPTIONS.find(
+                                      (o) => o.id === reminderSettings.eveningAzkar.audioFile
+                                    ) || EVENING_AZKAR_AUDIO_OPTIONS[0];
+                                  return (
+                                    <AudioPreviewControls
+                                      compact
+                                      trackId={eveningOpt.id}
+                                      trackLabel={eveningOpt.title}
+                                      filePath={eveningOpt.filePath}
+                                      onPlay={() =>
+                                        soundService.playTrack(
+                                          eveningOpt.filePath,
+                                          eveningOpt.id,
+                                          'azkar_evening',
+                                          undefined,
+                                          undefined,
+                                          reminderSettings.eveningAzkar.volumePercent ?? 100
+                                        )
+                                      }
+                                    />
+                                  );
+                                })()}
 
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[10.5px] font-bold text-gray-700">
@@ -4241,60 +4296,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 </label>
                               </div>
                             )}
-                          </div>
 
-                          {reminderSettings.morningAzkar.enabled &&
-                            reminderSettings.eveningAzkar.enabled &&
-                            areAzkarTimesColliding(
-                              reminderSettings.morningAzkar.startTime,
-                              reminderSettings.eveningAzkar.startTime
-                            ) && (
-                              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-2">
-                                <AlertTriangle className="w-4 h-4 shrink-0" />
-                                <span>
-                                  تنبيه: وقت أذكار الصباح مطابق لوقت أذكار المساء؛ يُنصح بالمباعدة بينهما لتفادي تداخل الصوتين.
-                                </span>
-                              </div>
-                            )}
+                            {reminderSettings.morningAzkar.enabled &&
+                              reminderSettings.eveningAzkar.enabled &&
+                              areAzkarTimesColliding(
+                                reminderSettings.morningAzkar.startTime,
+                                reminderSettings.eveningAzkar.startTime
+                              ) && (
+                                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-bold flex items-center gap-2">
+                                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                                  <span>
+                                    تنبيه: وقت أذكار المساء مطابق لوقت أذكار الصباح؛ يُنصح بالمباعدة بينهما لتفادي تداخل الصوتين.
+                                  </span>
+                                </div>
+                              )}
 
-                          {/* Read-Only Morning & Evening Azkar Preview Card */}
-                          <div className="moazen-widget rounded-2xl p-3 border border-[#C5A059]/45 shadow-2xs space-y-2.5">
-                            <div className="flex items-center gap-2">
-                              <BookOpen className="w-4 h-4 text-[#104B40]" />
-                              <div>
-                                <h5 className="text-xs font-black text-[#104B40]">
-                                  معاينة نصوص الأذكار داخل الإعدادات
-                                </h5>
-                                <span className="text-[10px] text-[#4B5B58] block font-sans">
-                                  تصفح أذكار الصباح والمساء كاملة مع عدد التكرارات والفضل (للقراءة فقط دون تغيير العداد)
-                                </span>
-                              </div>
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setAzkarPreviewCategory('sabah')}
-                                className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#104B40] to-[#175F50] hover:from-[#0C3E34] hover:to-[#135144] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer border border-[#C5A059]/50"
-                              >
-                                <Sun className="w-3.5 h-3.5 text-amber-300" />
-                                <span>معاينة أذكار الصباح</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setAzkarPreviewCategory('masaa')}
-                                className="w-full py-2.5 px-3 rounded-xl bg-[#FAF6EA] hover:bg-[#F3ECD6] text-[#104B40] text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer border border-[#C5A059]/65"
-                              >
-                                <Moon className="w-3.5 h-3.5 text-[#9A7732]" />
-                                <span>معاينة أذكار المساء</span>
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setAzkarPreviewCategory('masaa')}
+                              className="w-full py-2.5 px-3 rounded-xl bg-[#FAF6EA] hover:bg-[#F3ECD6] text-[#104B40] text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition-all active:scale-[0.98] cursor-pointer border border-[#C5A059]/65"
+                            >
+                              <Moon className="w-3.5 h-3.5 text-[#9A7732]" />
+                              <span>معاينة أذكار المساء (للقراءة فقط)</span>
+                            </button>
                           </div>
                         </div>
                       )}
                     </div>
 
-                    {/* Group 1b: Friday Surah Al-Kahf Verses 1-3 */}
+                    {/* Group 1b: Friday Sunnah Controls (3 Independent Reminders) */}
                     {(() => {
+                      const groomingCfg = reminderSettings.fridayGrooming || {
+                        enabled: true,
+                        time: '10:30',
+                        audioFile: 'friday_dosari_jumuah',
+                        volumePercent: 90,
+                        notificationOnly: false,
+                      };
+                      const kahfReadCfg = reminderSettings.fridayKahfRead || {
+                        enabled: true,
+                        time: '11:00',
+                      };
                       const kahfCfg = reminderSettings.fridayKahf || {
                         enabled: true,
                         time: '10:00',
@@ -4302,25 +4344,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         volumePercent: 90,
                         notificationOnly: false,
                       };
+                      const groomingOpt =
+                        FRIDAY_GROOMING_AUDIO_OPTIONS.find(
+                          (o) => o.id === groomingCfg.audioFile
+                        ) || FRIDAY_GROOMING_AUDIO_OPTIONS[0];
+                      const kahfOpt =
+                        FRIDAY_KAHF_AUDIO_OPTIONS.find((o) => o.id === kahfCfg.audioFile) ||
+                        FRIDAY_KAHF_AUDIO_OPTIONS[0];
+
                       return (
                         <div className="moazen-widget rounded-2xl border border-[#D6C18D] overflow-hidden shadow-2xs">
                           <button
                             type="button"
                             onClick={() => toggleGroup('azkar_friday_kahf')}
-                            className="w-full p-3.5 flex items-center justify-between text-right cursor-pointer hover:bg-gray-50/70"
+                            className="w-full p-3.5 flex items-center justify-between text-right cursor-pointer hover:bg-[#F3E8CE]/40"
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               <span className="text-xs font-black text-gray-900 truncate">
-                                سورة الكهف – الآيات ١ إلى ٣ (تنبيه أسبوعي كل جمعة)
+                                تنبيهات يوم الجمعة (التطيب والاستحمام، وقراءة الكهف، والآيات ١–٣)
                               </span>
                               <span
                                 className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                                  kahfCfg.enabled !== false
+                                  kahfCfg.enabled !== false ||
+                                  groomingCfg.enabled !== false ||
+                                  kahfReadCfg.enabled !== false
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : 'bg-gray-100 text-gray-500'
                                 }`}
                               >
-                                {kahfCfg.enabled !== false ? `الجمعة ${kahfCfg.time || '10:00'}` : 'معطّل'}
+                                {kahfCfg.enabled !== false ||
+                                groomingCfg.enabled !== false ||
+                                kahfReadCfg.enabled !== false
+                                  ? 'مفعّل'
+                                  : 'معطّل'}
                               </span>
                             </div>
                             <ChevronDown
@@ -4331,11 +4387,141 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </button>
                           {expandedGroup === 'azkar_friday_kahf' && (
                             <div className="p-3.5 bg-[#FAF4E4]/75 border-t border-[#D6C18D]/50 space-y-3">
+                              {/* 1. Friday Grooming & Bathing */}
+                              <div className="moazen-widget rounded-2xl p-3 border border-[#D6C18D] shadow-2xs space-y-2.5">
+                                <div className="flex items-center justify-between pb-2 border-b border-[#D6C18D]/40">
+                                  <div>
+                                    <h5 className="text-xs font-black text-[#104B40]">
+                                      ١. التذكير بالتطيب والاستحمام (يوم الجمعة)
+                                    </h5>
+                                    <span className="text-[10px] text-[#4B5B58] font-sans">
+                                      تلاوة وموعظة للشيخ ياسر الدوسري
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="checkbox"
+                                    checked={groomingCfg.enabled !== false}
+                                    onChange={(e) =>
+                                      handleUpdateReminder((prev) => ({
+                                        ...prev,
+                                        fridayGrooming: {
+                                          enabled: e.target.checked,
+                                          time: prev.fridayGrooming?.time || '10:30',
+                                          audioFile:
+                                            prev.fridayGrooming?.audioFile || 'friday_dosari_jumuah',
+                                          volumePercent: prev.fridayGrooming?.volumePercent ?? 90,
+                                          notificationOnly: Boolean(
+                                            prev.fridayGrooming?.notificationOnly
+                                          ),
+                                        },
+                                      }))
+                                    }
+                                    className="w-5 h-5 accent-[#104B40] rounded cursor-pointer"
+                                  />
+                                </div>
+                                {groomingCfg.enabled !== false && (
+                                  <div className="space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[10.5px] font-bold text-[#374B47]">
+                                        الساعة كل جمعة:
+                                      </span>
+                                      <input
+                                        type="time"
+                                        dir="ltr"
+                                        value={groomingCfg.time || '10:30'}
+                                        onChange={(e) =>
+                                          handleUpdateReminder((prev) => ({
+                                            ...prev,
+                                            fridayGrooming: {
+                                              enabled: prev.fridayGrooming?.enabled !== false,
+                                              time: e.target.value || '10:30',
+                                              audioFile:
+                                                prev.fridayGrooming?.audioFile ||
+                                                'friday_dosari_jumuah',
+                                              volumePercent: prev.fridayGrooming?.volumePercent ?? 90,
+                                              notificationOnly: Boolean(
+                                                prev.fridayGrooming?.notificationOnly
+                                              ),
+                                            },
+                                          }))
+                                        }
+                                        className="bg-white border border-[#D6C18D] rounded-lg px-2 py-1 text-xs font-black text-[#104B40]"
+                                      />
+                                    </div>
+                                    <AudioPreviewControls
+                                      compact
+                                      trackId={groomingOpt.id}
+                                      trackLabel={groomingOpt.title}
+                                      filePath={groomingOpt.filePath || FRIDAY_DOSARI_AUDIO_PATH}
+                                      onPlay={() =>
+                                        soundService.playFridayGrooming(
+                                          groomingOpt.id,
+                                          undefined,
+                                          undefined,
+                                          groomingCfg.volumePercent ?? 90
+                                        )
+                                      }
+                                    />
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* 2. Reading Surah Al-Kahf Notification */}
+                              <div className="moazen-widget rounded-2xl p-3 border border-[#D6C18D] shadow-2xs space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <div>
+                                    <h5 className="text-xs font-black text-[#104B40]">
+                                      ٢. التذكير بقراءة سورة الكهف يوم الجمعة
+                                    </h5>
+                                    <span className="text-[10px] text-[#4B5B58] font-sans">
+                                      تنبيه نصي مستقل لقراءة سورة الكهف كاملة
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="checkbox"
+                                    checked={kahfReadCfg.enabled !== false}
+                                    onChange={(e) =>
+                                      handleUpdateReminder((prev) => ({
+                                        ...prev,
+                                        fridayKahfRead: {
+                                          enabled: e.target.checked,
+                                          time: prev.fridayKahfRead?.time || '11:00',
+                                        },
+                                      }))
+                                    }
+                                    className="w-5 h-5 accent-[#104B40] rounded cursor-pointer"
+                                  />
+                                </div>
+                                {kahfReadCfg.enabled !== false && (
+                                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#D6C18D]/40">
+                                    <span className="text-[10.5px] font-bold text-[#374B47]">
+                                      الساعة كل جمعة:
+                                    </span>
+                                    <input
+                                      type="time"
+                                      dir="ltr"
+                                      value={kahfReadCfg.time || '11:00'}
+                                      onChange={(e) =>
+                                        handleUpdateReminder((prev) => ({
+                                          ...prev,
+                                          fridayKahfRead: {
+                                            enabled: prev.fridayKahfRead?.enabled !== false,
+                                            time: e.target.value || '11:00',
+                                          },
+                                        }))
+                                      }
+                                      className="bg-white border border-[#D6C18D] rounded-lg px-2 py-1 text-xs font-black text-[#104B40]"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* 3. Friday Kahf 1-3 Audio */}
                               <div className="moazen-widget rounded-2xl p-3 border border-[#D6C18D] shadow-2xs space-y-2.5">
                                 <div className="flex items-center justify-between pb-2 border-b border-gray-100">
                                   <div>
                                     <h5 className="text-xs font-black text-gray-900">
-                                      سورة الكهف – الآيات ١ إلى ٣
+                                      ٣. سورة الكهف – الآيات ١ إلى ٣ (إشعار صوتي)
                                     </h5>
                                     <span className="text-[10px] text-gray-500 font-sans">
                                       يعمل تلقائياً كل يوم جمعة في الموعد المختار دون إنترنت
@@ -4380,47 +4566,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       }
                                     />
 
-                                    <div className="flex items-center gap-2">
-                                      <select
-                                        value={kahfCfg.audioFile || 'kahf_1_3_friday'}
-                                        onChange={(e) =>
-                                          handleUpdateReminder((prev) => ({
-                                            ...prev,
-                                            fridayKahf: {
-                                              enabled: prev.fridayKahf?.enabled !== false,
-                                              time: prev.fridayKahf?.time || '10:00',
-                                              audioFile: e.target.value,
-                                              volumePercent: prev.fridayKahf?.volumePercent ?? 90,
-                                              notificationOnly: Boolean(prev.fridayKahf?.notificationOnly),
-                                            },
-                                          }))
-                                        }
-                                        className="flex-1 bg-white border border-[#D6C18D] rounded-xl px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
-                                      >
-                                        {FRIDAY_KAHF_AUDIO_OPTIONS.map((opt) => (
-                                          <option key={opt.id} value={opt.id}>
-                                            {opt.title}
-                                          </option>
-                                        ))}
-                                      </select>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const opt =
-                                            FRIDAY_KAHF_AUDIO_OPTIONS.find(
-                                              (o) => o.id === kahfCfg.audioFile
-                                            ) || FRIDAY_KAHF_AUDIO_OPTIONS[0];
-                                          handleAuditionReminderAudio(
-                                            'kahf_friday_preview',
-                                            opt.filePath,
-                                            'friday_kahf'
-                                          );
-                                        }}
-                                        className="px-2.5 py-1.5 rounded-xl bg-[#104B40] text-white text-[11px] font-bold shrink-0 cursor-pointer"
-                                      >
-                                        {playingReminderTrack === 'kahf_friday_preview' ? 'إيقاف' : 'معاينة'}
-                                      </button>
-                                    </div>
+                                    <select
+                                      value={kahfCfg.audioFile || 'kahf_1_3_friday'}
+                                      onChange={(e) => {
+                                        soundService.stopAudio();
+                                        handleUpdateReminder((prev) => ({
+                                          ...prev,
+                                          fridayKahf: {
+                                            enabled: prev.fridayKahf?.enabled !== false,
+                                            time: prev.fridayKahf?.time || '10:00',
+                                            audioFile: e.target.value,
+                                            volumePercent: prev.fridayKahf?.volumePercent ?? 90,
+                                            notificationOnly: Boolean(prev.fridayKahf?.notificationOnly),
+                                          },
+                                        }));
+                                      }}
+                                      className="w-full bg-white border border-[#D6C18D] rounded-xl px-2 py-1.5 text-[11px] font-bold text-[#172A28]"
+                                    >
+                                      {FRIDAY_KAHF_AUDIO_OPTIONS.map((opt) => (
+                                        <option key={opt.id} value={opt.id}>
+                                          {opt.title}
+                                        </option>
+                                      ))}
+                                    </select>
+
+                                    <AudioPreviewControls
+                                      compact
+                                      trackId={kahfOpt.id}
+                                      trackLabel={kahfOpt.title}
+                                      filePath={kahfOpt.filePath}
+                                      onPlay={() =>
+                                        soundService.playFridayKahf(
+                                          kahfOpt.id,
+                                          undefined,
+                                          undefined,
+                                          kahfCfg.volumePercent ?? 90
+                                        )
+                                      }
+                                    />
 
                                     <div className="flex items-center justify-between gap-2">
                                       <span className="text-[10.5px] font-bold text-gray-700">
@@ -4464,6 +4647,169 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                               time: prev.fridayKahf?.time || '10:00',
                                               audioFile: prev.fridayKahf?.audioFile || 'kahf_1_3_friday',
                                               volumePercent: prev.fridayKahf?.volumePercent ?? 90,
+                                              notificationOnly: e.target.checked,
+                                            },
+                                          }))
+                                        }
+                                        className="w-4 h-4 accent-[#104B40] cursor-pointer"
+                                      />
+                                    </label>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Group 1c: Daily 9:00 PM Surah Al-Mulk Reminder */}
+                    {(() => {
+                      const mulkCfg = reminderSettings.surahMulk || {
+                        enabled: true,
+                        time: '21:00',
+                        audioFile: 'surah_mulk_9pm',
+                        volumePercent: 90,
+                        notificationOnly: false,
+                      };
+                      const mulkOpt =
+                        SURAH_MULK_AUDIO_OPTIONS.find((o) => o.id === mulkCfg.audioFile) ||
+                        SURAH_MULK_AUDIO_OPTIONS[0];
+                      return (
+                        <div className="moazen-widget rounded-2xl border border-[#D6C18D] overflow-hidden shadow-2xs">
+                          <button
+                            type="button"
+                            onClick={() => toggleGroup('azkar_surah_mulk')}
+                            className="w-full p-3.5 flex items-center justify-between text-right cursor-pointer hover:bg-[#F3E8CE]/40"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-xs font-black text-gray-900 truncate">
+                                تذكير قراءة سورة الملك يومياً (الساعة ٩:٠٠ مساءً)
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                                  mulkCfg.enabled !== false
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-gray-100 text-gray-500'
+                                }`}
+                              >
+                                {mulkCfg.enabled !== false ? `يومياً ${mulkCfg.time || '21:00'}` : 'معطّل'}
+                              </span>
+                            </div>
+                            <ChevronDown
+                              className={`w-4 h-4 text-gray-500 transition-transform ${
+                                expandedGroup === 'azkar_surah_mulk' ? 'rotate-180 text-[#104B40]' : ''
+                              }`}
+                            />
+                          </button>
+                          {expandedGroup === 'azkar_surah_mulk' && (
+                            <div className="p-3.5 bg-[#FAF4E4]/75 border-t border-[#D6C18D]/50 space-y-3">
+                              <div className="moazen-widget rounded-2xl p-3 border border-[#D6C18D] shadow-2xs space-y-2.5">
+                                <div className="flex items-center justify-between pb-2 border-b border-[#D6C18D]/40">
+                                  <div>
+                                    <h5 className="text-xs font-black text-[#104B40]">
+                                      إشعار سورة الملك المسائي
+                                    </h5>
+                                    <span className="text-[10px] text-[#4B5B58] font-sans">
+                                      يعمل يومياً في الساعة 9:00 مساءً دون إنترنت
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="checkbox"
+                                    checked={mulkCfg.enabled !== false}
+                                    onChange={(e) =>
+                                      handleUpdateReminder((prev) => ({
+                                        ...prev,
+                                        surahMulk: {
+                                          enabled: e.target.checked,
+                                          time: prev.surahMulk?.time || '21:00',
+                                          audioFile: prev.surahMulk?.audioFile || 'surah_mulk_9pm',
+                                          volumePercent: prev.surahMulk?.volumePercent ?? 90,
+                                          notificationOnly: Boolean(prev.surahMulk?.notificationOnly),
+                                        },
+                                      }))
+                                    }
+                                    className="w-5 h-5 accent-[#104B40] rounded cursor-pointer"
+                                  />
+                                </div>
+
+                                {mulkCfg.enabled !== false && (
+                                  <div className="space-y-2.5">
+                                    <TimeSliderPicker
+                                      label="موعد تذكير سورة الملك يومياً"
+                                      sublabel="الافتراضي 9:00 مساءً (21:00)"
+                                      value={mulkCfg.time || '21:00'}
+                                      onChange={(newTime) =>
+                                        handleUpdateReminder((prev) => ({
+                                          ...prev,
+                                          surahMulk: {
+                                            enabled: prev.surahMulk?.enabled !== false,
+                                            time: newTime,
+                                            audioFile: prev.surahMulk?.audioFile || 'surah_mulk_9pm',
+                                            volumePercent: prev.surahMulk?.volumePercent ?? 90,
+                                            notificationOnly: Boolean(prev.surahMulk?.notificationOnly),
+                                          },
+                                        }))
+                                      }
+                                    />
+
+                                    <AudioPreviewControls
+                                      compact
+                                      trackId={mulkOpt.id}
+                                      trackLabel={mulkOpt.title}
+                                      filePath={mulkOpt.filePath || SURAH_MULK_AUDIO_PATH}
+                                      onPlay={() =>
+                                        soundService.playSurahMulk(
+                                          mulkOpt.id,
+                                          undefined,
+                                          undefined,
+                                          mulkCfg.volumePercent ?? 90
+                                        )
+                                      }
+                                    />
+
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[10.5px] font-bold text-gray-700">
+                                        مستوى الصوت: {mulkCfg.volumePercent ?? 90}%
+                                      </span>
+                                      <input
+                                        type="range"
+                                        min={0}
+                                        max={100}
+                                        step={5}
+                                        disabled={Boolean(mulkCfg.notificationOnly)}
+                                        value={mulkCfg.volumePercent ?? 90}
+                                        onChange={(e) =>
+                                          handleUpdateReminder((prev) => ({
+                                            ...prev,
+                                            surahMulk: {
+                                              enabled: prev.surahMulk?.enabled !== false,
+                                              time: prev.surahMulk?.time || '21:00',
+                                              audioFile: prev.surahMulk?.audioFile || 'surah_mulk_9pm',
+                                              volumePercent: Number(e.target.value),
+                                              notificationOnly: Boolean(prev.surahMulk?.notificationOnly),
+                                            },
+                                          }))
+                                        }
+                                        className="w-36 accent-[#104B40] cursor-pointer disabled:opacity-45"
+                                      />
+                                    </div>
+
+                                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                                      <span className="text-[10.5px] font-bold text-gray-700">
+                                        إشعار صامت فقط (بدون صوت)
+                                      </span>
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(mulkCfg.notificationOnly)}
+                                        onChange={(e) =>
+                                          handleUpdateReminder((prev) => ({
+                                            ...prev,
+                                            surahMulk: {
+                                              enabled: prev.surahMulk?.enabled !== false,
+                                              time: prev.surahMulk?.time || '21:00',
+                                              audioFile: prev.surahMulk?.audioFile || 'surah_mulk_9pm',
+                                              volumePercent: prev.surahMulk?.volumePercent ?? 90,
                                               notificationOnly: e.target.checked,
                                             },
                                           }))

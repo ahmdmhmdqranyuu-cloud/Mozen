@@ -94,9 +94,21 @@ def validate_apk_archive(apk_path: pathlib.Path, min_bytes: int = 100 * 1024) ->
     if not has_dex:
         raise ValueError(f"APK is missing classes*.dex bytecode: {apk_path}")
 
-    has_mp3 = any(k.startswith("assets/audio/") and k.endswith(".mp3") and sz > 0 for k, sz in entries.items())
-    if not has_mp3:
-        raise ValueError(f"APK is missing bundled offline MP3 audio assets under assets/audio/: {apk_path}")
+    audio_dir = pathlib.Path("android/app/src/main/assets/audio")
+    if audio_dir.is_dir():
+        expected_mp3s = [p.name for p in audio_dir.glob("*.mp3")]
+        missing_mp3s = [name for name in sorted(expected_mp3s) if entries.get(f"assets/audio/{name}", 0) <= 0]
+        if missing_mp3s:
+            raise ValueError(f"APK is missing bundled offline MP3 audio assets under assets/audio/: {missing_mp3s}")
+    else:
+        has_mp3 = any(k.startswith("assets/audio/") and k.endswith(".mp3") and sz > 0 for k, sz in entries.items())
+        if not has_mp3:
+            raise ValueError(f"APK is missing bundled offline MP3 audio assets under assets/audio/: {apk_path}")
+
+    has_js = any(k.startswith("assets/webapp/assets/") and k.endswith(".js") and sz > 0 for k, sz in entries.items())
+    has_css = any(k.startswith("assets/webapp/assets/") and k.endswith(".css") and sz > 0 for k, sz in entries.items())
+    if not has_js or not has_css:
+        raise ValueError(f"APK is missing compiled Vite webapp JS/CSS bundles under assets/webapp/assets/: {apk_path}")
 
 
 def verify_zip_extraction_roundtrip(apk_path: pathlib.Path) -> None:

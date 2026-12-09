@@ -1494,7 +1494,6 @@ export default function App() {
                     language={user.language}
                     onOpenPrayerModal={handleOpenPrayerFromCard}
                     onOpenPrayerSettings={handleOpenPrayerSettingsFromCard}
-                    onOpenFridaySettings={() => setWidgetSettingsKey('friday')}
                     onOpenCitySelector={handleOpenSettingsFromHome}
                   />
                 </div>

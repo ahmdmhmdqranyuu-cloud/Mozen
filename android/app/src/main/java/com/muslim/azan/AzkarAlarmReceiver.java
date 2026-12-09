@@ -157,15 +157,29 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             if ("sunset_alert".equals(section) && !prefs.getBoolean("sunset_alert_enabled", true)) {
                 return;
             }
-            if ("friday_kahf".equals(section)) {
-                if (!prefs.getBoolean("friday_kahf_enabled", true)) {
+            if ("friday_kahf".equals(section)
+                    || "friday_grooming".equals(section)
+                    || "friday_kahf_read".equals(section)) {
+                String enabledPrefKey = "friday_kahf".equals(section)
+                        ? "friday_kahf_enabled"
+                        : ("friday_grooming".equals(section)
+                                ? "friday_grooming_enabled"
+                                : "friday_kahf_read_enabled");
+                if (!prefs.getBoolean(enabledPrefKey, true)) {
                     return;
                 }
-                java.util.Calendar cal = java.util.Calendar.getInstance();
+                String cityTzId = prefs.getString("city_timezone_id", "Africa/Cairo");
+                java.util.TimeZone calTz = (cityTzId != null && !cityTzId.trim().isEmpty())
+                        ? java.util.TimeZone.getTimeZone(cityTzId.trim())
+                        : java.util.TimeZone.getDefault();
+                java.util.Calendar cal = java.util.Calendar.getInstance(calTz);
                 cal.setTimeInMillis(triggerEpochMs > 0L ? triggerEpochMs : nowMs);
                 if (cal.get(java.util.Calendar.DAY_OF_WEEK) != java.util.Calendar.FRIDAY) {
                     return;
                 }
+            }
+            if ("surah_mulk".equals(section) && !prefs.getBoolean("surah_mulk_enabled", true)) {
+                return;
             }
             if ("duha_prayer".equals(section) && !prefs.getBoolean("duha_alert_enabled", true)) {
                 return;
@@ -212,13 +226,16 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
                     return;
                 }
             }
-            if ("friday_kahf".equals(section)) {
-                java.util.Calendar kahfCal = java.util.Calendar.getInstance();
-                kahfCal.setTimeInMillis(triggerEpochMs > 0L ? triggerEpochMs : nowMs);
-                String kahfDateStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(kahfCal.getTime());
-                nightOnceKey = "last_fired_friday_kahf_" + kahfDateStr;
+            if ("friday_kahf".equals(section)
+                    || "friday_grooming".equals(section)
+                    || "friday_kahf_read".equals(section)
+                    || "surah_mulk".equals(section)) {
+                java.util.Calendar secCal = java.util.Calendar.getInstance();
+                secCal.setTimeInMillis(triggerEpochMs > 0L ? triggerEpochMs : nowMs);
+                String secDateStr = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(secCal.getTime());
+                nightOnceKey = "last_fired_" + section + "_" + secDateStr;
                 if (prefs.getBoolean(nightOnceKey, false)) {
-                    Log.d(TAG, "Friday Surah Al-Kahf already fired today: " + nightOnceKey);
+                    Log.d(TAG, section + " already fired today: " + nightOnceKey);
                     return;
                 }
             }
@@ -228,7 +245,8 @@ public class AzkarAlarmReceiver extends BroadcastReceiver {
             } else if ("morningAzkar".equals(section) || "eveningAzkar".equals(section)
                     || "musaharati".equals(section) || "sunrise_alert".equals(section)
                     || "sunset_alert".equals(section) || "duha_prayer".equals(section)
-                    || "friday_kahf".equals(section)) {
+                    || "friday_kahf".equals(section) || "friday_grooming".equals(section)
+                    || "friday_kahf_read".equals(section) || "surah_mulk".equals(section)) {
                 dedupKey = "last_trigger_" + section;
                 cooldownMs = 180_000L; // 3 minutes
             } else if ("salawat".equals(section)) {

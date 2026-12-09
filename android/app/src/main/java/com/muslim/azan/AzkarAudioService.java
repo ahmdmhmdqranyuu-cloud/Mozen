@@ -87,6 +87,9 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             case "morningAzkar":
             case "eveningAzkar":
             case "friday_kahf":
+            case "friday_grooming":
+            case "friday_kahf_read":
+            case "surah_mulk":
             case "musaharati":
             case "iftar":
             case "dua_after":
@@ -127,6 +130,9 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             case "sunrise_alert":
             case "sunset_alert":
             case "friday_kahf":
+            case "friday_grooming":
+            case "friday_kahf_read":
+            case "surah_mulk":
             case "duha_prayer":
             case "qiyamFirstThird":
             case "qiyamMidnight":
@@ -630,6 +636,12 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
                 title = "تذكير الغروب والتسبيح";
             } else if ("friday_kahf".equals(section)) {
                 title = "سورة الكهف – الآيات ١ إلى ٣";
+            } else if ("friday_grooming".equals(section)) {
+                title = "سنن يوم الجمعة • التطيب والغسل والتبكير";
+            } else if ("friday_kahf_read".equals(section)) {
+                title = "تذكير قراءة سورة الكهف يوم الجمعة";
+            } else if ("surah_mulk".equals(section)) {
+                title = "ورد سورة الملك اليومي • المنجية من عذاب القبر";
             } else if ("morningAzkar".equals(section)) {
                 title = "أذكار الصباح المباركة";
             } else if ("eveningAzkar".equals(section)) {
@@ -727,6 +739,12 @@ public class AzkarAudioService extends Service implements MediaPlayer.OnCompleti
             }
         } else if ("friday_kahf".equals(section)) {
             sectionGlobalAllowed = azkarSoundEnabled && !prefs.getBoolean("friday_kahf_notification_only", false);
+        } else if ("friday_grooming".equals(section)) {
+            sectionGlobalAllowed = azkarSoundEnabled && !prefs.getBoolean("friday_grooming_notification_only", false);
+        } else if ("friday_kahf_read".equals(section)) {
+            sectionGlobalAllowed = false;
+        } else if ("surah_mulk".equals(section)) {
+            sectionGlobalAllowed = azkarSoundEnabled && !prefs.getBoolean("surah_mulk_notification_only", false);
         } else if ("duha_prayer".equals(section)) {
             if (prefs.getBoolean("duha_alert_notification_only", false)) {
                 sectionGlobalAllowed = false;

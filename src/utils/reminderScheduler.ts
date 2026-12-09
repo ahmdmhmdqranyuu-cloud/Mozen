@@ -43,6 +43,9 @@ export interface ScheduledSlot {
     | 'sunrise_alert'
     | 'sunset_alert'
     | 'friday_kahf'
+    | 'friday_grooming'
+    | 'friday_kahf_read'
+    | 'surah_mulk'
     | 'duha_prayer'
     | 'qiyamFirstThird'
     | 'qiyamMidnight'
@@ -360,7 +363,7 @@ class ReminderScheduler {
         this.settings = {
           ...DEFAULT_REMINDERS_SETTINGS,
           ...parsed,
-          defaultsVersion: 4,
+          defaultsVersion: 5,
           azkarVolumePercent: parsed.azkarVolumePercent ?? 100,
           morningAzkar: {
             ...DEFAULT_REMINDERS_SETTINGS.morningAzkar,
@@ -419,9 +422,22 @@ class ReminderScheduler {
             ...DEFAULT_REMINDERS_SETTINGS.fridayKahf!,
             ...rawKahf,
           },
+          fridayGrooming: {
+            ...DEFAULT_REMINDERS_SETTINGS.fridayGrooming!,
+            ...(parsed.fridayGrooming || {}),
+          },
+          fridayKahfRead: {
+            ...DEFAULT_REMINDERS_SETTINGS.fridayKahfRead!,
+            ...(parsed.fridayKahfRead || {}),
+          },
+          surahMulk: {
+            ...DEFAULT_REMINDERS_SETTINGS.surahMulk!,
+            ...(parsed.surahMulk || {}),
+          },
           duhaAlert: {
             ...DEFAULT_REMINDERS_SETTINGS.duhaAlert!,
             ...(parsed.duhaAlert || {}),
+            fixedTime: parsed.duhaAlert?.fixedTime || '10:00',
           },
           qiyam: {
             ...DEFAULT_REMINDERS_SETTINGS.qiyam,
@@ -444,7 +460,7 @@ class ReminderScheduler {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ ...this.settings, defaultsVersion: 4 })
+        JSON.stringify({ ...this.settings, defaultsVersion: 5 })
       );
     } catch (e) {
       console.warn('Failed to save reminders settings:', e);
@@ -528,7 +544,11 @@ class ReminderScheduler {
         key.startsWith('qiyamFirstThird_') ||
         key.startsWith('qiyamMidnight_') ||
         key.startsWith('qiyamLastThird_') ||
-        (reason === 'friday_kahf_changed' && key.startsWith('friday_kahf_'))
+        key.startsWith('surah_mulk_') ||
+        ((reason === 'friday_kahf_changed' || reason === 'friday_changed') &&
+          (key.startsWith('friday_kahf_') ||
+            key.startsWith('friday_grooming_') ||
+            key.startsWith('friday_kahf_read_')))
       ) {
         keysToDelete.push(key);
       }
@@ -653,13 +673,24 @@ class ReminderScheduler {
       slots.push(...this.computeSunsetSlots(referenceDate));
     }
 
-    // 7c. Friday Surah Al-Kahf Reminder (Every Friday at user-configured time)
+    // 7c. Friday Reminders (Grooming, Reading Al-Kahf, and Kahf Verses 1-3 Audio)
     if (this.settings.fridayKahf?.enabled) {
       slots.push(...this.computeFridayKahfSlots(referenceDate));
     }
+    if (this.settings.fridayGrooming?.enabled) {
+      slots.push(...this.computeFridayGroomingSlots(referenceDate));
+    }
+    if (this.settings.fridayKahfRead?.enabled) {
+      slots.push(...this.computeFridayKahfReadSlots(referenceDate));
+    }
 
-    // 8. Duha Prayer Alert (Calculated dynamically from Sunrise)
-    if (this.settings.duhaAlert?.enabled && this.currentCity) {
+    // 7d. Daily Surah Al-Mulk Evening Reminder (9:00 PM daily local time)
+    if (this.settings.surahMulk?.enabled) {
+      slots.push(...this.computeSurahMulkSlots(referenceDate));
+    }
+
+    // 8. Duha Prayer Alert (Fixed 10:00 AM user local time globally, independent of Prayer Times widget)
+    if (this.settings.duhaAlert?.enabled) {
       slots.push(...this.computeDuhaSlots(referenceDate));
     }
 
@@ -1041,47 +1072,137 @@ class ReminderScheduler {
     return results;
   }
 
-  private computeDuhaSlots(referenceDate: Date): ScheduledSlot[] {
+  private computeFridayGroomingSlots(referenceDate: Date): ScheduledSlot[] {
     const results: ScheduledSlot[] = [];
-    if (!this.currentCity) return results;
-    const cfg = this.settings.duhaAlert || DEFAULT_REMINDERS_SETTINGS.duhaAlert!;
+    const cfg = this.settings.fridayGrooming || DEFAULT_REMINDERS_SETTINGS.fridayGrooming!;
     if (!cfg.enabled) return results;
 
-    const prof = this.resolveUserProfile();
-    const calcMethod = prof?.calculationMethodManuallySelected
-      ? resolveCalculationMethodId(prof.calculationMethod || 'egypt')
-      : resolveRecommendedMethodForCity(this.currentCity, prof?.calculationMethod || 'egypt');
-
-    const minsAfterSunrise = Math.max(15, Math.min(180, cfg.minutesAfterSunrise ?? 20));
+    const [rawH, rawM] = String(cfg.time || '10:30').split(':').map(Number);
+    const hours = Number.isFinite(rawH) ? Math.max(0, Math.min(23, rawH)) : 10;
+    const minutes = Number.isFinite(rawM) ? Math.max(0, Math.min(59, rawM)) : 30;
 
     [0, 1, 2, 3, 4, 5, 6].forEach((dayOffset) => {
       const baseDate = new Date(referenceDate);
       baseDate.setDate(baseDate.getDate() + dayOffset);
-      const prayers = calculatePrayerTimes(
-        this.currentCity!,
-        baseDate,
-        calcMethod,
-        prof?.asrJuristicMethod || 'standard',
-        prof?.manualPrayerAdjustments || {},
-        prof?.dstMode,
-        prof?.highLatitudeRule || 'angle_based'
-      );
-      const sunrise = prayers.find((p) => p.key === 'sunrise');
-      if (!sunrise) return;
+      if (baseDate.getDay() !== 5) return;
 
-      const triggerTime = new Date(sunrise.timestamp.getTime() + minsAfterSunrise * 60000);
-      results.push({
-        section: 'duha_prayer',
-        prayerKey: 'duha',
-        prayerName: 'الضحى',
-        title: 'حان الآن وقت صلاة الضحى (صلاة الأوابين)',
-        body: `بعد الشروق بـ ${minsAfterSunrise} دقيقة في ${this.currentCity!.name} • «يُجْزِئُ مِنْ ذَلِكَ رَكْعَتَانِ يَرْكَعُهُمَا مِنَ الضُّحَى»`,
-        triggerTime,
-        audioTrackId: cfg.audioFile || 'duha_surah',
-        autoPlay: !cfg.notificationOnly,
-        volumePercent: cfg.volumePercent ?? 90,
-        notificationOnly: Boolean(cfg.notificationOnly),
-      });
+      const triggerTime = new Date(baseDate);
+      triggerTime.setHours(hours, minutes, 0, 0);
+      if (triggerTime.getTime() >= referenceDate.getTime() - 60000) {
+        results.push({
+          section: 'friday_grooming',
+          title: 'سنن يوم الجمعة • التطيب والغسل والتبكير',
+          body: '«يَا أَيُّهَا الَّذِينَ آمَنُوا إِذَا نُودِيَ لِلصَّلَاةِ مِن يَوْمِ الْجُمُعَةِ فَاسْعَوْا إِلَىٰ ذِكْرِ اللَّهِ» • لا تنسَ الاغتسال والتطيب ولبس أحسن الثياب والتبكير إلى المسجد',
+          triggerTime,
+          audioTrackId: cfg.audioFile || 'friday_dosari_jumuah',
+          autoPlay: !cfg.notificationOnly,
+          volumePercent: cfg.volumePercent ?? 90,
+          notificationOnly: Boolean(cfg.notificationOnly),
+          repeatIntervalMs: 0,
+        });
+      }
+    });
+
+    return results;
+  }
+
+  private computeFridayKahfReadSlots(referenceDate: Date): ScheduledSlot[] {
+    const results: ScheduledSlot[] = [];
+    const cfg = this.settings.fridayKahfRead || DEFAULT_REMINDERS_SETTINGS.fridayKahfRead!;
+    if (!cfg.enabled) return results;
+
+    const [rawH, rawM] = String(cfg.time || '11:00').split(':').map(Number);
+    const hours = Number.isFinite(rawH) ? Math.max(0, Math.min(23, rawH)) : 11;
+    const minutes = Number.isFinite(rawM) ? Math.max(0, Math.min(59, rawM)) : 0;
+
+    [0, 1, 2, 3, 4, 5, 6].forEach((dayOffset) => {
+      const baseDate = new Date(referenceDate);
+      baseDate.setDate(baseDate.getDate() + dayOffset);
+      if (baseDate.getDay() !== 5) return;
+
+      const triggerTime = new Date(baseDate);
+      triggerTime.setHours(hours, minutes, 0, 0);
+      if (triggerTime.getTime() >= referenceDate.getTime() - 60000) {
+        results.push({
+          section: 'friday_kahf_read',
+          title: 'تذكير قراءة سورة الكهف يوم الجمعة',
+          body: '«من قرأ سورة الكهف يوم الجمعة أضاء له من النور ما بين الجمعتين» • خصص دقائق مباركة لقراءة سورة الكهف الآن',
+          triggerTime,
+          audioTrackId: 'none',
+          autoPlay: false,
+          volumePercent: 0,
+          notificationOnly: true,
+          repeatIntervalMs: 0,
+        });
+      }
+    });
+
+    return results;
+  }
+
+  private computeSurahMulkSlots(referenceDate: Date): ScheduledSlot[] {
+    const results: ScheduledSlot[] = [];
+    const cfg = this.settings.surahMulk || DEFAULT_REMINDERS_SETTINGS.surahMulk!;
+    if (!cfg.enabled) return results;
+
+    const [rawH, rawM] = String(cfg.time || '21:00').split(':').map(Number);
+    const hours = Number.isFinite(rawH) ? Math.max(0, Math.min(23, rawH)) : 21;
+    const minutes = Number.isFinite(rawM) ? Math.max(0, Math.min(59, rawM)) : 0;
+
+    [0, 1, 2, 3, 4, 5, 6].forEach((dayOffset) => {
+      const baseDate = new Date(referenceDate);
+      baseDate.setDate(baseDate.getDate() + dayOffset);
+
+      const triggerTime = new Date(baseDate);
+      triggerTime.setHours(hours, minutes, 0, 0);
+      if (triggerTime.getTime() >= referenceDate.getTime() - 60000) {
+        results.push({
+          section: 'surah_mulk',
+          title: 'ورد سورة الملك اليومي • المنجية من عذاب القبر',
+          body: 'الساعة ٩:٠٠ مساءً • «تَبَارَكَ الَّذِي بِيَدِهِ الْمُلْكُ وَهُوَ عَلَىٰ كُلِّ شَيْءٍ قَدِيرٌ» • داوم على قراءة سورة الملك قبل النوم',
+          triggerTime,
+          audioTrackId: cfg.audioFile || 'surah_mulk_9pm',
+          autoPlay: !cfg.notificationOnly,
+          volumePercent: cfg.volumePercent ?? 90,
+          notificationOnly: Boolean(cfg.notificationOnly),
+          repeatIntervalMs: 0,
+        });
+      }
+    });
+
+    return results;
+  }
+
+  private computeDuhaSlots(referenceDate: Date): ScheduledSlot[] {
+    const results: ScheduledSlot[] = [];
+    const cfg = this.settings.duhaAlert || DEFAULT_REMINDERS_SETTINGS.duhaAlert!;
+    if (!cfg.enabled) return results;
+
+    const [rawH, rawM] = String(cfg.fixedTime || '10:00').split(':').map(Number);
+    const hours = Number.isFinite(rawH) ? Math.max(0, Math.min(23, rawH)) : 10;
+    const minutes = Number.isFinite(rawM) ? Math.max(0, Math.min(59, rawM)) : 0;
+    const cityLabel = this.currentCity?.name ? ` (${this.currentCity.name})` : '';
+
+    [0, 1, 2, 3, 4, 5, 6].forEach((dayOffset) => {
+      const baseDate = new Date(referenceDate);
+      baseDate.setDate(baseDate.getDate() + dayOffset);
+      const triggerTime = new Date(baseDate);
+      triggerTime.setHours(hours, minutes, 0, 0);
+
+      if (triggerTime.getTime() >= referenceDate.getTime() - 60000) {
+        results.push({
+          section: 'duha_prayer',
+          prayerKey: 'duha',
+          prayerName: 'الضحى',
+          title: 'حان الآن وقت صلاة الضحى (صلاة الأوابين)',
+          body: `الساعة ١٠:٠٠ صباحاً بالتوقيت المحلي${cityLabel} • «يُجْزِئُ مِنْ ذَلِكَ رَكْعَتَانِ يَرْكَعُهُمَا مِنَ الضُّحَى»`,
+          triggerTime,
+          audioTrackId: cfg.audioFile || 'duha_surah',
+          autoPlay: !cfg.notificationOnly,
+          volumePercent: cfg.volumePercent ?? 90,
+          notificationOnly: Boolean(cfg.notificationOnly),
+        });
+      }
     });
 
     return results;
@@ -1265,6 +1386,9 @@ class ReminderScheduler {
           slot.section === 'sunrise_alert' ||
           slot.section === 'sunset_alert' ||
           slot.section === 'friday_kahf' ||
+          slot.section === 'friday_grooming' ||
+          slot.section === 'friday_kahf_read' ||
+          slot.section === 'surah_mulk' ||
           slot.section === 'duha_prayer' ||
           slot.section === 'qiyamFirstThird' ||
           slot.section === 'qiyamMidnight' ||
@@ -1465,6 +1589,32 @@ class ReminderScheduler {
           undefined,
           undefined,
           volumeOverride ?? kCfg?.volumePercent ?? azkarVol
+        );
+        break;
+      }
+      case 'friday_grooming': {
+        const gCfg = this.settings.fridayGrooming;
+        if (!azkarEnabled || gCfg?.notificationOnly) return;
+        soundService.playFridayGrooming(
+          audioTrackId || gCfg?.audioFile || 'friday_dosari_jumuah',
+          undefined,
+          undefined,
+          volumeOverride ?? gCfg?.volumePercent ?? azkarVol
+        );
+        break;
+      }
+      case 'friday_kahf_read': {
+        // Text-only gentle reminder notification without full Quran recitation audio
+        break;
+      }
+      case 'surah_mulk': {
+        const mCfg = this.settings.surahMulk;
+        if (!azkarEnabled || mCfg?.notificationOnly) return;
+        soundService.playSurahMulk(
+          audioTrackId || mCfg?.audioFile || 'surah_mulk_9pm',
+          undefined,
+          undefined,
+          volumeOverride ?? mCfg?.volumePercent ?? azkarVol
         );
         break;
       }
@@ -1915,7 +2065,20 @@ class ReminderScheduler {
             friday_kahf_audio: this.settings.fridayKahf?.audioFile || 'kahf_1_3_friday',
             friday_kahf_volume_percent: this.settings.fridayKahf?.volumePercent ?? 90,
             friday_kahf_notification_only: Boolean(this.settings.fridayKahf?.notificationOnly),
+            friday_grooming_enabled: this.settings.fridayGrooming?.enabled !== false,
+            friday_grooming_time: this.settings.fridayGrooming?.time || '10:30',
+            friday_grooming_audio: this.settings.fridayGrooming?.audioFile || 'friday_dosari_jumuah',
+            friday_grooming_volume_percent: this.settings.fridayGrooming?.volumePercent ?? 90,
+            friday_grooming_notification_only: Boolean(this.settings.fridayGrooming?.notificationOnly),
+            friday_kahf_read_enabled: this.settings.fridayKahfRead?.enabled !== false,
+            friday_kahf_read_time: this.settings.fridayKahfRead?.time || '11:00',
+            surah_mulk_enabled: this.settings.surahMulk?.enabled !== false,
+            surah_mulk_time: this.settings.surahMulk?.time || '21:00',
+            surah_mulk_audio: this.settings.surahMulk?.audioFile || 'surah_mulk_9pm',
+            surah_mulk_volume_percent: this.settings.surahMulk?.volumePercent ?? 90,
+            surah_mulk_notification_only: Boolean(this.settings.surahMulk?.notificationOnly),
             duha_alert_enabled: this.settings.duhaAlert?.enabled !== false,
+            duha_fixed_time: this.settings.duhaAlert?.fixedTime || '10:00',
             duha_minutes_after_sunrise: this.settings.duhaAlert?.minutesAfterSunrise ?? 20,
             duha_alert_audio: this.settings.duhaAlert?.audioFile || 'duha_surah',
             duha_alert_volume_percent: this.settings.duhaAlert?.volumePercent ?? 90,

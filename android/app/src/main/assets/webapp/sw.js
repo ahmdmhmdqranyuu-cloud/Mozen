@@ -1,7 +1,7 @@
 // Service Worker for المؤذن الإسلامي (Android & iOS Offline-First Application)
 // Pre-caches all sections, audio files (including Iqama 1, 2, 3), icons, images, and Quran data for 100% offline operation
 
-const CACHE_NAME = 'moazen-islamic-app-v15';
+const CACHE_NAME = 'moazen-islamic-app-v16';
 const MAP_CACHE_NAME = 'moazen-map-tiles-v1';
 const MAX_CACHED_TILES = 500;
 const OFFLINE_ASSETS = [
@@ -14,6 +14,8 @@ const OFFLINE_ASSETS = [
   '/audio/iqama_2.mp3',
   '/audio/iqama_3.mp3',
   '/audio/kahf_1_3_friday.mp3',
+  '/audio/friday_dosari_jumuah.mp3',
+  '/audio/surah_mulk_9pm.mp3',
   '/audio/sunrise_sunset_tasbih.mp3',
   '/audio/pre_prayer_15m.mp3',
   // Retained 6 Core Azan Voices

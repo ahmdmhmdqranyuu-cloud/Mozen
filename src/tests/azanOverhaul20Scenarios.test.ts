@@ -543,13 +543,42 @@ async function run20Scenarios() {
     }));
 
     // 2026-05-15 is a Friday!
+    reminderScheduler.updateSettings((prev) => ({
+      ...prev,
+      fridayGrooming: {
+        enabled: true,
+        time: '09:30',
+        audioFile: 'friday_dosari_jumuah',
+        volumePercent: 85,
+        notificationOnly: false,
+      },
+      fridayKahfRead: {
+        enabled: true,
+        time: '10:30',
+      },
+      surahMulk: {
+        enabled: true,
+        time: '21:00',
+        audioFile: 'surah_mulk_9pm',
+        volumePercent: 90,
+        notificationOnly: false,
+      },
+    }));
+
     const slots = reminderScheduler.calculateUpcomingSlots(new Date(2026, 4, 15, 3, 0, 0));
     const sunriseSlots = slots.filter((s) => s.section === 'sunrise_alert');
     const sunsetSlots = slots.filter((s) => s.section === 'sunset_alert');
     const kahfSlots = slots.filter((s) => s.section === 'friday_kahf');
+    const groomingSlots = slots.filter((s) => s.section === 'friday_grooming');
+    const kahfReadSlots = slots.filter((s) => s.section === 'friday_kahf_read');
+    const mulkSlots = slots.filter((s) => s.section === 'surah_mulk');
+
     assert.ok(sunriseSlots.length >= 7);
     assert.ok(sunsetSlots.length >= 7);
     assert.ok(kahfSlots.length >= 1);
+    assert.ok(groomingSlots.length >= 1);
+    assert.ok(kahfReadSlots.length >= 1);
+    assert.ok(mulkSlots.length >= 7);
     assert.equal(sunriseSlots[0].audioTrackId, 'sunrise_sunset_tasbih');
     assert.equal(sunriseSlots[0].volumePercent, 75);
     assert.equal(sunriseSlots[0].notificationOnly, true);
@@ -561,32 +590,45 @@ async function run20Scenarios() {
     assert.equal(kahfSlots[0].triggerTime.getDay(), 5);
     assert.equal(kahfSlots[0].audioTrackId, 'kahf_1_3_friday');
     assert.equal(kahfSlots[0].title, 'سورة الكهف – الآيات ١ إلى ٣');
+    assert.equal(groomingSlots[0].triggerTime.getDay(), 5);
+    assert.equal(groomingSlots[0].audioTrackId, 'friday_dosari_jumuah');
+    assert.equal(kahfReadSlots[0].triggerTime.getDay(), 5);
+    assert.equal(kahfReadSlots[0].notificationOnly, true);
+    assert.equal(kahfReadSlots[0].autoPlay, false);
+    assert.equal(mulkSlots[0].triggerTime.getHours(), 21);
+    assert.equal(mulkSlots[0].triggerTime.getMinutes(), 0);
+    assert.equal(mulkSlots[0].audioTrackId, 'surah_mulk_9pm');
   });
 
-  // Scenario 12: Duha Alert dynamically tracks Sunrise + minutesAfterSunrise
-  await check('Scenario 12: Duha Alert calculates exactly from Sunrise + minutesAfterSunrise across locations', () => {
+  // Scenario 12: Duha Alert always fires at fixed 10:00 AM local time globally, independent of Sunrise & Prayer Times widget
+  await check('Scenario 12: Duha Alert triggers at fixed 10:00 AM local time across cities independent of Sunrise', () => {
     const cairo = CITIES_LIST.find((c) => c.id === 'cairo')!;
-    reminderScheduler.setCity(cairo);
-    reminderScheduler.updateSettings((prev) => ({
-      ...prev,
-      sunriseAlert: { ...DEFAULT_REMINDERS_SETTINGS.sunriseAlert!, enabled: true, offsetMinutes: 0 },
-      duhaAlert: {
-        enabled: true,
-        minutesAfterSunrise: 35,
-        audioFile: 'duha_surah',
-        volumePercent: 80,
-        notificationOnly: false,
-      },
-    }));
+    const tokyo = CITIES_LIST.find((c) => c.id === 'tokyo') || CITIES_LIST[1];
+    for (const city of [cairo, tokyo]) {
+      reminderScheduler.setCity(city);
+      reminderScheduler.updateSettings((prev) => ({
+        ...prev,
+        sunriseAlert: { ...DEFAULT_REMINDERS_SETTINGS.sunriseAlert!, enabled: true, offsetMinutes: 15 },
+        duhaAlert: {
+          enabled: true,
+          fixedTime: '10:00',
+          minutesAfterSunrise: 35,
+          audioFile: 'duha_surah',
+          volumePercent: 80,
+          notificationOnly: false,
+        },
+      }));
 
-    const ref = new Date(2026, 4, 15, 3, 0, 0);
-    const slots = reminderScheduler.calculateUpcomingSlots(ref);
-    const sunrise0 = slots.find((s) => s.section === 'sunrise_alert')!;
-    const duha0 = slots.find((s) => s.section === 'duha_prayer')!;
-    assert.ok(sunrise0 && duha0);
-    assert.equal(Math.round((duha0.triggerTime.getTime() - sunrise0.triggerTime.getTime()) / 60000), 35);
-    assert.equal(duha0.audioTrackId, 'duha_surah');
-    assert.equal(duha0.autoPlay, true);
+      const ref = new Date(2026, 4, 15, 3, 0, 0);
+      const slots = reminderScheduler.calculateUpcomingSlots(ref);
+      const duha0 = slots.find((s) => s.section === 'duha_prayer')!;
+      assert.ok(duha0);
+      assert.equal(duha0.triggerTime.getHours(), 10);
+      assert.equal(duha0.triggerTime.getMinutes(), 0);
+      assert.equal(duha0.audioTrackId, 'duha_surah');
+      assert.equal(duha0.autoPlay, true);
+    }
+    reminderScheduler.setCity(cairo);
   });
 
   // Scenario 13: Qiyam Astronomical Night Thirds (Maghrib -> Next Fajr, Midnight Crossing & Seasonal Variance)
@@ -771,6 +813,10 @@ async function run20Scenarios() {
     assert.match(bootJava, /sunrise_alert/);
     assert.match(bootJava, /sunset_alert/);
     assert.match(bootJava, /friday_kahf/);
+    assert.match(bootJava, /friday_grooming/);
+    assert.match(bootJava, /friday_kahf_read/);
+    assert.match(bootJava, /surah_mulk/);
+    assert.match(bootJava, /duha_fixed_time/);
     assert.match(bootJava, /iqama_auto_default/);
     assert.match(bootJava, /duha_prayer/);
     assert.match(bootJava, /qiyamFirstThird/);
@@ -780,18 +826,30 @@ async function run20Scenarios() {
     assert.match(prefsKt, /iqama_voice_manually_selected/);
     assert.match(prefsKt, /sunset_alert_enabled/);
     assert.match(prefsKt, /friday_kahf_enabled/);
+    assert.match(prefsKt, /friday_grooming_enabled/);
+    assert.match(prefsKt, /friday_kahf_read_enabled/);
+    assert.match(prefsKt, /surah_mulk_enabled/);
   });
 
   // Scenario 20: Existing UI Theme, Navigation Flows & Bilingual Unsaved Dialog Preserved
-  await check('Scenario 20: AzanLibraryModal & NotificationsModal follow Rafeeq theme & preserve SettingsModal dialogs', () => {
+  await check('Scenario 20: AzanLibraryModal, PrayerSettingsModal & NotificationsModal follow Rafeeq theme & full audio preview controls', () => {
     const libraryModal = fs.readFileSync(path.join(rootDir, 'src/components/modals/AzanLibraryModal.tsx'), 'utf8');
+    const prayerModal = fs.readFileSync(path.join(rootDir, 'src/components/modals/PrayerSettingsModal.tsx'), 'utf8');
     const moreModal = fs.readFileSync(path.join(rootDir, 'src/components/modals/MoreModal.tsx'), 'utf8');
     const settingsModal = fs.readFileSync(path.join(rootDir, 'src/components/modals/SettingsModal.tsx'), 'utf8');
     const notifModal = fs.readFileSync(path.join(rootDir, 'src/components/modals/NotificationsModal.tsx'), 'utf8');
 
     assert.ok(libraryModal.includes('مكتبة الأذانات'));
+    assert.ok(libraryModal.includes('#FAF4E4'));
+    assert.ok(libraryModal.includes('إيقاف نهائي'));
+    assert.ok(prayerModal.includes('الشروق'));
+    assert.ok(prayerModal.includes('صلاة الضحى'));
+    assert.ok(prayerModal.includes('الجمعة'));
+    assert.ok(prayerModal.includes('سورة الملك'));
+    assert.ok(prayerModal.includes('AudioPreviewControls'));
     assert.ok(moreModal.includes('مكتبة الأذانات'));
     assert.ok(notifModal.includes('الشروق'));
+    assert.ok(notifModal.includes('سورة الملك'));
     assert.ok(notifModal.includes('الثلث الأول'));
     assert.ok(notifModal.includes('منتصف الليل'));
     assert.ok(notifModal.includes('الثلث الأخير'));

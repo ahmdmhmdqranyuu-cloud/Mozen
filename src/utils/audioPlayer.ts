@@ -9,6 +9,8 @@ import {
   DUHA_TRACKS,
   EVENING_AZKAR_TRACKS,
   FAJR_CORE_AZAN_VOICES,
+  FRIDAY_DOSARI_AUDIO_PATH,
+  FRIDAY_GROOMING_TRACKS,
   FRIDAY_KAHF_TRACKS,
   KAHF_FRIDAY_AUDIO_PATH,
   MORNING_AZKAR_TRACKS,
@@ -18,12 +20,20 @@ import {
   SUNRISE_SUNSET_AUDIO_PATH,
   SUNRISE_TRACKS,
   SUNSET_TRACKS,
+  SURAH_MULK_AUDIO_PATH,
+  SURAH_MULK_TRACKS,
   getDownloadedAzanRegistryEntries,
   getSelectableAzanVoices,
   normalizeAzanVoiceId,
 } from './audioRegistry';
 
-export { DEFAULT_IQAMA_VOICE_ID, KAHF_FRIDAY_AUDIO_PATH, SUNRISE_SUNSET_AUDIO_PATH };
+export {
+  DEFAULT_IQAMA_VOICE_ID,
+  FRIDAY_DOSARI_AUDIO_PATH,
+  KAHF_FRIDAY_AUDIO_PATH,
+  SUNRISE_SUNSET_AUDIO_PATH,
+  SURAH_MULK_AUDIO_PATH,
+};
 
 export type AudioLogEventType =
   | 'AUDIO_LOAD_REQUESTED'
@@ -255,6 +265,8 @@ export const DUHA_AUDIO_OPTIONS: AudioTrackOption[] = DUHA_TRACKS.map((t) => ({ 
 export const SUNRISE_AUDIO_OPTIONS: AudioTrackOption[] = SUNRISE_TRACKS.map((t) => ({ ...t }));
 export const SUNSET_AUDIO_OPTIONS: AudioTrackOption[] = SUNSET_TRACKS.map((t) => ({ ...t }));
 export const FRIDAY_KAHF_AUDIO_OPTIONS: AudioTrackOption[] = FRIDAY_KAHF_TRACKS.map((t) => ({ ...t }));
+export const FRIDAY_GROOMING_AUDIO_OPTIONS: AudioTrackOption[] = FRIDAY_GROOMING_TRACKS.map((t) => ({ ...t }));
+export const SURAH_MULK_AUDIO_OPTIONS: AudioTrackOption[] = SURAH_MULK_TRACKS.map((t) => ({ ...t }));
 export const QIYAM_AUDIO_OPTIONS: AudioTrackOption[] = QIYAM_TRACKS.map((t) => ({ ...t }));
 
 export const QURAN_RECITERS: QuranReciterOption[] = [
@@ -401,6 +413,24 @@ class SoundService {
   private externalFocusListener: AudioFocusListener | null = null;
   private customIqamaUrl: string | null = null;
   private activeOperationId: string | null = null;
+  private stateListeners = new Set<() => void>();
+
+  public subscribeState(listener: () => void): () => void {
+    this.stateListeners.add(listener);
+    return () => {
+      this.stateListeners.delete(listener);
+    };
+  }
+
+  private emitStateChange(): void {
+    this.stateListeners.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // ignore listener failure
+      }
+    });
+  }
 
   private audioFocusChangeListener: AudioFocusListener = {
     onAudioFocusChange: (focusChange: AudioFocusChange) => {
@@ -887,6 +917,7 @@ class SoundService {
       this.currentAudio = audio;
       this.currentVoiceId = foundVoice.id;
       this.currentCategory = 'azan';
+      this.emitStateChange();
 
       if (maxDurationMs && maxDurationMs > 0) {
         this.stopTimer = setTimeout(() => {
@@ -907,6 +938,7 @@ class SoundService {
           this.activeTokenId = null;
           this.activeOperationId = null;
         }
+        this.emitStateChange();
         logAudioEvent({
           event: 'AUDIO_RESOURCE_RELEASED',
           audioId: foundVoice.id,
@@ -1201,6 +1233,10 @@ class SoundService {
       resolvedCategory === 'sunset_alert' ||
       resolvedCategory === 'friday_kahf' ||
       resolvedCategory === 'fridayKahf' ||
+      resolvedCategory === 'friday_grooming' ||
+      resolvedCategory === 'fridayGrooming' ||
+      resolvedCategory === 'surah_mulk' ||
+      resolvedCategory === 'surahMulk' ||
       resolvedCategory === 'qiyam' ||
       resolvedCategory === 'pre_prayer';
     const token = `${resolvedCategory}_${trackId}_${Date.now()}`;
@@ -1287,6 +1323,7 @@ class SoundService {
 
     this.currentCategory = resolvedCategory;
     this.currentVoiceId = trackId;
+    this.emitStateChange();
 
     const cleanup = () => {
       if (this.currentAudio) {
@@ -1296,6 +1333,7 @@ class SoundService {
       this.currentCategory = null;
       this.activeTokenId = null;
       this.activeOperationId = null;
+      this.emitStateChange();
       logAudioEvent({
         event: 'AUDIO_RESOURCE_RELEASED',
         audioId: trackId,
@@ -1662,6 +1700,42 @@ class SoundService {
     );
   }
 
+  public playFridayGrooming(
+    voiceId: string = 'friday_dosari_jumuah',
+    onEnded?: () => void,
+    onError?: (err: unknown) => void,
+    volumePercent: number = 90
+  ): boolean {
+    const filePath = this.resolveGenericAudioPath(voiceId, FRIDAY_DOSARI_AUDIO_PATH);
+    return this.playTrack(
+      filePath,
+      voiceId,
+      'friday_grooming',
+      onEnded,
+      onError,
+      volumePercent,
+      { isScheduled: true }
+    );
+  }
+
+  public playSurahMulk(
+    voiceId: string = 'surah_mulk_9pm',
+    onEnded?: () => void,
+    onError?: (err: unknown) => void,
+    volumePercent: number = 90
+  ): boolean {
+    const filePath = this.resolveGenericAudioPath(voiceId, SURAH_MULK_AUDIO_PATH);
+    return this.playTrack(
+      filePath,
+      voiceId,
+      'surah_mulk',
+      onEnded,
+      onError,
+      volumePercent,
+      { isScheduled: true }
+    );
+  }
+
   public playUrlPreview(
     url: string,
     trackId: string,
@@ -1729,6 +1803,7 @@ class SoundService {
     if (this.currentAudio && !this.currentAudio.paused && !this.currentAudio.ended) {
       try {
         this.currentAudio.pause();
+        this.emitStateChange();
         return true;
       } catch {
         return false;
@@ -1742,6 +1817,7 @@ class SoundService {
       try {
         const p = this.currentAudio.play();
         if (p) p.catch(() => {});
+        this.emitStateChange();
         return true;
       } catch {
         return false;
@@ -1846,6 +1922,7 @@ class SoundService {
     if (!preserveFocus) {
       this.abandonAudioFocus();
     }
+    this.emitStateChange();
     if (notifyCoordinator && token) {
       audioPriorityCoordinator.notifyFinished(token);
     }

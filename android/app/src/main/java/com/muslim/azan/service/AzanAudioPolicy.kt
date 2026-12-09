@@ -83,6 +83,9 @@ object AzanAudioPolicy {
             "sunrise_alert" -> "sunrise_sunset_tasbih.mp3"
             "sunset_alert" -> "sunrise_sunset_tasbih.mp3"
             "friday_kahf" -> "kahf_1_3_friday.mp3"
+            "friday_kahf_read" -> "kahf_1_3_friday.mp3"
+            "friday_grooming" -> "friday_dosari_jumuah.mp3"
+            "surah_mulk" -> "surah_mulk_9pm.mp3"
             "duha_prayer" -> "duha_surah.mp3"
             "iqama" -> "iqama_auto_default.mp3"
             "prePrayerAlert" -> "pre_prayer_15m.mp3"
@@ -121,6 +124,10 @@ object AzanAudioPolicy {
             "iqama_auto", "iqama_auto.mp3" -> "iqama_auto_default.mp3"
             "kahf_1_3_friday", "kahf_1_3_friday.mp3",
             "friday_kahf", "friday_kahf.mp3" -> "kahf_1_3_friday.mp3"
+            "friday_dosari_jumuah", "friday_dosari_jumuah.mp3",
+            "friday_grooming", "friday_grooming.mp3" -> "friday_dosari_jumuah.mp3"
+            "surah_mulk_9pm", "surah_mulk_9pm.mp3",
+            "surah_mulk", "surah_mulk.mp3" -> "surah_mulk_9pm.mp3"
             "sunrise_sunset_tasbih", "sunrise_sunset_tasbih.mp3" -> "sunrise_sunset_tasbih.mp3"
             "iftar_cannon_1", "iftar_cannon_1.mp3" -> "iftar_cannon.mp3"
             "qiyam_last_third", "qiyam_last_third.mp3" -> "qiyam_last_third.mp3"
@@ -201,6 +208,9 @@ object AzanAudioPolicy {
             "sunrise_alert",
             "sunset_alert",
             "friday_kahf",
+            "friday_kahf_read",
+            "friday_grooming",
+            "surah_mulk",
             "morningAzkar",
             "eveningAzkar",
             "salawat",

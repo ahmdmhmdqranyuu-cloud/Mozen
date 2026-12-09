@@ -22,6 +22,9 @@ class NotificationVisualAndPriorityTest {
         val sunriseImg = NotificationVisualResolver.selectImageKey("sunrise_alert", "", 0)
         val sunsetImg = NotificationVisualResolver.selectImageKey("sunset_alert", "", 0)
         val kahfImg = NotificationVisualResolver.selectImageKey("friday_kahf", "", 0)
+        val kahfReadImg = NotificationVisualResolver.selectImageKey("friday_kahf_read", "", 0)
+        val groomingImg = NotificationVisualResolver.selectImageKey("friday_grooming", "", 0)
+        val mulkImg = NotificationVisualResolver.selectImageKey("surah_mulk", "", 0)
 
         assertEquals("notif_morning_azkar", sabahImg)
         assertEquals("notif_evening_azkar", massaImg)
@@ -31,13 +34,17 @@ class NotificationVisualAndPriorityTest {
         assertEquals("notif_duha_sunrise", sunriseImg)
         assertEquals("notif_evening_azkar", sunsetImg)
         assertEquals("img_quran_mushaf", kahfImg)
+        assertEquals("img_quran_mushaf", kahfReadImg)
+        assertEquals("img_hadith_mosque", groomingImg)
+        assertEquals("notif_qiyam_night", mulkImg)
 
         // All resolved drawables must map to valid non-zero R.drawable constants
         val allSections = listOf(
             "prayer_azan", "iqama", "morningAzkar", "eveningAzkar",
             "salawat", "qiyamFirstThird", "qiyamMidnight", "qiyamLastThird",
             "qiyamCustom", "duha_prayer", "sunrise_alert", "sunset_alert",
-            "friday_kahf", "musaharati", "iftar", "prePrayerAlert",
+            "friday_kahf", "friday_grooming", "friday_kahf_read", "surah_mulk",
+            "musaharati", "iftar", "prePrayerAlert",
             "custom_reminder", "did_you_pray"
         )
         allSections.forEach { sec ->

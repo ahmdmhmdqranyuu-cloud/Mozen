@@ -299,7 +299,20 @@ class NativePreferences(context: Context) {
             if (o.has("friday_kahf_audio")) editor.putString("friday_kahf_audio", o.optString("friday_kahf_audio", "kahf_1_3_friday"))
             if (o.has("friday_kahf_volume_percent")) editor.putInt("friday_kahf_volume_percent", o.optInt("friday_kahf_volume_percent", 90).coerceIn(0, 100))
             if (o.has("friday_kahf_notification_only")) editor.putBoolean("friday_kahf_notification_only", o.optBoolean("friday_kahf_notification_only", false))
+            if (o.has("friday_grooming_enabled")) editor.putBoolean("friday_grooming_enabled", o.optBoolean("friday_grooming_enabled", true))
+            if (o.has("friday_grooming_time")) editor.putString("friday_grooming_time", o.optString("friday_grooming_time", "10:30"))
+            if (o.has("friday_grooming_audio")) editor.putString("friday_grooming_audio", o.optString("friday_grooming_audio", "friday_dosari_jumuah"))
+            if (o.has("friday_grooming_volume_percent")) editor.putInt("friday_grooming_volume_percent", o.optInt("friday_grooming_volume_percent", 90).coerceIn(0, 100))
+            if (o.has("friday_grooming_notification_only")) editor.putBoolean("friday_grooming_notification_only", o.optBoolean("friday_grooming_notification_only", false))
+            if (o.has("friday_kahf_read_enabled")) editor.putBoolean("friday_kahf_read_enabled", o.optBoolean("friday_kahf_read_enabled", true))
+            if (o.has("friday_kahf_read_time")) editor.putString("friday_kahf_read_time", o.optString("friday_kahf_read_time", "11:00"))
+            if (o.has("surah_mulk_enabled")) editor.putBoolean("surah_mulk_enabled", o.optBoolean("surah_mulk_enabled", true))
+            if (o.has("surah_mulk_time")) editor.putString("surah_mulk_time", o.optString("surah_mulk_time", "21:00"))
+            if (o.has("surah_mulk_audio")) editor.putString("surah_mulk_audio", o.optString("surah_mulk_audio", "surah_mulk_9pm"))
+            if (o.has("surah_mulk_volume_percent")) editor.putInt("surah_mulk_volume_percent", o.optInt("surah_mulk_volume_percent", 90).coerceIn(0, 100))
+            if (o.has("surah_mulk_notification_only")) editor.putBoolean("surah_mulk_notification_only", o.optBoolean("surah_mulk_notification_only", false))
             if (o.has("duha_alert_enabled")) editor.putBoolean("duha_alert_enabled", o.optBoolean("duha_alert_enabled", true))
+            if (o.has("duha_fixed_time")) editor.putString("duha_fixed_time", o.optString("duha_fixed_time", "10:00"))
             if (o.has("duha_minutes_after_sunrise")) editor.putInt("duha_minutes_after_sunrise", o.optInt("duha_minutes_after_sunrise", 20).coerceIn(15, 180))
             if (o.has("duha_alert_audio")) editor.putString("duha_alert_audio", o.optString("duha_alert_audio", "duha_surah"))
             if (o.has("duha_alert_volume_percent")) editor.putInt("duha_alert_volume_percent", o.optInt("duha_alert_volume_percent", 90).coerceIn(0, 100))
@@ -521,6 +534,58 @@ class NativePreferences(context: Context) {
     var fridayKahfNotificationOnly: Boolean
         get() = prefs.getBoolean("friday_kahf_notification_only", false)
         set(value) = prefs.edit().putBoolean("friday_kahf_notification_only", value).apply()
+
+    var fridayGroomingEnabled: Boolean
+        get() = prefs.getBoolean("friday_grooming_enabled", true)
+        set(value) = prefs.edit().putBoolean("friday_grooming_enabled", value).apply()
+
+    var fridayGroomingTime: String
+        get() = prefs.getString("friday_grooming_time", "10:30") ?: "10:30"
+        set(value) = prefs.edit().putString("friday_grooming_time", value).apply()
+
+    var fridayGroomingAudio: String
+        get() = prefs.getString("friday_grooming_audio", "friday_dosari_jumuah") ?: "friday_dosari_jumuah"
+        set(value) = prefs.edit().putString("friday_grooming_audio", value).apply()
+
+    var fridayGroomingVolumePercent: Int
+        get() = prefs.getInt("friday_grooming_volume_percent", 90).coerceIn(0, 100)
+        set(value) = prefs.edit().putInt("friday_grooming_volume_percent", value.coerceIn(0, 100)).apply()
+
+    var fridayGroomingNotificationOnly: Boolean
+        get() = prefs.getBoolean("friday_grooming_notification_only", false)
+        set(value) = prefs.edit().putBoolean("friday_grooming_notification_only", value).apply()
+
+    var fridayKahfReadEnabled: Boolean
+        get() = prefs.getBoolean("friday_kahf_read_enabled", true)
+        set(value) = prefs.edit().putBoolean("friday_kahf_read_enabled", value).apply()
+
+    var fridayKahfReadTime: String
+        get() = prefs.getString("friday_kahf_read_time", "11:00") ?: "11:00"
+        set(value) = prefs.edit().putString("friday_kahf_read_time", value).apply()
+
+    var surahMulkEnabled: Boolean
+        get() = prefs.getBoolean("surah_mulk_enabled", true)
+        set(value) = prefs.edit().putBoolean("surah_mulk_enabled", value).apply()
+
+    var surahMulkTime: String
+        get() = prefs.getString("surah_mulk_time", "21:00") ?: "21:00"
+        set(value) = prefs.edit().putString("surah_mulk_time", value).apply()
+
+    var surahMulkAudio: String
+        get() = prefs.getString("surah_mulk_audio", "surah_mulk_9pm") ?: "surah_mulk_9pm"
+        set(value) = prefs.edit().putString("surah_mulk_audio", value).apply()
+
+    var surahMulkVolumePercent: Int
+        get() = prefs.getInt("surah_mulk_volume_percent", 90).coerceIn(0, 100)
+        set(value) = prefs.edit().putInt("surah_mulk_volume_percent", value.coerceIn(0, 100)).apply()
+
+    var surahMulkNotificationOnly: Boolean
+        get() = prefs.getBoolean("surah_mulk_notification_only", false)
+        set(value) = prefs.edit().putBoolean("surah_mulk_notification_only", value).apply()
+
+    var duhaFixedTime: String
+        get() = prefs.getString("duha_fixed_time", "10:00") ?: "10:00"
+        set(value) = prefs.edit().putString("duha_fixed_time", value).apply()
 
     var otherAlertsVolumePercent: Int
         get() = prefs.getInt("other_alerts_volume_percent", 85).coerceIn(0, 100)

@@ -25,6 +25,8 @@ class AzanAudioPolicyAndAssetsTest {
         "iqama_3.mp3",
         "sunrise_sunset_tasbih.mp3",
         "kahf_1_3_friday.mp3",
+        "friday_dosari_jumuah.mp3",
+        "surah_mulk_9pm.mp3",
         "pre_prayer_15m.mp3",
         "azkar_sabah.mp3",
         "azkar_massa.mp3",
@@ -51,6 +53,8 @@ class AzanAudioPolicyAndAssetsTest {
         assertEquals("sunrise_sunset_tasbih.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "sunrise_alert", packagedAudioAssets).resolvedFileName)
         assertEquals("sunrise_sunset_tasbih.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "sunset_alert", packagedAudioAssets).resolvedFileName)
         assertEquals("kahf_1_3_friday.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "friday_kahf", packagedAudioAssets).resolvedFileName)
+        assertEquals("friday_dosari_jumuah.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "friday_grooming", packagedAudioAssets).resolvedFileName)
+        assertEquals("surah_mulk_9pm.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "surah_mulk", packagedAudioAssets).resolvedFileName)
         assertEquals("pre_prayer_15m.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "prePrayerAlert", packagedAudioAssets).resolvedFileName)
         assertEquals("iqama_auto_default.mp3", AzanAudioPolicy.resolveAudioCandidate(null, "iqama", packagedAudioAssets).resolvedFileName)
         assertEquals("iqama_1.mp3", AzanAudioPolicy.resolveAudioCandidate("iqama_1", "iqama", packagedAudioAssets).resolvedFileName)
@@ -137,6 +141,9 @@ class AzanAudioPolicyAndAssetsTest {
             "sunrise_alert",
             "sunset_alert",
             "friday_kahf",
+            "friday_grooming",
+            "friday_kahf_read",
+            "surah_mulk",
             "duha_prayer",
             "qiyamFirstThird",
             "qiyamMidnight",
@@ -216,6 +223,9 @@ class AzanAudioPolicyAndAssetsTest {
             "sunrise_alert",
             "sunset_alert",
             "friday_kahf",
+            "friday_grooming",
+            "friday_kahf_read",
+            "surah_mulk",
             "iqama",
             "duha_prayer",
             "musaharati",

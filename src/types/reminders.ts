@@ -93,8 +93,30 @@ export interface FridayKahfSettings {
   notificationOnly: boolean;
 }
 
+export interface FridayGroomingSettings {
+  enabled: boolean;
+  time: string;
+  audioFile: string;
+  volumePercent: number;
+  notificationOnly: boolean;
+}
+
+export interface FridayKahfReadSettings {
+  enabled: boolean;
+  time: string;
+}
+
+export interface SurahMulkSettings {
+  enabled: boolean;
+  time: string;
+  audioFile: string;
+  volumePercent: number;
+  notificationOnly: boolean;
+}
+
 export interface DuhaAlertSettings {
   enabled: boolean;
+  fixedTime?: string;
   minutesAfterSunrise: number;
   audioFile: string;
   volumePercent: number;
@@ -138,6 +160,9 @@ export interface ComprehensiveRemindersSettings {
   sunriseAlert?: SunriseAlertSettings;
   sunsetAlert?: SunsetAlertSettings;
   fridayKahf?: FridayKahfSettings;
+  fridayGrooming?: FridayGroomingSettings;
+  fridayKahfRead?: FridayKahfReadSettings;
+  surahMulk?: SurahMulkSettings;
   duhaAlert?: DuhaAlertSettings;
   qiyam: QiyamReminderSettings;
   ruqyah: RuqyahReminderSettings;
@@ -228,8 +253,27 @@ export const DEFAULT_REMINDERS_SETTINGS: ComprehensiveRemindersSettings = {
     volumePercent: 90,
     notificationOnly: false,
   },
+  fridayGrooming: {
+    enabled: true,
+    time: '10:30',
+    audioFile: 'friday_dosari_jumuah',
+    volumePercent: 90,
+    notificationOnly: false,
+  },
+  fridayKahfRead: {
+    enabled: true,
+    time: '11:00',
+  },
+  surahMulk: {
+    enabled: true,
+    time: '21:00',
+    audioFile: 'surah_mulk_9pm',
+    volumePercent: 90,
+    notificationOnly: false,
+  },
   duhaAlert: {
     enabled: true,
+    fixedTime: '10:00',
     minutesAfterSunrise: 20,
     audioFile: 'duha_surah',
     volumePercent: 90,

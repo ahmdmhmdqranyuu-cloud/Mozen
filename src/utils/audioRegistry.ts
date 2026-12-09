@@ -26,6 +26,8 @@ export interface RegistryTrackOption {
     | 'sunrise'
     | 'sunset'
     | 'friday_kahf'
+    | 'friday_grooming'
+    | 'surah_mulk'
     | 'qiyam'
     | 'ruqyah'
     | 'musaharati'
@@ -36,6 +38,8 @@ export interface RegistryTrackOption {
 export const DUHA_SURAH_AUDIO_PATH = '/assets/aistudio/AudioCutter__48k__3__809214b6.mp3';
 export const DUA_AFTER_AZAN_AUDIO_PATH = '/assets/aistudio/AudioCutter__48k__4__6d73c073.mp3';
 export const KAHF_FRIDAY_AUDIO_PATH = '/audio/kahf_1_3_friday.mp3';
+export const FRIDAY_DOSARI_AUDIO_PATH = '/audio/friday_dosari_jumuah.mp3';
+export const SURAH_MULK_AUDIO_PATH = '/audio/surah_mulk_9pm.mp3';
 export const SUNRISE_SUNSET_AUDIO_PATH = '/audio/sunrise_sunset_tasbih.mp3';
 export const DEFAULT_IQAMA_VOICE_ID = 'iqama_auto_default';
 
@@ -223,6 +227,54 @@ export const FRIDAY_KAHF_TRACKS: RegistryTrackOption[] = [
   },
 ];
 
+export const FRIDAY_GROOMING_TRACKS: RegistryTrackOption[] = [
+  {
+    id: 'friday_dosari_jumuah',
+    title: 'تلاوة الجمعة والتطيب – الشيخ ياسر الدوسري',
+    description: '«يَا أَيُّهَا الَّذِينَ آمَنُوا إِذَا نُودِيَ لِلصَّلَاةِ مِن يَوْمِ الْجُمُعَةِ»',
+    filePath: FRIDAY_DOSARI_AUDIO_PATH,
+    category: 'friday_grooming',
+  },
+  {
+    id: 'salawat_1',
+    title: 'الصلاة على النبي ﷺ يوم الجمعة (١)',
+    description: 'تذكير لطيف بالتطيب والاستحمام وسنن الجمعة',
+    filePath: '/audio/salawat_1.mp3',
+    category: 'friday_grooming',
+  },
+  {
+    id: 'asmaa_allah_al_husna',
+    title: 'أسماء الله الحسنى',
+    description: 'ذكر هادئ لسنن يوم الجمعة المبارك',
+    filePath: '/audio/asmaa_allah_al_husna.mp3',
+    category: 'friday_grooming',
+  },
+];
+
+export const SURAH_MULK_TRACKS: RegistryTrackOption[] = [
+  {
+    id: 'surah_mulk_9pm',
+    title: 'تذكير سورة الملك المسائي (٩:٠٠ م)',
+    description: 'التلاوة المخصصة لتذكير قراءة سورة الملك يومياً الساعة ٩:٠٠ مساءً',
+    filePath: SURAH_MULK_AUDIO_PATH,
+    category: 'surah_mulk',
+  },
+  {
+    id: 'azkar_massa_1',
+    title: 'أذكار المساء بصوت خاشع',
+    description: 'تذكير لطيف قبل النوم مع ورد سورة الملك',
+    filePath: '/audio/azkar_massa.mp3',
+    category: 'surah_mulk',
+  },
+  {
+    id: 'qiyam_first_third',
+    title: 'تذكير الليل والوتر الهادئ',
+    description: 'نداء لطيف لذكر الله وسورة الملك ليلاً',
+    filePath: '/audio/qiyam_first_third.mp3',
+    category: 'surah_mulk',
+  },
+];
+
 export const QIYAM_TRACKS: RegistryTrackOption[] = [
   {
     id: 'qiyam_first_third',
@@ -359,6 +411,8 @@ export const NON_AZAN_LOCAL_TRACKS: RegistryTrackOption[] = [
   ...SUNRISE_TRACKS,
   ...SUNSET_TRACKS,
   ...FRIDAY_KAHF_TRACKS,
+  ...FRIDAY_GROOMING_TRACKS,
+  ...SURAH_MULK_TRACKS,
   ...QIYAM_TRACKS,
   ...SALAWAT_TRACKS,
   ...MORNING_AZKAR_TRACKS,

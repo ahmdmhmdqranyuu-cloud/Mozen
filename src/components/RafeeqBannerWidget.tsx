@@ -1,7 +1,13 @@
 import React from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 import { Bell, Settings } from 'lucide-react';
 import { AppLanguage } from '../utils/i18n';
 import { triggerLightHaptic } from '../utils/haptics';
+import {
+  goldFrameGlowVariants,
+  goldWidgetBreatheVariants,
+  resolveGoldBreatheAnimate,
+} from '../utils/motionVariants';
 
 interface RafeeqBannerWidgetProps {
   language?: AppLanguage;
@@ -13,13 +19,27 @@ interface RafeeqBannerWidgetProps {
 export const RafeeqBannerWidget: React.FC<RafeeqBannerWidgetProps> = React.memo(
   ({ language = 'ar', hasNotificationDot = true, onOpenSettings, onOpenNotifications }) => {
     const isRtl = language === 'ar' || language === 'ur';
+    const prefersReducedMotion = useReducedMotion();
+    const breatheAnimate = resolveGoldBreatheAnimate(prefersReducedMotion);
 
     return (
       <div className="mx-3 mt-0 mb-1.5 select-none shrink-0" dir="ltr">
-        <div
-          className="relative w-full aspect-[720/300] overflow-hidden bg-transparent shadow-[0_10px_24px_-8px_rgba(98,70,18,0.28)]"
+        <motion.div
+          variants={goldWidgetBreatheVariants}
+          initial="initial"
+          animate={breatheAnimate}
+          custom={0}
+          className="moazen-widget-featured rafeeq-gold-frame relative w-full aspect-[720/300] overflow-hidden rounded-2xl border-[1.5px] border-[#C5A059] bg-transparent transition-shadow"
           style={{ borderRadius: '7.4% / 17.8%' }}
         >
+          <motion.span
+            aria-hidden="true"
+            variants={goldFrameGlowVariants}
+            initial="initial"
+            animate={breatheAnimate}
+            custom={0}
+            className="pointer-events-none absolute inset-0 z-10 rounded-[inherit] ring-1 ring-[#E2BD63]/70 shadow-[inset_0_0_16px_rgba(212,175,55,0.24)]"
+          />
           <img
             src="/assets/aistudio/________________5564ace6.jpg"
             alt={isRtl ? 'رفيق المسلم - مؤذنك الإسلامي' : 'Rafeeq Al-Muslim Banner'}
@@ -63,7 +83,7 @@ export const RafeeqBannerWidget: React.FC<RafeeqBannerWidgetProps> = React.memo(
               )}
             </button>
           </div>
-        </div>
+        </motion.div>
       </div>
     );
   }

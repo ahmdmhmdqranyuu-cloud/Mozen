@@ -59,6 +59,12 @@ export function getCategoryPriority(category: string): number {
     case 'eveningAzkar':
     case 'friday_kahf':
     case 'fridayKahf':
+    case 'friday_grooming':
+    case 'fridayGrooming':
+    case 'friday_kahf_read':
+    case 'fridayKahfRead':
+    case 'surah_mulk':
+    case 'surahMulk':
     case 'musaharati':
     case 'cannon':
     case 'iftar':

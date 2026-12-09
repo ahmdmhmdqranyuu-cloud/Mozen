@@ -73,6 +73,10 @@ describe('Master Task Verification: Adhan Library, Smart Sheikh APK, & Isolated 
       'public/audio/kahf_1_3_friday.mp3',
       'public/audio/sunrise_sunset_tasbih.mp3',
       'public/audio/iqama_auto_default.mp3',
+      'public/audio/friday_dosari_jumuah.mp3',
+      'public/audio/surah_mulk_9pm.mp3',
+      'android/app/src/main/assets/audio/friday_dosari_jumuah.mp3',
+      'android/app/src/main/assets/audio/surah_mulk_9pm.mp3',
       'public/assets/aistudio/AudioCutter__48k__3__809214b6.mp3',
       'public/assets/aistudio/AudioCutter__48k__4__6d73c073.mp3',
     ];
@@ -332,5 +336,100 @@ describe('Master Task Verification: Adhan Library, Smart Sheikh APK, & Isolated 
     // Neither Sunrise nor Duha mutated
     expect(afterFriday.sunriseAlert?.offsetMinutes).toBe(12);
     expect(afterFriday.duhaAlert?.minutesAfterSunrise).toBe(35);
+
+    // 4. Modify Friday Grooming & Friday Kahf Read & Surah Al-Mulk independently
+    reminderScheduler.updateSection('fridayGrooming', {
+      enabled: false,
+      time: '09:45',
+    });
+    reminderScheduler.updateSection('fridayKahfRead', {
+      enabled: true,
+      time: '10:30',
+    });
+    reminderScheduler.updateSection('surahMulk', {
+      enabled: true,
+      time: '21:00',
+      audioFile: 'surah_mulk_9pm',
+    });
+    const afterNew = reminderScheduler.getSettings();
+    expect(afterNew.fridayGrooming?.enabled).toBe(false);
+    expect(afterNew.fridayGrooming?.time).toBe('09:45');
+    expect(afterNew.fridayKahf?.enabled).toBe(true);
+    expect(afterNew.fridayKahfRead?.enabled).toBe(true);
+    expect(afterNew.surahMulk?.time).toBe('21:00');
+    expect(afterNew.surahMulk?.audioFile).toBe('surah_mulk_9pm');
+
+    // 5. Verify fixed 10:00 AM Duha scheduling independent of Sunrise, plus 21:00 Surah Al-Mulk
+    reminderScheduler.updateSection('duhaAlert', {
+      enabled: true,
+      fixedTime: '10:00',
+    });
+    const slots = reminderScheduler.calculateUpcomingSlots(new Date(2026, 4, 15, 3, 0, 0));
+    const duhaSlot = slots.find((s) => s.section === 'duha_prayer');
+    const mulkSlot = slots.find((s) => s.section === 'surah_mulk');
+    expect(duhaSlot?.triggerTime.getHours()).toBe(10);
+    expect(duhaSlot?.triggerTime.getMinutes()).toBe(0);
+    expect(mulkSlot?.triggerTime.getHours()).toBe(21);
+    expect(mulkSlot?.triggerTime.getMinutes()).toBe(0);
+    expect(mulkSlot?.audioTrackId).toBe('surah_mulk_9pm');
+
+    // 6. Verify reusable AudioPreviewControls & unified warm AzanLibraryModal theme
+    const rootDir = process.cwd();
+    const audioControlsSrc = fs.readFileSync(path.join(rootDir, 'src/components/common/AudioPreviewControls.tsx'), 'utf8');
+    const azanLibSrc = fs.readFileSync(path.join(rootDir, 'src/components/modals/AzanLibraryModal.tsx'), 'utf8');
+    expect(audioControlsSrc).toContain('إيقاف نهائي');
+    expect(audioControlsSrc).toContain('معاينة قبل الاعتماد');
+    expect(azanLibSrc).toContain('#FAF4E4');
+    expect(azanLibSrc).toContain('إيقاف نهائي');
+  });
+
+  // ===========================================================================
+  // 5. Home Widget Gold Frame, PrayerCard Cleanliness, & Evening Azkar Relocation
+  // ===========================================================================
+  test('Evening Azkar lives under Azkar settings, PrayerCard omits ورد الجمعة on home only, and RafeeqBannerWidget wears matching gold frame', () => {
+    const rootDir = process.cwd();
+
+    // 1. Duplicate unreferenced audio leftovers removed cleanly
+    expect(fs.existsSync(path.join(rootDir, 'public/assets/aistudio/_48k__5__0477c636.mp3'))).toBe(false);
+    expect(
+      fs.existsSync(
+        path.join(
+          rootDir,
+          'public/assets/aistudio/_________________________________________________________________________________48k__e8aac75a.mp3'
+        )
+      )
+    ).toBe(false);
+
+    // 2. RafeeqBannerWidget uses the same metallic gold frame and breathing glow as home widgets
+    const bannerSrc = fs.readFileSync(path.join(rootDir, 'src/components/RafeeqBannerWidget.tsx'), 'utf8');
+    expect(bannerSrc).toContain('rafeeq-gold-frame');
+    expect(bannerSrc).toContain('border-[#C5A059]');
+    expect(bannerSrc).toContain('goldWidgetBreatheVariants');
+    expect(bannerSrc).toContain('goldFrameGlowVariants');
+    expect(bannerSrc).toContain('ring-[#E2BD63]/70');
+
+    // 3. Home PrayerCard omits 'ورد الجمعة' / 'Friday Al-Kahf' bar while Friday settings remain intact in advanced modals
+    const prayerCardSrc = fs.readFileSync(path.join(rootDir, 'src/components/PrayerCard.tsx'), 'utf8');
+    expect(prayerCardSrc).not.toContain('ورد الجمعة');
+    expect(prayerCardSrc).not.toContain('Friday Al-Kahf');
+    const widgetAdvSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/modals/WidgetAdvancedSettingsModal.tsx'),
+      'utf8'
+    );
+    const prayerSettingsSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/modals/PrayerSettingsModal.tsx'),
+      'utf8'
+    );
+    expect(widgetAdvSrc).toContain('fridayKahf');
+    expect(prayerSettingsSrc).toContain('fridayKahf');
+
+    // 4. Evening Azkar has its dedicated control group in Azkar settings & AzkarModal, decoupled from Azan 7-section azkar mutation
+    const settingsSrc = fs.readFileSync(path.join(rootDir, 'src/components/modals/SettingsModal.tsx'), 'utf8');
+    const azkarModalSrc = fs.readFileSync(path.join(rootDir, 'src/components/modals/AzkarModal.tsx'), 'utf8');
+    expect(settingsSrc).toContain("toggleGroup('azkar_massa')");
+    expect(settingsSrc).toContain("title: '4. أذكار الصباح'");
+    expect(settingsSrc).not.toContain("title: '4. أذكار الصباح والمساء'");
+    expect(azkarModalSrc).toContain('التحكم في أذكار المساء');
   });
 });
+

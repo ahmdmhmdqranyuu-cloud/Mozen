@@ -10,6 +10,7 @@ import {
   Download,
   RefreshCw,
   Play,
+  Pause,
   Square,
   RotateCcw,
   Music,
@@ -65,6 +66,8 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<StyleFilter>('all');
   const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [, setAudioTick] = useState(0);
+  const [measuredDurations, setMeasuredDurations] = useState<Record<string, string>>({});
   const [downloadedIds, setDownloadedIds] = useState<Set<string>>(
     () => new Set(azanDownloadManager.getDownloadedList().map((d) => d.id))
   );
@@ -76,15 +79,37 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
   catalogRef.current = catalog;
 
   useEffect(() => {
+    const unsubAudio = soundService.subscribeState(() => {
+      setAudioTick((t) => t + 1);
+      if (!soundService.isPlaying() && !soundService.isPaused()) {
+        setPreviewingId(null);
+      }
+    });
+    return () => unsubAudio();
+  }, []);
+
+  useEffect(() => {
     if (!isOpen) return;
     let active = true;
     azanDownloadManager.syncWithAndroidDiskMetadata();
-    setDownloadedIds(new Set(azanDownloadManager.getDownloadedList().map((d) => d.id)));
+    const dlList = azanDownloadManager.getDownloadedList();
+    setDownloadedIds(new Set(dlList.map((d) => d.id)));
     const initialStates: Record<string, AzanDownloadTaskState> = {};
     catalogRef.current.forEach((item) => {
       initialStates[item.id] = azanDownloadManager.getTaskState(item.id);
     });
     setTaskStates(initialStates);
+
+    // Measure actual durations for downloaded tracks cleanly when available
+    dlList.forEach((dl) => {
+      if (dl.localUrl) {
+        soundService.getAudioDurationFormatted(dl.localUrl).then((dur) => {
+          if (active && dur && dur !== '--:--') {
+            setMeasuredDurations((prev) => ({ ...prev, [dl.id]: dur }));
+          }
+        });
+      }
+    });
 
     void fetchCloudAzanCatalog(false).then((res) => {
       if (!active) return;
@@ -99,7 +124,17 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
 
     const unsub = azanDownloadManager.subscribe(() => {
       if (!active) return;
-      setDownloadedIds(new Set(azanDownloadManager.getDownloadedList().map((d) => d.id)));
+      const nextDl = azanDownloadManager.getDownloadedList();
+      setDownloadedIds(new Set(nextDl.map((d) => d.id)));
+      nextDl.forEach((dl) => {
+        if (dl.localUrl) {
+          soundService.getAudioDurationFormatted(dl.localUrl).then((dur) => {
+            if (active && dur && dur !== '--:--') {
+              setMeasuredDurations((prev) => ({ ...prev, [dl.id]: dur }));
+            }
+          });
+        }
+      });
       const nextStates: Record<string, AzanDownloadTaskState> = {};
       catalogRef.current.forEach((item) => {
         nextStates[item.id] = azanDownloadManager.getTaskState(item.id);
@@ -147,10 +182,15 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
     });
   };
 
-  const handlePreviewToggle = (item: AzanCatalogItem) => {
-    if (previewingId === item.id) {
-      soundService.stopAudio(true);
-      setPreviewingId(null);
+  const handlePlayOrPauseToggle = (item: AzanCatalogItem) => {
+    const isSameTrack = soundService.getCurrentVoiceId() === item.id;
+    if (isSameTrack && soundService.isPaused(item.id)) {
+      soundService.resumeAudio();
+      setPreviewingId(item.id);
+      return;
+    }
+    if (isSameTrack && soundService.isPlaying()) {
+      soundService.pauseAudio();
       return;
     }
 
@@ -180,6 +220,11 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
     }
   };
 
+  const handleStopPermanent = () => {
+    soundService.stopAudio(true);
+    setPreviewingId(null);
+  };
+
   const handleDownload = async (item: AzanCatalogItem) => {
     setStatusMessage(null);
     const result = await azanDownloadManager.downloadAzan(item, (state) => {
@@ -205,7 +250,7 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
   };
 
   const handleDelete = async (item: AzanCatalogItem) => {
-    if (previewingId === item.id) {
+    if (previewingId === item.id || soundService.getCurrentVoiceId() === item.id) {
       soundService.stopAudio(true);
       setPreviewingId(null);
     }
@@ -233,44 +278,44 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#FAF9F5] flex flex-col overflow-hidden select-none animate-fadeIn"
+      className="fixed inset-0 z-50 bg-[#FAF4E4] flex flex-col overflow-hidden select-none animate-fadeIn"
       dir="rtl"
     >
-      <div className="w-full h-full max-w-2xl mx-auto flex flex-col overflow-hidden bg-[#FAF9F5] relative">
+      <div className="w-full h-full max-w-2xl mx-auto flex flex-col overflow-hidden bg-[#FAF4E4] relative">
         {/* Header */}
-        <div className="bg-white text-[#172A28] px-4 pt-5 pb-3.5 flex items-center justify-between shadow-sm border-b border-gray-100 shrink-0">
+        <div className="bg-gradient-to-b from-[#F4EBD2] to-[#FAF4E4] text-[#172A28] px-4 pt-5 pb-3.5 flex items-center justify-between shadow-sm border-b border-[#D6C18D]/65 shrink-0">
           <div className="flex items-center gap-2.5">
             <button
+              type="button"
               onClick={() => {
-                if (previewingId) {
-                  soundService.stopAudio(true);
-                  setPreviewingId(null);
-                }
+                soundService.stopAudio(true);
+                setPreviewingId(null);
                 onClose();
               }}
-              className="w-10 h-10 rounded-full bg-[#F7F6F2] hover:bg-gray-200 flex items-center justify-center text-[#172A28] transition-colors cursor-pointer"
+              className="w-10 h-10 rounded-full bg-[#FFFDF7] hover:bg-[#F3E8CE] border border-[#D6C18D] flex items-center justify-center text-[#104B40] transition-colors cursor-pointer"
               aria-label="رجوع"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
             <div>
-              <h2 className="text-base sm:text-lg font-bold font-cairo text-[#172A28]">
+              <h2 className="text-base sm:text-lg font-black font-cairo text-[#104B40]">
                 مكتبة الأذانات
               </h2>
-              <p className="text-[11px] text-gray-500">
+              <p className="text-[11px] text-[#4B5B58] font-semibold">
                 معاينة وتحميل الأذانات للتشغيل الدائم بدون إنترنت
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-[10px] bg-[#C5A059]/15 text-[#9A7732] px-2 py-1 rounded-lg font-bold">
+            <span className="text-[10px] bg-[#C5A059]/20 border border-[#C5A059]/45 text-[#7A5D20] px-2.5 py-1 rounded-lg font-black">
               {downloadedIds.size} محمّل
             </span>
             <button
+              type="button"
               onClick={handleRefreshCatalog}
               disabled={isRefreshingCatalog}
-              className="flex items-center gap-1 text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-[#104B40]/10 text-[#104B40] hover:bg-[#104B40]/15 transition-colors cursor-pointer"
+              className="flex items-center gap-1 text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-[#104B40] text-white hover:bg-[#0B3D35] transition-colors cursor-pointer"
               title="تحديث القائمة من السحابة"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCatalog ? 'animate-spin' : ''}`} />
@@ -280,18 +325,19 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
         </div>
 
         {/* Category filter tabs */}
-        <div className="p-3 bg-white border-b border-gray-100 shrink-0">
+        <div className="p-3 bg-[#FBF6E8] border-b border-[#D6C18D]/55 shrink-0">
           <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
             {STYLE_FILTERS.map((filter) => {
               const isSelected = activeFilter === filter.id;
               return (
                 <button
                   key={filter.id}
+                  type="button"
                   onClick={() => setActiveFilter(filter.id)}
                   className={`flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     isSelected
-                      ? 'bg-[#104B40] text-white border-[#104B40] shadow-xs'
-                      : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100'
+                      ? 'bg-[#104B40] text-white border-[#C5A059] shadow-xs'
+                      : 'bg-[#FFFDF7] border-[#D6C18D] text-[#172A28] hover:bg-[#F3E8CE]'
                   }`}
                 >
                   {filter.id === 'downloaded' && <WifiOff className="w-3 h-3" />}
@@ -303,26 +349,27 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
         </div>
 
         {/* Search + cloud source indicator */}
-        <div className="px-3 py-2 bg-gray-50 border-b border-gray-200/60 flex items-center gap-2 shrink-0">
+        <div className="px-3 py-2 bg-[#F3E8CE]/55 border-b border-[#D6C18D]/55 flex items-center gap-2 shrink-0">
           <div className="relative flex-1">
             <input
               type="text"
               placeholder="ابحث باسم المؤذن، الحرم، أو المدرسة الصوتية..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-8 py-1.5 bg-white border border-gray-200 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-[#104B40] text-right"
+              className="w-full pl-8 pr-8 py-1.5 bg-[#FFFDF7] border border-[#D6C18D] rounded-lg text-xs text-[#172A28] focus:outline-none focus:ring-1 focus:ring-[#104B40] text-right"
             />
-            <Search className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[#9A7732] absolute right-2.5 top-2 pointer-events-none" />
             {searchQuery && (
               <button
+                type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute left-2.5 top-2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                className="absolute left-2.5 top-2 text-[#4B5B58] hover:text-[#104B40] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
-          <span className="text-[10px] font-bold text-gray-500 px-2 shrink-0">
+          <span className="text-[10px] font-bold text-[#4B5B58] px-2 shrink-0">
             {catalogSource === 'cloud' ? 'كتالوج سحابي محدّث' : 'كتالوج محفوظ'}
           </span>
         </div>
@@ -344,6 +391,7 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
               <span>{statusMessage.text}</span>
             </div>
             <button
+              type="button"
               onClick={() => setStatusMessage(null)}
               className="text-current opacity-60 hover:opacity-100 cursor-pointer"
             >
@@ -355,9 +403,9 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
         {/* Azan Cards List */}
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5 pb-12">
           {filteredItems.length === 0 ? (
-            <div className="py-12 text-center bg-white rounded-2xl border border-gray-100">
-              <Music className="w-8 h-8 text-gray-300 mx-auto mb-2" />
-              <p className="text-xs font-bold text-gray-500">
+            <div className="py-12 text-center bg-[#FFFDF7] rounded-2xl border border-[#D6C18D]">
+              <Music className="w-8 h-8 text-[#C5A059] mx-auto mb-2" />
+              <p className="text-xs font-bold text-[#4B5B58]">
                 لا توجد تسجيلات مطابقة للبحث أو التصنيف المحدد
               </p>
             </div>
@@ -366,32 +414,52 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
               const isDownloaded = downloadedIds.has(item.id);
               const taskState = taskStates[item.id] || azanDownloadManager.getTaskState(item.id);
               const isDownloading = taskState.status === 'downloading';
-              const isPreviewing = previewingId === item.id;
+              const isCurrentTrack = soundService.getCurrentVoiceId() === item.id;
+              const isPausedTrack = isCurrentTrack && soundService.isPaused(item.id);
+              const isPlayingTrack = isCurrentTrack && soundService.isPlaying() && !isPausedTrack;
+              const isActiveTrack = isPlayingTrack || isPausedTrack;
               const isAssignedDefault =
                 currentDefaultAzan === item.id || currentFajrAzan === item.id;
+              const displayDuration = measuredDurations[item.id] || item.durationLabel || '--:--';
 
               return (
                 <div
                   key={item.id}
                   className={`p-3.5 rounded-2xl border transition-all ${
-                    isPreviewing
-                      ? 'bg-emerald-50/80 border-[#104B40] shadow-xs'
-                      : 'bg-white border-gray-100 hover:border-[#C5A059]/60'
+                    isActiveTrack
+                      ? 'bg-[#E7F2EC]/80 border-[#104B40] shadow-xs'
+                      : 'bg-[#FFFDF7] border-[#D6C18D]/75 hover:border-[#C5A059]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2.5">
-                    {/* Preview play button */}
+                    {/* Preview play/pause button */}
                     <button
-                      onClick={() => handlePreviewToggle(item)}
+                      type="button"
+                      onClick={() => handlePlayOrPauseToggle(item)}
                       className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
-                        isPreviewing
-                          ? 'bg-[#104B40] text-white'
-                          : 'bg-[#F7F6F2] text-[#104B40] hover:bg-[#104B40]/10'
+                        isPlayingTrack
+                          ? 'bg-[#C5A059] text-[#0E2B22]'
+                          : isPausedTrack
+                          ? 'bg-[#1F7A6D] text-white'
+                          : 'bg-[#F3E8CE] text-[#104B40] hover:bg-[#E7D8B5]'
                       }`}
-                      title={isPreviewing ? 'إيقاف المعاينة' : 'معاينة الصوت'}
+                      aria-label={
+                        isPlayingTrack
+                          ? `إيقاف مؤقت: ${item.titleAr}`
+                          : isPausedTrack
+                          ? `استكمال: ${item.titleAr}`
+                          : `تشغيل: ${item.titleAr}`
+                      }
+                      title={
+                        isPlayingTrack
+                          ? 'إيقاف مؤقت'
+                          : isPausedTrack
+                          ? 'استكمال المعاينة'
+                          : 'تشغيل المعاينة'
+                      }
                     >
-                      {isPreviewing ? (
-                        <Square className="w-4 h-4 fill-current" />
+                      {isPlayingTrack ? (
+                        <Pause className="w-4 h-4 fill-current" />
                       ) : (
                         <Play className="w-4 h-4 fill-current mr-0.5" />
                       )}
@@ -402,11 +470,11 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
                         <h4 className="text-sm font-black font-cairo text-[#172A28] leading-snug">
                           {item.titleAr}
                         </h4>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#C5A059]/15 text-[#8A6A28]">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-[#C5A059]/20 text-[#7A5D20]">
                           {item.styleLabelAr}
                         </span>
                         {isDownloaded && (
-                          <span className="flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-1.5 py-0.5 rounded-md">
+                          <span className="flex items-center gap-0.5 text-[10px] font-bold text-emerald-800 bg-emerald-100/90 px-1.5 py-0.5 rounded-md">
                             <WifiOff className="w-2.5 h-2.5" />
                             متاح دون إنترنت
                           </span>
@@ -416,12 +484,12 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
                       <p className="text-xs font-bold text-[#104B40] mt-0.5">
                         المؤذن: {item.muezzinAr}
                       </p>
-                      <p className="text-[11px] text-gray-500 mt-0.5">{item.descriptionAr}</p>
+                      <p className="text-[11px] text-[#4B5B58] mt-0.5">{item.descriptionAr}</p>
 
-                      <div className="flex flex-wrap items-center gap-3 mt-2 text-[10px] font-bold text-gray-500">
-                        <span className="flex items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-3 mt-2 text-[10px] font-bold text-[#4B5B58]">
+                        <span className="flex items-center gap-1 tabular-nums">
                           <Clock className="w-3 h-3 text-[#C5A059]" />
-                          المدة: {item.durationLabel}
+                          المدة: {displayDuration}
                         </span>
                         <span className="flex items-center gap-1">
                           <HardDrive className="w-3 h-3 text-[#C5A059]" />
@@ -434,19 +502,19 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
 
                   {/* Download Progress Bar */}
                   {(isDownloading || taskState.canResume) && !isDownloaded && (
-                    <div className="mt-3 pt-2.5 border-t border-gray-100">
+                    <div className="mt-3 pt-2.5 border-t border-[#D6C18D]/40">
                       <div className="flex items-center justify-between text-[11px] font-bold mb-1">
                         <span className="text-[#104B40]">
                           {isDownloading
                             ? `جاري التحميل... ${taskState.progressPercent}%`
                             : `متوقف عند ${taskState.progressPercent}% (قابل للاستكمال)`}
                         </span>
-                        <span className="text-gray-500">
+                        <span className="text-[#4B5B58]">
                           {formatBytesCompact(taskState.receivedBytes)} /{' '}
                           {formatBytesCompact(taskState.totalBytes || item.estimatedSizeBytes)}
                         </span>
                       </div>
-                      <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                      <div className="w-full h-1.5 bg-[#E7D8B5] rounded-full overflow-hidden">
                         <div
                           className="h-full bg-[#104B40] transition-all duration-200"
                           style={{ width: `${Math.max(4, taskState.progressPercent)}%` }}
@@ -470,10 +538,11 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
                   )}
 
                   {/* Actions Row */}
-                  <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="mt-3 pt-2.5 border-t border-[#D6C18D]/40 flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
                       {!isDownloaded && !isDownloading && (
                         <button
+                          type="button"
                           onClick={() => handleDownload(item)}
                           className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#104B40] text-white text-xs font-bold hover:bg-[#0D3D34] transition-colors cursor-pointer"
                         >
@@ -498,6 +567,7 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
 
                       {isDownloading && (
                         <button
+                          type="button"
                           onClick={() => handleCancelDownload(item)}
                           className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold hover:bg-rose-100 transition-colors cursor-pointer"
                         >
@@ -510,6 +580,7 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
                         <>
                           {onSelectAsDefaultAzan && (
                             <button
+                              type="button"
                               onClick={() => {
                                 onSelectAsDefaultAzan(item.id, item.isFajr);
                                 setStatusMessage({
@@ -522,7 +593,7 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
                               className={`flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                                 isAssignedDefault
                                   ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                  : 'bg-[#C5A059]/15 text-[#8A6A28] hover:bg-[#C5A059]/25'
+                                  : 'bg-[#C5A059]/20 text-[#7A5D20] hover:bg-[#C5A059]/30'
                               }`}
                             >
                               <Check className="w-3.5 h-3.5" />
@@ -537,6 +608,7 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
                           )}
 
                           <button
+                            type="button"
                             onClick={() => handleDelete(item)}
                             className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-bold transition-colors cursor-pointer"
                             title="حذف الملف المحمّل وإعادة تحميله لاحقًا"
@@ -548,13 +620,47 @@ export const AzanLibraryModal: React.FC<AzanLibraryModalProps> = ({
                       )}
                     </div>
 
-                    <button
-                      onClick={() => handlePreviewToggle(item)}
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#F7F6F2] text-gray-700 hover:bg-gray-200 text-xs font-bold transition-colors cursor-pointer"
-                    >
-                      <Volume2 className="w-3.5 h-3.5 text-[#104B40]" />
-                      <span>{isPreviewing ? 'إيقاف المعاينة' : 'استماع'}</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handlePlayOrPauseToggle(item)}
+                        className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                          isPlayingTrack
+                            ? 'bg-[#C5A059] text-[#0E2B22]'
+                            : isPausedTrack
+                            ? 'bg-[#1F7A6D] text-white'
+                            : 'bg-[#F3E8CE] text-[#104B40] hover:bg-[#E7D8B5]'
+                        }`}
+                      >
+                        {isPlayingTrack ? (
+                          <>
+                            <Pause className="w-3.5 h-3.5 fill-current" />
+                            <span>إيقاف مؤقت</span>
+                          </>
+                        ) : isPausedTrack ? (
+                          <>
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            <span>استكمال</span>
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="w-3.5 h-3.5 text-[#104B40]" />
+                            <span>تشغيل</span>
+                          </>
+                        )}
+                      </button>
+
+                      {isActiveTrack && (
+                        <button
+                          type="button"
+                          onClick={handleStopPermanent}
+                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          <span>إيقاف نهائي</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

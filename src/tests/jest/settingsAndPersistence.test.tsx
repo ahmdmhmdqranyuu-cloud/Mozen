@@ -358,9 +358,9 @@ describe('Adhan, Qiyam Al-Layl, Audio Persistence & React-Native Synchronization
       />
     );
 
-    // Navigate to Azkar & Reminders group and expand Friday Kahf section
+    // Navigate to Azkar & Reminders group and expand Friday Notifications section
     fireEvent.click(screen.getByText(/التحكم في الأذكار|Azkar & Reminders/i));
-    fireEvent.click(screen.getByText(/سورة الكهف – الآيات ١ إلى ٣ \(تنبيه أسبوعي كل جمعة\)/i));
+    fireEvent.click(screen.getByText(/تنبيهات يوم الجمعة/i));
 
     // Shift Friday Kahf reminder time via TimeSliderPicker (+ 15 min => 10:15)
     fireEvent.click(screen.getByText('+ 15 د'));

@@ -3,14 +3,17 @@ import {
   ArrowRight,
   Clock,
   Volume2,
-  Square,
-  Play,
   RotateCcw,
   Save,
   Minus,
   Plus,
   Check,
   AlertCircle,
+  Sun,
+  Calendar,
+  Moon,
+  Sparkles,
+  BookOpen,
 } from 'lucide-react';
 import {
   PrayerAlertMode,
@@ -18,6 +21,16 @@ import {
   PrayerKey,
   UserProfile,
 } from '../../types';
+import {
+  ComprehensiveRemindersSettings,
+  DEFAULT_REMINDERS_SETTINGS,
+  DuhaAlertSettings,
+  FridayGroomingSettings,
+  FridayKahfReadSettings,
+  FridayKahfSettings,
+  SunriseAlertSettings,
+  SurahMulkSettings,
+} from '../../types/reminders';
 import {
   OBLIGATORY_PRAYER_KEYS,
   PRAYER_ARABIC_NAMES,
@@ -28,11 +41,85 @@ import {
 import { calculatePrayerTimes } from '../../utils/prayerTimes';
 import {
   DUA_AFTER_AZAN_OPTIONS,
+  DUHA_AUDIO_OPTIONS,
+  FRIDAY_DOSARI_AUDIO_PATH,
+  FRIDAY_GROOMING_AUDIO_OPTIONS,
+  FRIDAY_KAHF_AUDIO_OPTIONS,
   IQAMA_VOICES,
+  KAHF_FRIDAY_AUDIO_PATH,
+  SUNRISE_AUDIO_OPTIONS,
+  SUNRISE_SUNSET_AUDIO_PATH,
+  SUNSET_AUDIO_OPTIONS,
+  SURAH_MULK_AUDIO_OPTIONS,
+  SURAH_MULK_AUDIO_PATH,
+  DUHA_AUDIO_FILE,
   getCombinedAzanVoices,
   soundService,
 } from '../../utils/audioPlayer';
-import { dedupeAudioOptionsById, normalizeAzanVoiceId } from '../../utils/audioRegistry';
+import {
+  NON_AZAN_LOCAL_TRACKS,
+  dedupeAudioOptionsById,
+  normalizeAzanVoiceId,
+} from '../../utils/audioRegistry';
+import { reminderScheduler } from '../../utils/reminderScheduler';
+import { AudioPreviewControls } from '../common/AudioPreviewControls';
+
+type ExtraAdvancedSection = 'sunrise' | 'duha' | 'friday' | 'surah_mulk';
+
+interface AdvancedReminderDrafts {
+  sunriseAlert: SunriseAlertSettings;
+  sunsetAlert: SunriseAlertSettings;
+  duhaAlert: DuhaAlertSettings;
+  fridayGrooming: FridayGroomingSettings;
+  fridayKahfRead: FridayKahfReadSettings;
+  fridayKahf: FridayKahfSettings;
+  surahMulk: SurahMulkSettings;
+}
+
+function buildAdvancedReminderDrafts(
+  rem: ComprehensiveRemindersSettings
+): AdvancedReminderDrafts {
+  return {
+    sunriseAlert: {
+      ...DEFAULT_REMINDERS_SETTINGS.sunriseAlert!,
+      ...(rem.sunriseAlert || {}),
+    },
+    sunsetAlert: {
+      ...DEFAULT_REMINDERS_SETTINGS.sunsetAlert!,
+      ...(rem.sunsetAlert || {}),
+    },
+    duhaAlert: {
+      ...DEFAULT_REMINDERS_SETTINGS.duhaAlert!,
+      ...(rem.duhaAlert || {}),
+      fixedTime: rem.duhaAlert?.fixedTime || DEFAULT_REMINDERS_SETTINGS.duhaAlert!.fixedTime || '10:00',
+    },
+    fridayGrooming: {
+      ...DEFAULT_REMINDERS_SETTINGS.fridayGrooming!,
+      ...(rem.fridayGrooming || {}),
+    },
+    fridayKahfRead: {
+      ...DEFAULT_REMINDERS_SETTINGS.fridayKahfRead!,
+      ...(rem.fridayKahfRead || {}),
+    },
+    fridayKahf: {
+      ...DEFAULT_REMINDERS_SETTINGS.fridayKahf!,
+      ...(rem.fridayKahf || {}),
+    },
+    surahMulk: {
+      ...DEFAULT_REMINDERS_SETTINGS.surahMulk!,
+      ...(rem.surahMulk || {}),
+    },
+  };
+}
+
+function formatHHmm12Ar(hhmm: string): string {
+  const [hRaw, mRaw] = (hhmm || '10:00').split(':').map(Number);
+  const h24 = Number.isFinite(hRaw) ? hRaw : 10;
+  const m = Number.isFinite(mRaw) ? mRaw : 0;
+  const suffix = h24 < 12 ? 'ص' : 'م';
+  const h12 = h24 % 12 || 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${suffix}`;
+}
 
 export type PrayerSettingsCommitMode = 'all_modified_only' | 'current_only';
 
@@ -129,13 +216,21 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
   const [selectedPrayer, setSelectedPrayer] = useState<PrayerKey>(() =>
     resolveObligatoryKey(initialPrayerKey)
   );
+  const [activeExtraSection, setActiveExtraSection] =
+    useState<ExtraAdvancedSection | null>(null);
   const [baselines, setBaselines] = useState<Record<PrayerKey, PrayerConfig>>(() =>
     buildPrayerConfigDraftsMap(user, OBLIGATORY_PRAYER_KEYS)
   );
   const [drafts, setDrafts] = useState<Record<PrayerKey, PrayerConfig>>(() =>
     buildPrayerConfigDraftsMap(user, OBLIGATORY_PRAYER_KEYS)
   );
-  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [remBaseline, setRemBaseline] = useState<AdvancedReminderDrafts>(() =>
+    buildAdvancedReminderDrafts(reminderScheduler.getSettings())
+  );
+  const [remDraft, setRemDraft] = useState<AdvancedReminderDrafts>(() =>
+    buildAdvancedReminderDrafts(reminderScheduler.getSettings())
+  );
+  const [, setPreviewKey] = useState<string | null>(null);
   const [, setLibraryRev] = useState(0);
   const [showSaveConfirm, setShowSaveConfirm] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
@@ -158,9 +253,13 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
       wasOpenRef.current = true;
       const targetKey = resolveObligatoryKey(initialPrayerKey);
       const freshMap = buildPrayerConfigDraftsMap(userRef.current, OBLIGATORY_PRAYER_KEYS);
+      const freshRem = buildAdvancedReminderDrafts(reminderScheduler.getSettings());
       setSelectedPrayer(targetKey);
+      setActiveExtraSection(null);
       setBaselines(freshMap);
       setDrafts(freshMap);
+      setRemBaseline(freshRem);
+      setRemDraft(freshRem);
       setShowSaveConfirm(false);
       setShowDiscardConfirm(false);
       setSaveErrorMsg(null);
@@ -176,10 +275,17 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
     };
   }, [isOpen, initialPrayerKey]);
 
-  const hasUnsavedChanges = useMemo(
+  const hasPrayerChanges = useMemo(
     () => hasAnyPrayerDraftChanges(baselines, drafts, OBLIGATORY_PRAYER_KEYS),
     [baselines, drafts]
   );
+
+  const hasReminderChanges = useMemo(
+    () => JSON.stringify(remBaseline) !== JSON.stringify(remDraft),
+    [remBaseline, remDraft]
+  );
+
+  const hasUnsavedChanges = hasPrayerChanges || hasReminderChanges;
 
   const handleAttemptClose = useCallback(() => {
     soundService.stopAudio();
@@ -229,7 +335,14 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
   const handleSelectPrayerTab = (key: PrayerKey) => {
     soundService.stopAudio();
     setPreviewKey(null);
+    setActiveExtraSection(null);
     setSelectedPrayer(key);
+  };
+
+  const handleSelectExtraTab = (section: ExtraAdvancedSection) => {
+    soundService.stopAudio();
+    setPreviewKey(null);
+    setActiveExtraSection(section);
   };
 
   // Non-cumulative time calculation comparing offset=0 vs offset=draft.offsetMinutes
@@ -279,39 +392,6 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
     window.setTimeout(() => setToastMsg(null), 2800);
   };
 
-  const handlePreviewToggle = (
-    key: string,
-    type: 'azan' | 'pre' | 'dua_after' | 'iqama',
-    voiceId: string
-  ) => {
-    if (previewKey === key) {
-      soundService.stopAudio();
-      setPreviewKey(null);
-      return;
-    }
-    setPreviewKey(key);
-    const onDone = () => setPreviewKey(null);
-    const volume = activeConfig.volumePercent ?? 100;
-
-    if (type === 'azan') {
-      const maxDuration = activeConfig.alertMode === 'short_tone' ? 12000 : undefined;
-      soundService.playAzan(
-        voiceId,
-        selectedPrayer === 'fajr',
-        onDone,
-        onDone,
-        volume,
-        maxDuration
-      );
-    } else if (type === 'pre') {
-      soundService.playPrePrayerAlert(onDone, onDone, voiceId, volume);
-    } else if (type === 'dua_after') {
-      soundService.playDuaAfterAzan(onDone, onDone, volume, voiceId);
-    } else {
-      soundService.playIqama(voiceId || 'iqama_1', onDone, onDone, volume);
-    }
-  };
-
   const validateDrafts = (): string | null => {
     for (const k of OBLIGATORY_PRAYER_KEYS) {
       const cfg = drafts[k];
@@ -333,6 +413,24 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
     return null;
   };
 
+  const commitAdvancedReminders = useCallback(() => {
+    reminderScheduler.updateSettings((prev) => ({
+      ...prev,
+      sunriseAlert: remDraft.sunriseAlert,
+      sunsetAlert: remDraft.sunsetAlert,
+      duhaAlert: remDraft.duhaAlert,
+      fridayGrooming: remDraft.fridayGrooming,
+      fridayKahfRead: remDraft.fridayKahfRead,
+      fridayKahf: remDraft.fridayKahf,
+      surahMulk: remDraft.surahMulk,
+    }));
+    reminderScheduler.rescheduleAll();
+    setRemBaseline(remDraft);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('reminderSettingsUpdated'));
+    }
+  }, [remDraft]);
+
   const handleCommit = async (
     mode: PrayerSettingsCommitMode,
     options?: { closeAfterSuccess?: boolean }
@@ -351,7 +449,12 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
 
     setIsSaving(true);
     try {
-      await Promise.resolve(onCommitDrafts(baselines, drafts, mode, selectedPrayer));
+      if (hasPrayerChanges || activeExtraSection === null) {
+        await Promise.resolve(onCommitDrafts(baselines, drafts, mode, selectedPrayer));
+      }
+      if (hasReminderChanges) {
+        commitAdvancedReminders();
+      }
       setShowSaveConfirm(false);
       setShowDiscardConfirm(false);
 
@@ -379,7 +482,7 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
         });
         setBaselines(committedMap);
         setDrafts(committedMap);
-        showToast('✓ تم حفظ التغييرات وتطبيق الإعدادات المعدلة على الصلوات الخمس');
+        showToast('✓ تم حفظ التغييرات وتطبيق الإعدادات المعدلة بنجاح');
       } else {
         const committedMap = { ...baselines };
         OBLIGATORY_PRAYER_KEYS.forEach((k) => {
@@ -390,7 +493,11 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
         });
         setBaselines(committedMap);
         setDrafts(committedMap);
-        showToast(`✓ تم حفظ التغييرات لصلاة ${PRAYER_ARABIC_NAMES[selectedPrayer]} بنجاح`);
+        showToast(
+          activeExtraSection !== null
+            ? '✓ تم حفظ إعدادات التنبيه وتحديث الجدولة بنجاح'
+            : `✓ تم حفظ التغييرات لصلاة ${PRAYER_ARABIC_NAMES[selectedPrayer]} بنجاح`
+        );
       }
 
       if (options?.closeAfterSuccess) {
@@ -490,10 +597,10 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
           </div>
 
           {/* 5 Obligatory Prayer Tabs Bar */}
-          <div className="relative z-10 px-3 pb-2.5">
+          <div className="relative z-10 px-3 pb-1.5 space-y-1.5">
             <div className="grid grid-cols-5 gap-1.5">
               {OBLIGATORY_PRAYER_KEYS.map((key) => {
-                const isActive = key === selectedPrayer;
+                const isActive = activeExtraSection === null && key === selectedPrayer;
                 const isDirty =
                   computeModifiedPrayerFields(baselines[key], drafts[key]).length > 0;
                 return (
@@ -509,6 +616,42 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                   >
                     <span>{PRAYER_ARABIC_NAMES[key]}</span>
                     {isDirty && (
+                      <span
+                        title="تعديلات غير محفوظة"
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          isActive ? 'bg-[#E8C568]' : 'bg-[#C5A059]'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Extra Advanced Sections Bar: Sunrise, Duha, Friday, Surah Al-Mulk */}
+            <div className="grid grid-cols-4 gap-1.5 pb-1">
+              {(
+                [
+                  { id: 'sunrise' as const, label: 'الشروق', dirty: JSON.stringify(remBaseline.sunriseAlert) !== JSON.stringify(remDraft.sunriseAlert) || JSON.stringify(remBaseline.sunsetAlert) !== JSON.stringify(remDraft.sunsetAlert) },
+                  { id: 'duha' as const, label: 'صلاة الضحى', dirty: JSON.stringify(remBaseline.duhaAlert) !== JSON.stringify(remDraft.duhaAlert) },
+                  { id: 'friday' as const, label: 'الجمعة', dirty: JSON.stringify(remBaseline.fridayGrooming) !== JSON.stringify(remDraft.fridayGrooming) || JSON.stringify(remBaseline.fridayKahfRead) !== JSON.stringify(remDraft.fridayKahfRead) || JSON.stringify(remBaseline.fridayKahf) !== JSON.stringify(remDraft.fridayKahf) },
+                  { id: 'surah_mulk' as const, label: 'سورة الملك', dirty: JSON.stringify(remBaseline.surahMulk) !== JSON.stringify(remDraft.surahMulk) },
+                ]
+              ).map((tab) => {
+                const isActive = activeExtraSection === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleSelectExtraTab(tab.id)}
+                    className={`relative py-1.5 px-1 rounded-xl text-[11px] sm:text-xs font-black font-cairo transition-all cursor-pointer flex items-center justify-center gap-1 border ${
+                      isActive
+                        ? 'bg-[#104B40] text-white border-[#C5A059] shadow-sm'
+                        : 'bg-[#FFFDF7]/90 text-[#104B40] border-[#D6C18D]/85 hover:bg-[#F3E9D2]'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.dirty && (
                       <span
                         title="تعديلات غير محفوظة"
                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -542,6 +685,8 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
 
         {/* Scrollable Content Area (Padding bottom clears BottomNav z-[60]) */}
         <div className="flex-1 overflow-y-auto smooth-scroll-container px-3 pt-3 pb-[92px] space-y-3.5">
+          {activeExtraSection === null && (
+          <>
           {/* SECTION 1: إعدادات الأذان */}
           <section className="moazen-widget rounded-2xl overflow-hidden border border-[#C5A059]/85 shadow-md">
             <div className="bg-gradient-to-l from-[#104B40] to-[#1A6356] px-4 py-2.5 flex items-center justify-between text-white border-b border-[#C5A059]/60">
@@ -746,21 +891,22 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                     </select>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-[#374B47]">
-                      اختيار صوت التنبيه
-                    </span>
-                    <div className="flex items-center gap-2">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#374B47]">
+                        اختيار صوت التنبيه
+                      </span>
                       <select
                         disabled={!activeConfig.preAlertEnabled}
                         value={activeConfig.preAlertVoice || 'azan_alert'}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          soundService.stopAudio();
                           updateActiveDraft((prev) => ({
                             ...prev,
                             preAlertVoice: e.target.value,
-                          }))
-                        }
-                        className="max-w-[175px] px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40] focus:outline-none focus:border-[#104B40] cursor-pointer"
+                          }));
+                        }}
+                        className="max-w-[185px] px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40] focus:outline-none focus:border-[#104B40] cursor-pointer"
                       >
                         {PRE_ALERT_VOICE_OPTIONS.map((opt) => (
                           <option key={opt.id} value={opt.id}>
@@ -768,30 +914,30 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                           </option>
                         ))}
                       </select>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handlePreviewToggle(
-                            'pre_preview',
-                            'pre',
-                            activeConfig.preAlertVoice || 'azan_alert'
-                          )
-                        }
-                        className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shadow-xs cursor-pointer shrink-0 ${
-                          previewKey === 'pre_preview'
-                            ? 'bg-rose-600 text-white'
-                            : 'bg-[#104B40] hover:bg-[#0B3D35] text-white'
-                        }`}
-                        aria-label="تجربة صوت التنبيه قبل الصلاة"
-                        title="تجربة الصوت"
-                      >
-                        {previewKey === 'pre_preview' ? (
-                          <Square className="w-3.5 h-3.5 fill-current" />
-                        ) : (
-                          <Play className="w-3.5 h-3.5 fill-current mr-[-1px]" />
-                        )}
-                      </button>
                     </div>
+                    {(() => {
+                      const vId = activeConfig.preAlertVoice || 'azan_alert';
+                      const vLabel =
+                        PRE_ALERT_VOICE_OPTIONS.find((o) => o.id === vId)?.label || vId;
+                      const vPath =
+                        vId === 'azan_alert' ? '/audio/abdulbasit.mp3' : `/audio/${vId}.mp3`;
+                      return (
+                        <AudioPreviewControls
+                          compact
+                          trackId={vId}
+                          trackLabel={vLabel}
+                          filePath={vPath}
+                          onPlay={() =>
+                            soundService.playPrePrayerAlert(
+                              undefined,
+                              undefined,
+                              vId,
+                              activeConfig.volumePercent ?? 100
+                            )
+                          }
+                        />
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -839,7 +985,7 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                       ? activeConfig.azanVoice
                       : normalizeAzanVoiceId(activeConfig.azanVoice, selectedPrayer === 'fajr');
                     return (
-                      <div className="flex items-center gap-2">
+                      <div className="space-y-2">
                         <select
                           value={resolvedValue}
                           onChange={(e) => {
@@ -853,7 +999,7 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                             const optLabel = optionsList.find((o) => o.id === nextVoice)?.label || nextVoice;
                             showToast(`تم اختيار: ${optLabel}`);
                           }}
-                          className="flex-1 px-3 py-2 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40] focus:outline-none focus:border-[#104B40] cursor-pointer"
+                          className="w-full px-3 py-2 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40] focus:outline-none focus:border-[#104B40] cursor-pointer"
                         >
                           {optionsList.map((opt) => (
                             <option key={opt.id} value={opt.id}>
@@ -861,25 +1007,33 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                             </option>
                           ))}
                         </select>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handlePreviewToggle('azan_preview', 'azan', resolvedValue)
-                          }
-                          className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shadow-xs cursor-pointer shrink-0 ${
-                            previewKey === 'azan_preview'
-                              ? 'bg-rose-600 text-white'
-                              : 'bg-[#104B40] hover:bg-[#0B3D35] text-white'
-                          }`}
-                          aria-label="تجربة صوت الأذان الأساسي"
-                          title="تجربة الصوت"
-                        >
-                          {previewKey === 'azan_preview' ? (
-                            <Square className="w-3.5 h-3.5 fill-current" />
-                          ) : (
-                            <Play className="w-3.5 h-3.5 fill-current mr-[-1px]" />
-                          )}
-                        </button>
+                        {(() => {
+                          const foundAzan = availableVoices.find((v) => v.id === resolvedValue);
+                          const foundNonAzan = NON_AZAN_LOCAL_TRACKS.find((t) => t.id === resolvedValue);
+                          const label =
+                            optionsList.find((o) => o.id === resolvedValue)?.label || resolvedValue;
+                          const filePath = foundAzan?.filePath || foundNonAzan?.filePath;
+                          const maxDuration =
+                            activeConfig.alertMode === 'short_tone' ? 12000 : undefined;
+                          return (
+                            <AudioPreviewControls
+                              compact
+                              trackId={resolvedValue}
+                              trackLabel={label}
+                              filePath={filePath}
+                              onPlay={() =>
+                                soundService.playAzan(
+                                  resolvedValue,
+                                  selectedPrayer === 'fajr',
+                                  undefined,
+                                  undefined,
+                                  activeConfig.volumePercent ?? 100,
+                                  maxDuration
+                                )
+                              }
+                            />
+                          );
+                        })()}
                       </div>
                     );
                   })()}
@@ -942,24 +1096,25 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
               </div>
 
               <div
-                className={`py-3 flex items-center justify-between gap-2 transition-opacity ${
+                className={`py-3 space-y-2 transition-opacity ${
                   activeConfig.duaAfterPrayerEnabled ? 'opacity-100' : 'opacity-50'
                 }`}
               >
-                <span className="text-xs font-bold text-[#374B47]">
-                  اختيار صوت الدعاء
-                </span>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#374B47]">
+                    اختيار صوت الدعاء
+                  </span>
                   <select
                     disabled={!activeConfig.duaAfterPrayerEnabled}
                     value={activeConfig.duaAfterVoice || 'dua_after_azan'}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      soundService.stopAudio();
                       updateActiveDraft((prev) => ({
                         ...prev,
                         duaAfterVoice: e.target.value,
-                      }))
-                    }
-                    className="max-w-[175px] px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40] focus:outline-none focus:border-[#104B40] cursor-pointer"
+                      }));
+                    }}
+                    className="max-w-[185px] px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40] focus:outline-none focus:border-[#104B40] cursor-pointer"
                   >
                     {DUA_AFTER_AZAN_OPTIONS.map((opt) => (
                       <option key={opt.id} value={opt.id}>
@@ -967,30 +1122,29 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                       </option>
                     ))}
                   </select>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handlePreviewToggle(
-                        'dua_after_preview',
-                        'dua_after',
-                        activeConfig.duaAfterVoice || 'dua_after_azan'
-                      )
-                    }
-                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shadow-xs cursor-pointer shrink-0 ${
-                      previewKey === 'dua_after_preview'
-                        ? 'bg-rose-600 text-white'
-                        : 'bg-[#104B40] hover:bg-[#0B3D35] text-white'
-                    }`}
-                    aria-label="تجربة صوت الدعاء بعد الأذان"
-                    title="تجربة الصوت"
-                  >
-                    {previewKey === 'dua_after_preview' ? (
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 fill-current mr-[-1px]" />
-                    )}
-                  </button>
                 </div>
+                {(() => {
+                  const vId = activeConfig.duaAfterVoice || 'dua_after_azan';
+                  const opt =
+                    DUA_AFTER_AZAN_OPTIONS.find((o) => o.id === vId) ||
+                    DUA_AFTER_AZAN_OPTIONS[0];
+                  return (
+                    <AudioPreviewControls
+                      compact
+                      trackId={opt.id}
+                      trackLabel={opt.title}
+                      filePath={opt.filePath}
+                      onPlay={() =>
+                        soundService.playDuaAfterAzan(
+                          undefined,
+                          undefined,
+                          activeConfig.volumePercent ?? 100,
+                          opt.id
+                        )
+                      }
+                    />
+                  );
+                })()}
               </div>
             </div>
           </section>
@@ -1091,11 +1245,11 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                   </div>
                 </div>
 
-                <div className="py-3 flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#374B47]">
-                    اختيار صوت الإقامة
-                  </span>
-                  <div className="flex items-center gap-2">
+                <div className="py-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#374B47]">
+                      اختيار صوت الإقامة
+                    </span>
                     <select
                       disabled={activeConfig.iqamaEnabled === false}
                       value={
@@ -1103,13 +1257,14 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                           ? activeConfig.iqamaVoice
                           : 'iqama_auto_default'
                       }
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        soundService.stopAudio();
                         updateActiveDraft((prev) => ({
                           ...prev,
                           iqamaVoice: e.target.value,
-                        }))
-                      }
-                      className="max-w-[175px] px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40] focus:outline-none focus:border-[#104B40] cursor-pointer"
+                        }));
+                      }}
+                      className="max-w-[185px] px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40] focus:outline-none focus:border-[#104B40] cursor-pointer"
                     >
                       {IQAMA_VOICES.map((opt) => (
                         <option key={opt.id} value={opt.id}>
@@ -1117,32 +1272,30 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
                         </option>
                       ))}
                     </select>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handlePreviewToggle(
-                          'iqama_preview',
-                          'iqama',
-                          activeConfig.iqamaVoice && activeConfig.iqamaVoice !== 'none'
-                            ? activeConfig.iqamaVoice
-                            : 'iqama_auto_default'
-                        )
-                      }
-                      className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shadow-xs cursor-pointer shrink-0 ${
-                        previewKey === 'iqama_preview'
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-[#104B40] hover:bg-[#0B3D35] text-white'
-                      }`}
-                      aria-label="تجربة صوت الإقامة"
-                      title="تجربة الصوت"
-                    >
-                      {previewKey === 'iqama_preview' ? (
-                        <Square className="w-3.5 h-3.5 fill-current" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5 fill-current mr-[-1px]" />
-                      )}
-                    </button>
                   </div>
+                  {(() => {
+                    const vId =
+                      activeConfig.iqamaVoice && activeConfig.iqamaVoice !== 'none'
+                        ? activeConfig.iqamaVoice
+                        : 'iqama_auto_default';
+                    const opt = IQAMA_VOICES.find((v) => v.id === vId) || IQAMA_VOICES[0];
+                    return (
+                      <AudioPreviewControls
+                        compact
+                        trackId={opt.id}
+                        trackLabel={opt.name}
+                        filePath={opt.filePath}
+                        onPlay={() =>
+                          soundService.playIqama(
+                            opt.id,
+                            undefined,
+                            undefined,
+                            activeConfig.volumePercent ?? 100
+                          )
+                        }
+                      />
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1169,6 +1322,865 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
               </div>
             </div>
           </section>
+          </>
+          )}
+
+          {/* EXTRA SECTION: الشروق (Sunrise + Sunset) */}
+          {activeExtraSection === 'sunrise' && (
+            <div className="space-y-3.5">
+              {/* Sunrise Alert Card */}
+              <section className="moazen-widget rounded-2xl overflow-hidden border border-[#C5A059]/85 shadow-md">
+                <div className="bg-gradient-to-l from-[#104B40] to-[#1A6356] px-4 py-2.5 flex items-center justify-between text-white border-b border-[#C5A059]/60">
+                  <div className="flex items-center gap-2">
+                    <Sun className="w-4 h-4 text-[#E8C568]" />
+                    <h2 className="text-sm font-black font-cairo">إشعار الشروق</h2>
+                  </div>
+                  <span className="text-[11px] font-bold text-[#F3E3B3] bg-[#0B3B32]/65 px-2.5 py-0.5 rounded-full border border-[#C5A059]/45">
+                    «وسبح بحمد ربك قبل طلوع الشمس»
+                  </span>
+                </div>
+                <div className="p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs sm:text-[13px] font-extrabold text-[#172A28] block">
+                        تشغيل إشعار وقت الشروق
+                      </span>
+                      <span className="text-[10.5px] text-[#4B5B58]">
+                        يعمل تلقائياً عند الشروق مع إمكانية الإيقاف والتشغيل في أي وقت
+                      </span>
+                    </div>
+                    <TealToggle
+                      checked={remDraft.sunriseAlert.enabled !== false}
+                      ariaLabel="تشغيل إشعار الشروق"
+                      onChange={() =>
+                        setRemDraft((prev) => ({
+                          ...prev,
+                          sunriseAlert: {
+                            ...prev.sunriseAlert,
+                            enabled: !(prev.sunriseAlert.enabled !== false),
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+
+                  {remDraft.sunriseAlert.enabled !== false && (
+                    <div className="space-y-2.5 pt-2.5 border-t border-[#E5D7B6]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#374B47]">توقيت الإشعار نسبة للشروق</span>
+                        <select
+                          value={remDraft.sunriseAlert.offsetMinutes ?? 0}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              sunriseAlert: {
+                                ...prev.sunriseAlert,
+                                offsetMinutes: Number(e.target.value) || 0,
+                              },
+                            }))
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40]"
+                        >
+                          <option value={-30}>قبل الشروق بـ 30 دقيقة</option>
+                          <option value={-15}>قبل الشروق بـ 15 دقيقة</option>
+                          <option value={-10}>قبل الشروق بـ 10 دقائق</option>
+                          <option value={-5}>قبل الشروق بـ 5 دقائق</option>
+                          <option value={0}>عند الشروق تماماً</option>
+                          <option value={5}>بعد الشروق بـ 5 دقائق</option>
+                          <option value={10}>بعد الشروق بـ 10 دقائق</option>
+                          <option value={15}>بعد الشروق بـ 15 دقيقة</option>
+                        </select>
+                      </div>
+
+                      <select
+                        value={remDraft.sunriseAlert.audioFile || 'sunrise_sunset_tasbih'}
+                        onChange={(e) => {
+                          soundService.stopAudio();
+                          setRemDraft((prev) => ({
+                            ...prev,
+                            sunriseAlert: {
+                              ...prev.sunriseAlert,
+                              audioFile: e.target.value,
+                            },
+                          }));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40]"
+                      >
+                        {SUNRISE_AUDIO_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.title}
+                          </option>
+                        ))}
+                      </select>
+
+                      {(() => {
+                        const opt =
+                          SUNRISE_AUDIO_OPTIONS.find(
+                            (o) => o.id === remDraft.sunriseAlert.audioFile
+                          ) || SUNRISE_AUDIO_OPTIONS[0];
+                        return (
+                          <AudioPreviewControls
+                            trackId={opt.id}
+                            trackLabel={opt.title}
+                            filePath={opt.filePath || SUNRISE_SUNSET_AUDIO_PATH}
+                            onPlay={() =>
+                              soundService.playSunriseAlert(
+                                opt.id,
+                                undefined,
+                                undefined,
+                                remDraft.sunriseAlert.volumePercent ?? 85
+                              )
+                            }
+                          />
+                        );
+                      })()}
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#374B47]">
+                          مستوى الصوت: {remDraft.sunriseAlert.volumePercent ?? 85}%
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          disabled={Boolean(remDraft.sunriseAlert.notificationOnly)}
+                          value={remDraft.sunriseAlert.volumePercent ?? 85}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              sunriseAlert: {
+                                ...prev.sunriseAlert,
+                                volumePercent: Number(e.target.value),
+                              },
+                            }))
+                          }
+                          className="w-40 accent-[#1F7A6D] cursor-pointer disabled:opacity-45"
+                        />
+                      </div>
+
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <span className="text-xs font-bold text-[#172A28]">
+                          إشعار صامت فقط (بدون صوت)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(remDraft.sunriseAlert.notificationOnly)}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              sunriseAlert: {
+                                ...prev.sunriseAlert,
+                                notificationOnly: e.target.checked,
+                              },
+                            }))
+                          }
+                          className="w-4 h-4 accent-[#104B40] cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* Sunset Tasbih Reminder Card */}
+              <section className="moazen-widget rounded-2xl overflow-hidden border border-[#C5A059]/85 shadow-md">
+                <div className="bg-gradient-to-l from-[#104B40] to-[#1A6356] px-4 py-2.5 flex items-center justify-between text-white border-b border-[#C5A059]/60">
+                  <div className="flex items-center gap-2">
+                    <Sun className="w-4 h-4 text-[#E8C568]" />
+                    <h2 className="text-sm font-black font-cairo">تذكير تسبيح ما قبل الغروب</h2>
+                  </div>
+                </div>
+                <div className="p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs sm:text-[13px] font-extrabold text-[#172A28] block">
+                        تشغيل إشعار الغروب
+                      </span>
+                      <span className="text-[10.5px] text-[#4B5B58]">
+                        «وسبح بحمد ربك قبل طلوع الشمس وقبل غروبها»
+                      </span>
+                    </div>
+                    <TealToggle
+                      checked={remDraft.sunsetAlert.enabled !== false}
+                      ariaLabel="تشغيل إشعار الغروب"
+                      onChange={() =>
+                        setRemDraft((prev) => ({
+                          ...prev,
+                          sunsetAlert: {
+                            ...prev.sunsetAlert,
+                            enabled: !(prev.sunsetAlert.enabled !== false),
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+
+                  {remDraft.sunsetAlert.enabled !== false && (
+                    <div className="space-y-2.5 pt-2.5 border-t border-[#E5D7B6]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#374B47]">توقيت الإشعار نسبة للغروب</span>
+                        <select
+                          value={remDraft.sunsetAlert.offsetMinutes ?? 0}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              sunsetAlert: {
+                                ...prev.sunsetAlert,
+                                offsetMinutes: Number(e.target.value) || 0,
+                              },
+                            }))
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40]"
+                        >
+                          <option value={-30}>قبل الغروب بـ 30 دقيقة</option>
+                          <option value={-15}>قبل الغروب بـ 15 دقيقة</option>
+                          <option value={-10}>قبل الغروب بـ 10 دقائق</option>
+                          <option value={-5}>قبل الغروب بـ 5 دقائق</option>
+                          <option value={0}>عند الغروب تماماً</option>
+                          <option value={5}>بعد الغروب بـ 5 دقائق</option>
+                        </select>
+                      </div>
+
+                      {(() => {
+                        const opt =
+                          SUNSET_AUDIO_OPTIONS.find(
+                            (o) => o.id === remDraft.sunsetAlert.audioFile
+                          ) || SUNSET_AUDIO_OPTIONS[0];
+                        return (
+                          <AudioPreviewControls
+                            trackId={opt.id}
+                            trackLabel={opt.title}
+                            filePath={opt.filePath || SUNRISE_SUNSET_AUDIO_PATH}
+                            onPlay={() =>
+                              soundService.playSunsetAlert(
+                                opt.id,
+                                undefined,
+                                undefined,
+                                remDraft.sunsetAlert.volumePercent ?? 85
+                              )
+                            }
+                          />
+                        );
+                      })()}
+
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <span className="text-xs font-bold text-[#172A28]">
+                          إشعار صامت فقط عند الغروب (بدون صوت)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(remDraft.sunsetAlert.notificationOnly)}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              sunsetAlert: {
+                                ...prev.sunsetAlert,
+                                notificationOnly: e.target.checked,
+                              },
+                            }))
+                          }
+                          className="w-4 h-4 accent-[#104B40] cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* EXTRA SECTION: صلاة الضحى (Fixed 10:00 AM Local Globally) */}
+          {activeExtraSection === 'duha' && (
+            <section className="moazen-widget rounded-2xl overflow-hidden border border-[#C5A059]/85 shadow-md">
+              <div className="bg-gradient-to-l from-[#104B40] to-[#1A6356] px-4 py-2.5 flex items-center justify-between text-white border-b border-[#C5A059]/60">
+                <div className="flex items-center gap-2">
+                  <Sun className="w-4 h-4 text-[#E8C568]" />
+                  <h2 className="text-sm font-black font-cairo">صلاة الضحى</h2>
+                </div>
+                <span className="text-[11px] font-bold text-[#F3E3B3] bg-[#0B3B32]/65 px-2.5 py-0.5 rounded-full border border-[#C5A059]/45">
+                  يومياً {formatHHmm12Ar(remDraft.duhaAlert.fixedTime || '10:00')}
+                </span>
+              </div>
+              <div className="p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs sm:text-[13px] font-extrabold text-[#172A28] block">
+                      تفعيل إشعار صلاة الضحى اليومي
+                    </span>
+                    <span className="text-[10.5px] text-[#4B5B58]">
+                      موعد ثابت الساعة 10:00 صباحاً بالتوقيت المحلي لموقع المستخدم في كل دول العالم
+                    </span>
+                  </div>
+                  <TealToggle
+                    checked={remDraft.duhaAlert.enabled !== false}
+                    ariaLabel="تفعيل إشعار صلاة الضحى"
+                    onChange={() =>
+                      setRemDraft((prev) => ({
+                        ...prev,
+                        duhaAlert: {
+                          ...prev.duhaAlert,
+                          enabled: !(prev.duhaAlert.enabled !== false),
+                        },
+                      }))
+                    }
+                  />
+                </div>
+
+                <div className="rounded-xl bg-[#F2E6C7] border border-[#C5A059]/65 p-3 text-xs font-bold text-[#172A28] leading-relaxed">
+                  يُرسل إشعار صلاة الضحى تلقائياً في تمام الساعة <strong>10:00 صباحاً</strong> حسب التوقيت المحلي لموقعك في جميع دول العالم، وهو <strong>مستقل تماماً</strong> عن وقت الضحى الفلكي الظاهر في ودجت مواقيت الصلاة.
+                </div>
+
+                {remDraft.duhaAlert.enabled !== false && (
+                  <div className="space-y-2.5 pt-1 border-t border-[#E5D7B6]">
+                    <select
+                      value={remDraft.duhaAlert.audioFile || 'duha_surah'}
+                      onChange={(e) => {
+                        soundService.stopAudio();
+                        setRemDraft((prev) => ({
+                          ...prev,
+                          duhaAlert: {
+                            ...prev.duhaAlert,
+                            audioFile: e.target.value,
+                          },
+                        }));
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40]"
+                    >
+                      {DUHA_AUDIO_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.title}
+                        </option>
+                      ))}
+                    </select>
+
+                    {(() => {
+                      const opt =
+                        DUHA_AUDIO_OPTIONS.find((o) => o.id === remDraft.duhaAlert.audioFile) ||
+                        DUHA_AUDIO_OPTIONS[0];
+                      return (
+                        <AudioPreviewControls
+                          trackId={opt.id}
+                          trackLabel={opt.title}
+                          filePath={opt.filePath || DUHA_AUDIO_FILE}
+                          onPlay={() =>
+                            soundService.playDuha(
+                              undefined,
+                              undefined,
+                              remDraft.duhaAlert.volumePercent ?? 90,
+                              opt.id
+                            )
+                          }
+                        />
+                      );
+                    })()}
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#374B47]">
+                        مستوى الصوت: {remDraft.duhaAlert.volumePercent ?? 90}%
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        disabled={Boolean(remDraft.duhaAlert.notificationOnly)}
+                        value={remDraft.duhaAlert.volumePercent ?? 90}
+                        onChange={(e) =>
+                          setRemDraft((prev) => ({
+                            ...prev,
+                            duhaAlert: {
+                              ...prev.duhaAlert,
+                              volumePercent: Number(e.target.value),
+                            },
+                          }))
+                        }
+                        className="w-40 accent-[#1F7A6D] cursor-pointer disabled:opacity-45"
+                      />
+                    </div>
+
+                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                      <span className="text-xs font-bold text-[#172A28]">
+                        إشعار صامت فقط لصلاة الضحى (بدون صوت)
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(remDraft.duhaAlert.notificationOnly)}
+                        onChange={(e) =>
+                          setRemDraft((prev) => ({
+                            ...prev,
+                            duhaAlert: {
+                              ...prev.duhaAlert,
+                              notificationOnly: e.target.checked,
+                            },
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#104B40] cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* EXTRA SECTION: الجمعة (3 Independent Friday Controls) */}
+          {activeExtraSection === 'friday' && (
+            <div className="space-y-3.5">
+              {/* 1. Grooming & Bathing */}
+              <section className="moazen-widget rounded-2xl overflow-hidden border border-[#C5A059]/85 shadow-md">
+                <div className="bg-gradient-to-l from-[#104B40] to-[#1A6356] px-4 py-2.5 flex items-center justify-between text-white border-b border-[#C5A059]/60">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#E8C568]" />
+                    <h2 className="text-sm font-black font-cairo">التذكير بالتطيب والاستحمام يوم الجمعة</h2>
+                  </div>
+                </div>
+                <div className="p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs sm:text-[13px] font-extrabold text-[#172A28] block">
+                        تفعيل التذكير بالتطيب والاستحمام
+                      </span>
+                      <span className="text-[10.5px] text-[#4B5B58]">
+                        مقطع صوتي للشيخ ياسر الدوسري لتذكير سنن الجمعة
+                      </span>
+                    </div>
+                    <TealToggle
+                      checked={remDraft.fridayGrooming.enabled !== false}
+                      ariaLabel="تفعيل التذكير بالتطيب والاستحمام"
+                      onChange={() =>
+                        setRemDraft((prev) => ({
+                          ...prev,
+                          fridayGrooming: {
+                            ...prev.fridayGrooming,
+                            enabled: !(prev.fridayGrooming.enabled !== false),
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+
+                  {remDraft.fridayGrooming.enabled !== false && (
+                    <div className="space-y-2.5 pt-2.5 border-t border-[#E5D7B6]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#374B47]">موعد الإشعار كل جمعة</span>
+                        <input
+                          type="time"
+                          dir="ltr"
+                          value={remDraft.fridayGrooming.time || '10:30'}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              fridayGrooming: {
+                                ...prev.fridayGrooming,
+                                time: e.target.value || '10:30',
+                              },
+                            }))
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-black text-[#104B40]"
+                        />
+                      </div>
+
+                      {(() => {
+                        const opt =
+                          FRIDAY_GROOMING_AUDIO_OPTIONS.find(
+                            (o) => o.id === remDraft.fridayGrooming.audioFile
+                          ) || FRIDAY_GROOMING_AUDIO_OPTIONS[0];
+                        return (
+                          <AudioPreviewControls
+                            trackId={opt.id}
+                            trackLabel={opt.title}
+                            filePath={opt.filePath || FRIDAY_DOSARI_AUDIO_PATH}
+                            onPlay={() =>
+                              soundService.playFridayGrooming(
+                                opt.id,
+                                undefined,
+                                undefined,
+                                remDraft.fridayGrooming.volumePercent ?? 90
+                              )
+                            }
+                          />
+                        );
+                      })()}
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#374B47]">
+                          مستوى الصوت: {remDraft.fridayGrooming.volumePercent ?? 90}%
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          disabled={Boolean(remDraft.fridayGrooming.notificationOnly)}
+                          value={remDraft.fridayGrooming.volumePercent ?? 90}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              fridayGrooming: {
+                                ...prev.fridayGrooming,
+                                volumePercent: Number(e.target.value),
+                              },
+                            }))
+                          }
+                          className="w-40 accent-[#1F7A6D] cursor-pointer disabled:opacity-45"
+                        />
+                      </div>
+
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <span className="text-xs font-bold text-[#172A28]">
+                          إشعار صامت فقط (بدون صوت)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(remDraft.fridayGrooming.notificationOnly)}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              fridayGrooming: {
+                                ...prev.fridayGrooming,
+                                notificationOnly: e.target.checked,
+                              },
+                            }))
+                          }
+                          className="w-4 h-4 accent-[#104B40] cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* 2. Reading Surah Al-Kahf Notification */}
+              <section className="moazen-widget rounded-2xl overflow-hidden border border-[#C5A059]/85 shadow-md">
+                <div className="bg-gradient-to-l from-[#104B40] to-[#1A6356] px-4 py-2.5 flex items-center justify-between text-white border-b border-[#C5A059]/60">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-[#E8C568]" />
+                    <h2 className="text-sm font-black font-cairo">التذكير بقراءة سورة الكهف يوم الجمعة</h2>
+                  </div>
+                </div>
+                <div className="p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs sm:text-[13px] font-extrabold text-[#172A28] block">
+                        تفعيل تذكير قراءة سورة الكهف
+                      </span>
+                      <span className="text-[10.5px] text-[#4B5B58]">
+                        تنبيه مستقل للتذكير بفضل قراءة سورة الكهف يوم الجمعة
+                      </span>
+                    </div>
+                    <TealToggle
+                      checked={remDraft.fridayKahfRead.enabled !== false}
+                      ariaLabel="تفعيل تذكير قراءة سورة الكهف"
+                      onChange={() =>
+                        setRemDraft((prev) => ({
+                          ...prev,
+                          fridayKahfRead: {
+                            ...prev.fridayKahfRead,
+                            enabled: !(prev.fridayKahfRead.enabled !== false),
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+                  {remDraft.fridayKahfRead.enabled !== false && (
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E5D7B6]">
+                      <span className="text-xs font-bold text-[#374B47]">ساعة الإشعار كل جمعة</span>
+                      <input
+                        type="time"
+                        dir="ltr"
+                        value={remDraft.fridayKahfRead.time || '11:00'}
+                        onChange={(e) =>
+                          setRemDraft((prev) => ({
+                            ...prev,
+                            fridayKahfRead: {
+                              ...prev.fridayKahfRead,
+                              time: e.target.value || '11:00',
+                            },
+                          }))
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-black text-[#104B40]"
+                      />
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* 3. Kahf 1-3 Audio Notification */}
+              <section className="moazen-widget rounded-2xl overflow-hidden border border-[#C5A059]/85 shadow-md">
+                <div className="bg-gradient-to-l from-[#104B40] to-[#1A6356] px-4 py-2.5 flex items-center justify-between text-white border-b border-[#C5A059]/60">
+                  <div className="flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-[#E8C568]" />
+                    <h2 className="text-sm font-black font-cairo">إشعار صوتي بأول ٣ آيات من سورة الكهف</h2>
+                  </div>
+                </div>
+                <div className="p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs sm:text-[13px] font-extrabold text-[#172A28] block">
+                        تفعيل الإشعار الصوتي لسورة الكهف (١–٣)
+                      </span>
+                      <span className="text-[10.5px] text-[#4B5B58]">
+                        تحكم مستقل بالكامل عن تذكير القراءة والتطيب
+                      </span>
+                    </div>
+                    <TealToggle
+                      checked={remDraft.fridayKahf.enabled !== false}
+                      ariaLabel="تفعيل الإشعار الصوتي لأول 3 آيات من سورة الكهف"
+                      onChange={() =>
+                        setRemDraft((prev) => ({
+                          ...prev,
+                          fridayKahf: {
+                            ...prev.fridayKahf,
+                            enabled: !(prev.fridayKahf.enabled !== false),
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+
+                  {remDraft.fridayKahf.enabled !== false && (
+                    <div className="space-y-2.5 pt-2.5 border-t border-[#E5D7B6]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#374B47]">ساعة الإشعار الصوتي</span>
+                        <input
+                          type="time"
+                          dir="ltr"
+                          value={remDraft.fridayKahf.time || '10:00'}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              fridayKahf: {
+                                ...prev.fridayKahf,
+                                time: e.target.value || '10:00',
+                              },
+                            }))
+                          }
+                          className="px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-black text-[#104B40]"
+                        />
+                      </div>
+
+                      <select
+                        value={remDraft.fridayKahf.audioFile || 'kahf_1_3_friday'}
+                        onChange={(e) => {
+                          soundService.stopAudio();
+                          setRemDraft((prev) => ({
+                            ...prev,
+                            fridayKahf: {
+                              ...prev.fridayKahf,
+                              audioFile: e.target.value,
+                            },
+                          }));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-extrabold text-[#104B40]"
+                      >
+                        {FRIDAY_KAHF_AUDIO_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.title}
+                          </option>
+                        ))}
+                      </select>
+
+                      {(() => {
+                        const opt =
+                          FRIDAY_KAHF_AUDIO_OPTIONS.find(
+                            (o) => o.id === remDraft.fridayKahf.audioFile
+                          ) || FRIDAY_KAHF_AUDIO_OPTIONS[0];
+                        return (
+                          <AudioPreviewControls
+                            trackId={opt.id}
+                            trackLabel={opt.title}
+                            filePath={opt.filePath || KAHF_FRIDAY_AUDIO_PATH}
+                            onPlay={() =>
+                              soundService.playFridayKahf(
+                                opt.id,
+                                undefined,
+                                undefined,
+                                remDraft.fridayKahf.volumePercent ?? 90
+                              )
+                            }
+                          />
+                        );
+                      })()}
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#374B47]">
+                          مستوى الصوت: {remDraft.fridayKahf.volumePercent ?? 90}%
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          disabled={Boolean(remDraft.fridayKahf.notificationOnly)}
+                          value={remDraft.fridayKahf.volumePercent ?? 90}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              fridayKahf: {
+                                ...prev.fridayKahf,
+                                volumePercent: Number(e.target.value),
+                              },
+                            }))
+                          }
+                          className="w-40 accent-[#1F7A6D] cursor-pointer disabled:opacity-45"
+                        />
+                      </div>
+
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <span className="text-xs font-bold text-[#172A28]">
+                          إشعار صامت فقط (بدون صوت)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(remDraft.fridayKahf.notificationOnly)}
+                          onChange={(e) =>
+                            setRemDraft((prev) => ({
+                              ...prev,
+                              fridayKahf: {
+                                ...prev.fridayKahf,
+                                notificationOnly: e.target.checked,
+                              },
+                            }))
+                          }
+                          className="w-4 h-4 accent-[#104B40] cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* EXTRA SECTION: سورة الملك (9:00 PM Daily) */}
+          {activeExtraSection === 'surah_mulk' && (
+            <section className="moazen-widget rounded-2xl overflow-hidden border border-[#C5A059]/85 shadow-md">
+              <div className="bg-gradient-to-l from-[#104B40] to-[#1A6356] px-4 py-2.5 flex items-center justify-between text-white border-b border-[#C5A059]/60">
+                <div className="flex items-center gap-2">
+                  <Moon className="w-4 h-4 text-[#E8C568]" />
+                  <h2 className="text-sm font-black font-cairo">تذكير قراءة سورة الملك يومياً</h2>
+                </div>
+                <span className="text-[11px] font-bold text-[#F3E3B3] bg-[#0B3B32]/65 px-2.5 py-0.5 rounded-full border border-[#C5A059]/45">
+                  يومياً {formatHHmm12Ar(remDraft.surahMulk.time || '21:00')}
+                </span>
+              </div>
+              <div className="p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs sm:text-[13px] font-extrabold text-[#172A28] block">
+                      تفعيل إشعار سورة الملك (الساعة 9:00 مساءً)
+                    </span>
+                    <span className="text-[10.5px] text-[#4B5B58]">
+                      تذكير يومي بقراءة سورة الملك قبل النوم مع الملف الصوتي المدمج
+                    </span>
+                  </div>
+                  <TealToggle
+                    checked={remDraft.surahMulk.enabled !== false}
+                    ariaLabel="تفعيل إشعار سورة الملك"
+                    onChange={() =>
+                      setRemDraft((prev) => ({
+                        ...prev,
+                        surahMulk: {
+                          ...prev.surahMulk,
+                          enabled: !(prev.surahMulk.enabled !== false),
+                        },
+                      }))
+                    }
+                  />
+                </div>
+
+                {remDraft.surahMulk.enabled !== false && (
+                  <div className="space-y-2.5 pt-2.5 border-t border-[#E5D7B6]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#374B47]">موعد التذكير اليومي</span>
+                      <input
+                        type="time"
+                        dir="ltr"
+                        value={remDraft.surahMulk.time || '21:00'}
+                        onChange={(e) =>
+                          setRemDraft((prev) => ({
+                            ...prev,
+                            surahMulk: {
+                              ...prev.surahMulk,
+                              time: e.target.value || '21:00',
+                            },
+                          }))
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-[#FFFDF7] border border-[#C5A059]/80 text-xs font-black text-[#104B40]"
+                      />
+                    </div>
+
+                    {(() => {
+                      const opt =
+                        SURAH_MULK_AUDIO_OPTIONS.find(
+                          (o) => o.id === remDraft.surahMulk.audioFile
+                        ) || SURAH_MULK_AUDIO_OPTIONS[0];
+                      return (
+                        <AudioPreviewControls
+                          trackId={opt.id}
+                          trackLabel={opt.title}
+                          filePath={opt.filePath || SURAH_MULK_AUDIO_PATH}
+                          onPlay={() =>
+                            soundService.playSurahMulk(
+                              opt.id,
+                              undefined,
+                              undefined,
+                              remDraft.surahMulk.volumePercent ?? 90
+                            )
+                          }
+                        />
+                      );
+                    })()}
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#374B47]">
+                        مستوى الصوت: {remDraft.surahMulk.volumePercent ?? 90}%
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        disabled={Boolean(remDraft.surahMulk.notificationOnly)}
+                        value={remDraft.surahMulk.volumePercent ?? 90}
+                        onChange={(e) =>
+                          setRemDraft((prev) => ({
+                            ...prev,
+                            surahMulk: {
+                              ...prev.surahMulk,
+                              volumePercent: Number(e.target.value),
+                            },
+                          }))
+                        }
+                        className="w-40 accent-[#1F7A6D] cursor-pointer disabled:opacity-45"
+                      />
+                    </div>
+
+                    <label className="flex items-center justify-between gap-2 cursor-pointer">
+                      <span className="text-xs font-bold text-[#172A28]">
+                        إشعار صامت فقط (بدون صوت)
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(remDraft.surahMulk.notificationOnly)}
+                        onChange={(e) =>
+                          setRemDraft((prev) => ({
+                            ...prev,
+                            surahMulk: {
+                              ...prev.surahMulk,
+                              notificationOnly: e.target.checked,
+                            },
+                          }))
+                        }
+                        className="w-4 h-4 accent-[#104B40] cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
 
           {/* Unified Single Save Button at bottom of scrollable view */}
           <div className="pt-1 pb-2">
@@ -1177,7 +2189,11 @@ export const PrayerSettingsModal: React.FC<PrayerSettingsModalProps> = ({
               onClick={() => {
                 soundService.stopAudio();
                 setPreviewKey(null);
-                setShowSaveConfirm(true);
+                if (activeExtraSection !== null && !hasPrayerChanges) {
+                  void handleCommit('current_only');
+                } else {
+                  setShowSaveConfirm(true);
+                }
               }}
               className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-l from-[#104B40] via-[#155D4F] to-[#1F7A6D] hover:from-[#0C3C33] hover:to-[#176156] text-white font-black text-sm sm:text-base font-cairo border-2 border-[#C5A059] shadow-[0_8px_20px_rgba(16,75,64,0.28)] flex items-center justify-center gap-2 transition-transform active:scale-[0.99] cursor-pointer"
             >

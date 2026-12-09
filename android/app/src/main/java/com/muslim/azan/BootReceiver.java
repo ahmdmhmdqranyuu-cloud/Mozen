@@ -201,7 +201,29 @@ public class BootReceiver extends BroadcastReceiver {
             int fridayKahfVolumePercent = Math.max(0, Math.min(100, prefs.getInt("friday_kahf_volume_percent", 90)));
             boolean fridayKahfNotificationOnly = prefs.getBoolean("friday_kahf_notification_only", false);
 
+            boolean fridayGroomingEnabled = prefs.getBoolean("friday_grooming_enabled", true);
+            String fridayGroomingTime = prefs.getString("friday_grooming_time", "10:30");
+            String fridayGroomingAudio = prefs.getString("friday_grooming_audio", "friday_dosari_jumuah");
+            if (fridayGroomingAudio == null || fridayGroomingAudio.trim().isEmpty()) {
+                fridayGroomingAudio = "friday_dosari_jumuah";
+            }
+            int fridayGroomingVolumePercent = Math.max(0, Math.min(100, prefs.getInt("friday_grooming_volume_percent", 90)));
+            boolean fridayGroomingNotificationOnly = prefs.getBoolean("friday_grooming_notification_only", false);
+
+            boolean fridayKahfReadEnabled = prefs.getBoolean("friday_kahf_read_enabled", true);
+            String fridayKahfReadTime = prefs.getString("friday_kahf_read_time", "11:00");
+
+            boolean surahMulkEnabled = prefs.getBoolean("surah_mulk_enabled", true);
+            String surahMulkTime = prefs.getString("surah_mulk_time", "21:00");
+            String surahMulkAudio = prefs.getString("surah_mulk_audio", "surah_mulk_9pm");
+            if (surahMulkAudio == null || surahMulkAudio.trim().isEmpty()) {
+                surahMulkAudio = "surah_mulk_9pm";
+            }
+            int surahMulkVolumePercent = Math.max(0, Math.min(100, prefs.getInt("surah_mulk_volume_percent", 90)));
+            boolean surahMulkNotificationOnly = prefs.getBoolean("surah_mulk_notification_only", false);
+
             boolean duhaAlertEnabled = prefs.getBoolean("duha_alert_enabled", true);
+            String duhaFixedTime = prefs.getString("duha_fixed_time", "10:00");
             int duhaMinutesAfterSunrise = Math.max(15, Math.min(180, prefs.getInt("duha_minutes_after_sunrise", 20)));
             String duhaAlertAudio = prefs.getString("duha_alert_audio", "duha_surah");
             int duhaAlertVolumePercent = Math.max(0, Math.min(100, prefs.getInt("duha_alert_volume_percent", 90)));
@@ -504,9 +526,9 @@ public class BootReceiver extends BroadcastReceiver {
                 }
 
                 // Friday Surah Al-Kahf (Verses 1-3) weekly notification & Quranic audio
-                if (fridayKahfEnabled && deviceDayCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY) {
+                if (fridayKahfEnabled && cityDayCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY) {
                     int kahfMins = parseHHmm(fridayKahfTime, 10, 0);
-                    long kahfEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(deviceDayCal, kahfMins);
+                    long kahfEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(cityDayCal, kahfMins);
                     if (kahfEpochMs > nowMs) {
                         boolean kNotifOnly = !azkarSoundEnabled || fridayKahfNotificationOnly;
                         JSONObject kfObj = new JSONObject();
@@ -523,9 +545,69 @@ public class BootReceiver extends BroadcastReceiver {
                     }
                 }
 
-                // Independent Duha Prayer Alert (computed directly from Sunrise + configured offset)
+                // Friday Grooming & Early Arrival Sunnah reminder (Yasser Al-Dosari Jumuah recitation)
+                if (fridayGroomingEnabled && cityDayCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY) {
+                    int fgMins = parseHHmm(fridayGroomingTime, 10, 30);
+                    long fgEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(cityDayCal, fgMins);
+                    if (fgEpochMs > nowMs) {
+                        boolean fgNotifOnly = !azkarSoundEnabled || fridayGroomingNotificationOnly;
+                        JSONObject fgObj = new JSONObject();
+                        fgObj.put("section", "friday_grooming");
+                        fgObj.put("prayerKey", "friday_grooming");
+                        fgObj.put("title", "سنن يوم الجمعة • التطيب والغسل والتبكير");
+                        fgObj.put("body", "«يَا أَيُّهَا الَّذِينَ آمَنُوا إِذَا نُودِيَ لِلصَّلَاةِ مِن يَوْمِ الْجُمُعَةِ فَاسْعَوْا إِلَىٰ ذِكْرِ اللَّهِ» • لا تنسَ الاغتسال والتطيب والتبكير");
+                        fgObj.put("triggerEpochMs", fgEpochMs);
+                        fgObj.put("audioTrackId", fridayGroomingAudio);
+                        fgObj.put("volumePercent", fridayGroomingVolumePercent);
+                        fgObj.put("notificationOnly", fgNotifOnly);
+                        fgObj.put("autoPlay", !fgNotifOnly);
+                        priorityArray.put(fgObj);
+                    }
+                }
+
+                // Friday Surah Al-Kahf Reading reminder (independent notification-only switch)
+                if (fridayKahfReadEnabled && cityDayCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY) {
+                    int fkrMins = parseHHmm(fridayKahfReadTime, 11, 0);
+                    long fkrEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(cityDayCal, fkrMins);
+                    if (fkrEpochMs > nowMs) {
+                        JSONObject fkrObj = new JSONObject();
+                        fkrObj.put("section", "friday_kahf_read");
+                        fkrObj.put("prayerKey", "friday_kahf_read");
+                        fkrObj.put("title", "تذكير قراءة سورة الكهف يوم الجمعة");
+                        fkrObj.put("body", "«من قرأ سورة الكهف يوم الجمعة أضاء له من النور ما بين الجمعتين» • خصص دقائق مباركة لقراءة سورة الكهف الآن");
+                        fkrObj.put("triggerEpochMs", fkrEpochMs);
+                        fkrObj.put("audioTrackId", "none");
+                        fkrObj.put("volumePercent", 0);
+                        fkrObj.put("notificationOnly", true);
+                        fkrObj.put("autoPlay", false);
+                        priorityArray.put(fkrObj);
+                    }
+                }
+
+                // Daily Surah Al-Mulk 9:00 PM Reminder
+                if (surahMulkEnabled) {
+                    int mulkMins = parseHHmm(surahMulkTime, 21, 0);
+                    long mulkEpochMs = PrayerTimeCalculator.calculatePrayerEpochMs(cityDayCal, mulkMins);
+                    if (mulkEpochMs > nowMs) {
+                        boolean mNotifOnly = !azkarSoundEnabled || surahMulkNotificationOnly;
+                        JSONObject mulkObj = new JSONObject();
+                        mulkObj.put("section", "surah_mulk");
+                        mulkObj.put("prayerKey", "surah_mulk");
+                        mulkObj.put("title", "ورد سورة الملك اليومي • المنجية من عذاب القبر");
+                        mulkObj.put("body", "الساعة ٩:٠٠ مساءً • «تَبَارَكَ الَّذِي بِيَدِهِ الْمُلْكُ وَهُوَ عَلَىٰ كُلِّ شَيْءٍ قَدِيرٌ» • داوم على قراءة سورة الملك قبل النوم");
+                        mulkObj.put("triggerEpochMs", mulkEpochMs);
+                        mulkObj.put("audioTrackId", surahMulkAudio);
+                        mulkObj.put("volumePercent", surahMulkVolumePercent);
+                        mulkObj.put("notificationOnly", mNotifOnly);
+                        mulkObj.put("autoPlay", !mNotifOnly);
+                        priorityArray.put(mulkObj);
+                    }
+                }
+
+                // Fixed 10:00 AM Local Time Duha Prayer Alert (independent of Prayer Times widget & Sunrise worldwide)
                 if (duhaAlertEnabled) {
-                    long duhaTriggerMs = sunriseBaseEpochMs + (duhaMinutesAfterSunrise * 60_000L);
+                    int duhaFixedMins = parseHHmm(duhaFixedTime, 10, 0);
+                    long duhaTriggerMs = PrayerTimeCalculator.calculatePrayerEpochMs(cityDayCal, duhaFixedMins);
                     if (duhaTriggerMs > nowMs) {
                         JSONObject duhaObj = new JSONObject();
                         duhaObj.put("section", "duha_prayer");
@@ -533,7 +615,7 @@ public class BootReceiver extends BroadcastReceiver {
                         duhaObj.put("prayerName", "الضحى");
                         duhaObj.put("cityName", cityName);
                         duhaObj.put("title", "حان الآن وقت صلاة الضحى (صلاة الأوابين)");
-                        duhaObj.put("body", "بعد الشروق بـ " + duhaMinutesAfterSunrise + " دقيقة في " + cityName + " • «يُجْزِئُ مِنْ ذَلِكَ رَكْعَتَانِ يَرْكَعُهُمَا مِنَ الضُّحَى»");
+                        duhaObj.put("body", "الساعة ١٠:٠٠ صباحاً بالتوقيت المحلي لمدينة " + cityName + " • «يُجْزِئُ مِنْ ذَلِكَ رَكْعَتَانِ يَرْكَعُهُمَا مِنَ الضُّحَى»");
                         duhaObj.put("triggerEpochMs", duhaTriggerMs);
                         duhaObj.put("audioTrackId", duhaAlertAudio);
                         duhaObj.put("volumePercent", duhaAlertVolumePercent);
