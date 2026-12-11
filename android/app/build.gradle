@@ -150,7 +150,7 @@ dependencies {
 }
 
 // Enforce JVM unit tests (prayer times, Qiyam Al-Layl, audio priority, visual notifications)
-// before every Debug and Release APK build without introducing circular task dependencies.
+// before every Debug APK, Release APK, and Release AAB build without introducing circular task dependencies.
 afterEvaluate {
     tasks.configureEach { task ->
         if (task.name == 'assembleDebug') {
@@ -164,6 +164,24 @@ afterEvaluate {
                 task.dependsOn(releaseUnitTestTask)
             }
         }
+    }
+}
+
+tasks.register('printBundleReleaseConfig') {
+    group = 'diagnostics'
+    description = 'Confirms :app:bundleRelease is enabled and prints AAB/APK output paths.'
+    doLast {
+        def bundleTask = tasks.findByName('bundleRelease')
+        if (bundleTask == null || !bundleTask.enabled) {
+            throw new GradleException(':app:bundleRelease task is missing or disabled!')
+        }
+        println '================ [BundleRelease Config :app] ================'
+        println "bundleRelease enabled : ${bundleTask.enabled}"
+        println "versionCode           : ${android.defaultConfig.versionCode}"
+        println "versionName           : ${android.defaultConfig.versionName}"
+        println "Expected AAB output   : ${layout.buildDirectory.get().asFile}/outputs/bundle/release/app-release.aab"
+        println "Expected APK output   : ${layout.buildDirectory.get().asFile}/outputs/apk/release/AlMoazen-v${android.defaultConfig.versionName}-release.apk"
+        println '============================================================='
     }
 }
 

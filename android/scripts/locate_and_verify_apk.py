@@ -147,6 +147,7 @@ def main() -> int:
     parser.add_argument("build_tools_dir", nargs="?", default="", help="Path to Android SDK build-tools/<version>")
     parser.add_argument("--apk-root", default="android/app/build/outputs/apk", help="Gradle APK output root")
     parser.add_argument("--stage-dir", default="", help="Optional clean directory to stage the verified APK")
+    parser.add_argument("--unsigned", action="store_true", help="Stage unsigned Release APK cleanly without asserting signature")
     parser.add_argument("--github-output", default="", help="Optional path to $GITHUB_OUTPUT")
     args = parser.parse_args()
 
@@ -167,20 +168,22 @@ def main() -> int:
         print("\n".join(badging.splitlines()[:5]))
 
         run_build_tool([str(zipalign), "-c", "-v", "4", str(apk_path)], "zipalign -c -v 4")
-        verify_out = run_build_tool(
-            [str(apksigner), "verify", "--verbose", "--print-certs", str(apk_path)],
-            "apksigner verify",
-        )
-        print(verify_out)
+        if not args.unsigned:
+            verify_out = run_build_tool(
+                [str(apksigner), "verify", "--verbose", "--print-certs", str(apk_path)],
+                "apksigner verify",
+            )
+            print(verify_out)
+
+            if args.variant == "release":
+                if "Verified using v2 scheme (APK Signature Scheme v2): true" not in verify_out:
+                    raise RuntimeError("Release APK missing APK Signature Scheme v2")
+                if "Verified using v3 scheme (APK Signature Scheme v3): true" not in verify_out:
+                    raise RuntimeError("Release APK missing APK Signature Scheme v3")
+                if "CN=Android Debug" in verify_out:
+                    raise RuntimeError("Release APK must NEVER be signed with Android Debug certificate")
 
         if args.variant == "release":
-            if "Verified using v2 scheme (APK Signature Scheme v2): true" not in verify_out:
-                raise RuntimeError("Release APK missing APK Signature Scheme v2")
-            if "Verified using v3 scheme (APK Signature Scheme v3): true" not in verify_out:
-                raise RuntimeError("Release APK missing APK Signature Scheme v3")
-            if "CN=Android Debug" in verify_out:
-                raise RuntimeError("Release APK must NEVER be signed with Android Debug certificate")
-
             res_dump_out = run_build_tool([str(aapt2), "dump", "resources", str(apk_path)], "aapt2 dump resources")
             with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".log", delete=False) as tf:
                 tf.write(res_dump_out)
@@ -192,12 +195,16 @@ def main() -> int:
             finally:
                 pathlib.Path(res_dump_path).unlink(missing_ok=True)
 
+    staged_name = apk_path.name
+    if args.unsigned and not staged_name.endswith("-unsigned.apk"):
+        staged_name = f"{apk_path.stem}-unsigned{apk_path.suffix}"
+
     staged_path = apk_path
     if args.stage_dir:
         stage_dir = pathlib.Path(args.stage_dir)
         shutil.rmtree(stage_dir, ignore_errors=True)
         stage_dir.mkdir(parents=True, exist_ok=True)
-        staged_path = stage_dir / apk_path.name
+        staged_path = stage_dir / staged_name
         shutil.copy2(apk_path, staged_path)
         validate_apk_archive(staged_path)
 
@@ -206,14 +213,15 @@ def main() -> int:
         with gh_out.open("a", encoding="utf-8") as f:
             f.write(f"apk_path={apk_path.as_posix()}\n")
             f.write(f"staged_apk_path={staged_path.as_posix()}\n")
-            f.write(f"apk_name={apk_path.name}\n")
-            f.write(f"apk_size_bytes={apk_path.stat().st_size}\n")
+            f.write(f"apk_name={staged_path.name}\n")
+            f.write(f"apk_size_bytes={staged_path.stat().st_size}\n")
+            f.write(f"apk_signed={'false' if args.unsigned else 'true'}\n")
             if args.variant == "debug":
                 f.write("debug_apk_ready=true\n")
             else:
                 f.write("release_apk_ready=true\n")
 
-    print(f"Verified {args.variant} APK successfully: {staged_path}")
+    print(f"Verified {args.variant} APK successfully ({'unsigned' if args.unsigned else 'signed'}): {staged_path}")
     return 0
 
 

@@ -360,9 +360,13 @@ function runIntegrationTests() {
       assert.match(workflowBuild, /verify-and-debug:/, 'build.yml must separate Debug job');
       assert.match(workflowBuild, /signing_ready:\s*\$\{\{\s*steps\.signing-check\.outputs\.signing_ready\s*\}\}/, 'verify-and-debug must expose signing_ready output');
       assert.match(workflowBuild, /release_signing_ready:\s*\$\{\{\s*steps\.signing-check\.outputs\.release_signing_ready\s*\}\}/, 'verify-and-debug must expose release_signing_ready output');
+      assert.match(workflowBuild, /checks_ready:\s*\$\{\{\s*steps\.signing-check\.outputs\.checks_ready\s*\}\}/, 'verify-and-debug must expose checks_ready output');
       assert.match(workflowBuild, /debug_apk_ready:\s*\$\{\{\s*steps\.verify-debug-apk\.outputs\.debug_apk_ready\s*\}\}/, 'verify-and-debug must expose debug_apk_ready output');
       assert.match(workflowBuild, /build-release:/, 'build.yml must separate Release job');
-      assert.match(workflowBuild, /if:\s*\$\{\{\s*needs\.verify-and-debug\.outputs\.signing_ready == 'true'\s*\}\}/, 'build-release must gate via verify-and-debug output');
+      assert.match(workflowBuild, /if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.verify-and-debug\.outputs\.checks_ready == 'true'\s*\}\}/, 'build-release must gate only on checks_ready so unsigned Release AAB builds even when signing secrets are absent');
+      assert.match(workflowBuild, /:app:printBundleReleaseConfig/, 'build.yml must verify :app:bundleRelease task configuration');
+      assert.match(workflowBuild, /locate_and_verify_aab\.py\s+release[\s\S]*--unsigned/, 'build.yml must support --unsigned Release AAB verification when secrets are missing');
+      assert.match(appGradle, /tasks\.register\('printBundleReleaseConfig'\)/, 'app/build.gradle must register printBundleReleaseConfig');
       assert.equal(/^\s*if:.*secrets\./m.test(workflowBuild), false, 'build.yml must NOT reference secrets directly in job-level if condition');
       assert.match(workflowBuild, /secrets\.KEYSTORE_FILE/, 'build.yml must support KEYSTORE_FILE secret');
       assert.match(workflowBuild, /secrets\.KEYSTORE_BASE64/, 'build.yml must support KEYSTORE_BASE64 secret');

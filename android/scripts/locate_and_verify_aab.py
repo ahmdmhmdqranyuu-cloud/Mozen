@@ -125,13 +125,17 @@ def validate_aab_archive(aab_path: pathlib.Path, min_bytes: int = 5 * 1024 * 102
     return entries
 
 
-def verify_aab_signature(aab_path: pathlib.Path, variant: str, entries: dict[str, int]) -> None:
+def has_signature_entries(entries: dict[str, int]) -> bool:
     has_sf = any(k.startswith("META-INF/") and k.endswith(".SF") and sz > 0 for k, sz in entries.items())
     has_sig = any(
         k.startswith("META-INF/") and (k.endswith(".RSA") or k.endswith(".DSA") or k.endswith(".EC")) and sz > 0
         for k, sz in entries.items()
     )
-    if not has_sf or not has_sig:
+    return has_sf and has_sig
+
+
+def verify_aab_signature(aab_path: pathlib.Path, variant: str, entries: dict[str, int]) -> None:
+    if not has_signature_entries(entries):
         raise RuntimeError(f"AAB is unsigned (missing META-INF/*.SF or signature block): {aab_path}")
 
     jarsigner = shutil.which("jarsigner")
@@ -179,6 +183,7 @@ def main() -> int:
     parser.add_argument("--stage-dir", default="", help="Optional clean directory to stage the verified .aab")
     parser.add_argument("--version-name", default="", help="Version name used for staged Play-ready .aab filename")
     parser.add_argument("--verify-signature", action="store_true", help="Verify AAB signature with jarsigner")
+    parser.add_argument("--unsigned", action="store_true", help="Verify AAB structurally when built without signing keys")
     parser.add_argument("--github-output", default="", help="Optional path to $GITHUB_OUTPUT")
     args = parser.parse_args()
 
@@ -188,12 +193,22 @@ def main() -> int:
 
     entries = validate_aab_archive(aab_path)
     verify_zip_extraction_roundtrip(aab_path)
+
+    is_signed = has_signature_entries(entries)
     if args.verify_signature:
         verify_aab_signature(aab_path, args.variant, entries)
+        is_signed = True
         print("Verified AAB JAR signature via jarsigner (non-debug certificate confirmed).")
+    elif args.unsigned:
+        if is_signed:
+            verify_aab_signature(aab_path, args.variant, entries)
+            print("Note: AAB contained a valid non-debug signature despite --unsigned flag.")
+        else:
+            print("Verified unsigned AAB archive structure (requires Release Keystore signing before Google Play upload).")
 
     version_name = args.version_name.strip() or read_gradle_version_name(pathlib.Path("android/app/build.gradle"))
-    staged_name = f"AlMoazen-v{version_name}-{args.variant}.aab"
+    signed_suffix = "" if is_signed else "-unsigned"
+    staged_name = f"AlMoazen-v{version_name}-{args.variant}{signed_suffix}.aab"
 
     staged_path = aab_path
     if args.stage_dir:
@@ -211,10 +226,11 @@ def main() -> int:
             f.write(f"staged_aab_path={staged_path.as_posix()}\n")
             f.write(f"aab_name={staged_path.name}\n")
             f.write(f"aab_size_bytes={staged_path.stat().st_size}\n")
+            f.write(f"aab_signed={'true' if is_signed else 'false'}\n")
             if args.variant == "release":
                 f.write("release_aab_ready=true\n")
 
-    print(f"Verified {args.variant} AAB successfully: {staged_path}")
+    print(f"Verified {args.variant} AAB successfully ({'signed' if is_signed else 'unsigned'}): {staged_path}")
     return 0
 
 

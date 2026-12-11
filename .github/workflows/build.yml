@@ -36,6 +36,7 @@ jobs:
     outputs:
       signing_ready: ${{ steps.signing-check.outputs.signing_ready }}
       release_signing_ready: ${{ steps.signing-check.outputs.release_signing_ready }}
+      checks_ready: ${{ steps.signing-check.outputs.checks_ready }}
       debug_apk_ready: ${{ steps.verify-debug-apk.outputs.debug_apk_ready }}
 
     steps:
@@ -286,23 +287,26 @@ jobs:
           echo "missing_secrets=${MISSING_LIST}" >> "$GITHUB_OUTPUT"
 
           if [ "${{ steps.ts-tests.outputs.tests_passed }}" != "true" ] || [ "${{ steps.gradle-debug.outputs.checks_passed }}" != "true" ]; then
+            echo "checks_ready=false" >> "$GITHUB_OUTPUT"
             echo "signing_ready=false" >> "$GITHUB_OUTPUT"
             echo "release_signing_ready=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Release job gated because TS or Gradle checks failed."
           elif [ -z "$MISSING_LIST" ]; then
+            echo "checks_ready=true" >> "$GITHUB_OUTPUT"
             echo "signing_ready=true" >> "$GITHUB_OUTPUT"
             echo "release_signing_ready=true" >> "$GITHUB_OUTPUT"
-            echo "All Release signing credentials detected. Official Release AAB & APK job will run."
+            echo "All Release signing credentials detected. Official signed Release AAB & APK job will run."
           else
+            echo "checks_ready=true" >> "$GITHUB_OUTPUT"
             echo "signing_ready=false" >> "$GITHUB_OUTPUT"
             echo "release_signing_ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Release AAB & APK skipped cleanly — missing GitHub Secrets: ${MISSING_LIST}. Debug APK succeeded independently."
+            echo "::notice::Signing secrets missing (${MISSING_LIST}). Proceeding to build-release in UNSIGNED mode (Release AAB & APK will be built unsigned and NOT Play-ready until signed with your Release Keystore)."
             {
-              echo "### Release Build Status (Signing Secrets Incomplete)"
+              echo "### Release Signing Status (Unsigned Release Mode)"
               echo "- **Debug APK**: Built & uploaded independently via \`:app:assembleDebug\`."
-              echo "- **Release AAB (\`Rafiq-Almuslim-Release-AAB\`)**: Skipped cleanly (never signed with Debug keystore)."
-              echo "- **Missing GitHub Repository Secrets**: \`${MISSING_LIST}\`"
-              echo "- Add the missing secrets under **Settings > Secrets and variables > Actions** and re-run to produce the signed Play \`.aab\`."
+              echo "- **Release AAB (\`Rafiq-Almuslim-Release-AAB\`) & Release APK (\`MuslimPlus-Release-APK\`)**: Will still be built and uploaded as **UNSIGNED** artifacts (never signed with Debug keystore or random keys)."
+              echo "- **Missing GitHub Repository Secrets for Google Play Signing**: \`${MISSING_LIST}\`"
+              echo "- Add the missing secrets under **Settings > Secrets and variables > Actions** and re-run to produce the officially **SIGNED** Play \`.aab\`."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -328,19 +332,19 @@ jobs:
             else
               echo "- **Debug APK Uploaded**: NO (outcome=${{ steps.upload-debug-apk.outcome }})."
             fi
-            if [ "${{ steps.signing-check.outputs.signing_ready }}" = "true" ]; then
-              echo "- **Release AAB & APK Status**: Gated checks & signing secrets ready — proceeding to \`build-release\`."
-            elif [ "${{ steps.ts-tests.outputs.tests_passed }}" != "true" ] || [ "${{ steps.gradle-debug.outputs.checks_passed }}" != "true" ]; then
+            if [ "${{ steps.signing-check.outputs.checks_ready }}" != "true" ]; then
               echo "- **Release AAB & APK Status**: SKIPPED (required tests or lint checks failed)."
+            elif [ "${{ steps.signing-check.outputs.signing_ready }}" = "true" ]; then
+              echo "- **Release AAB & APK Status**: Proceeding to \`build-release\` in **SIGNED** Official Keystore mode."
             else
-              echo "- **Release AAB & APK Status**: SKIPPED (official release signing secrets not configured)."
+              echo "- **Release AAB & APK Status**: Proceeding to \`build-release\` in **UNSIGNED** mode (missing secrets: \`${{ steps.signing-check.outputs.missing_secrets }}\`)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   build-release:
-    name: Build & Verify Official Play Release AAB & APK (:app)
+    name: Build & Verify Release AAB & APK (:app)
     needs: verify-and-debug
-    if: ${{ needs.verify-and-debug.outputs.signing_ready == 'true' }}
+    if: ${{ !cancelled() && needs.verify-and-debug.outputs.checks_ready == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -404,7 +408,8 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew android/gradlew
 
-      - name: Prepare Official Release Signing Keystore
+      - name: Prepare Release Signing Configuration (Official Secrets or Unsigned Mode)
+        id: prepare-keystore
         env:
           SECRET_KEYSTORE_FILE: ${{ secrets.KEYSTORE_FILE }}
           SECRET_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -415,46 +420,53 @@ jobs:
           mkdir -p "$HOME/.android"
           KEYSTORE_OUT="$HOME/.android/release.keystore"
 
-          if [ -z "${SECRET_KEYSTORE_FILE:-}" -a -z "${SECRET_KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
-            echo "::error::Official Release AAB & APK require KEYSTORE_FILE/KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD secrets."
-            exit 1
+          HAS_KS=false
+          if [ -n "${SECRET_KEYSTORE_FILE:-}" ] || [ -n "${SECRET_KEYSTORE_BASE64:-}" ]; then
+            HAS_KS=true
           fi
 
-          echo "Detected official Release keystore secrets — decoding and validating..."
-          if [ -n "${SECRET_KEYSTORE_FILE:-}" ] && [ -f "$SECRET_KEYSTORE_FILE" ]; then
-            cp "$SECRET_KEYSTORE_FILE" "$KEYSTORE_OUT"
+          if [ "$HAS_KS" = "true" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            echo "Detected official Release keystore secrets — decoding and validating..."
+            if [ -n "${SECRET_KEYSTORE_FILE:-}" ] && [ -f "$SECRET_KEYSTORE_FILE" ]; then
+              cp "$SECRET_KEYSTORE_FILE" "$KEYSTORE_OUT"
+            else
+              export RAW_KS_PAYLOAD="${SECRET_KEYSTORE_BASE64:-${SECRET_KEYSTORE_FILE:-}}"
+              export KEYSTORE_OUT
+              python3 -c 'import base64, os, re; raw = os.environ["RAW_KS_PAYLOAD"].strip(); raw = raw.split(";base64,", 1)[1] if raw.startswith("data:") and ";base64," in raw else raw; cleaned = re.sub(r"\s+", "", raw); cleaned += "=" * ((-len(cleaned)) % 4); open(os.environ["KEYSTORE_OUT"], "wb").write(base64.urlsafe_b64decode(cleaned) if ("-" in cleaned or "_" in cleaned) else base64.b64decode(cleaned, validate=False))'
+            fi
+            chmod 600 "$KEYSTORE_OUT"
+
+            if [ ! -s "$KEYSTORE_OUT" ]; then
+              echo "::error::Decoded release keystore file is empty."
+              exit 1
+            fi
+
+            if ! KEYTOOL_INFO=$(keytool -list -v -keystore "$KEYSTORE_OUT" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" 2>&1); then
+              echo "::error::keytool failed to validate keystore credentials/alias."
+              printf '%s\n' "$KEYTOOL_INFO" | head -n 20
+              exit 1
+            fi
+            if printf '%s' "$KEYTOOL_INFO" | grep -qi "CN=Android Debug"; then
+              echo "::error::Android Debug keystore is forbidden for Release builds."
+              exit 1
+            fi
+
+            echo "KEYSTORE_FILE=$KEYSTORE_OUT" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "signed_release=true" >> "$GITHUB_OUTPUT"
+            echo "SIGNING_MODE_LABEL=Official Signed Release Keystore" >> "$GITHUB_ENV"
           else
-            export RAW_KS_PAYLOAD="${SECRET_KEYSTORE_BASE64:-${SECRET_KEYSTORE_FILE:-}}"
-            export KEYSTORE_OUT
-            python3 -c 'import base64, os, re; raw = os.environ["RAW_KS_PAYLOAD"].strip(); raw = raw.split(";base64,", 1)[1] if raw.startswith("data:") and ";base64," in raw else raw; cleaned = re.sub(r"\s+", "", raw); cleaned += "=" * ((-len(cleaned)) % 4); open(os.environ["KEYSTORE_OUT"], "wb").write(base64.urlsafe_b64decode(cleaned) if ("-" in cleaned or "_" in cleaned) else base64.b64decode(cleaned, validate=False))'
+            echo "::notice::Release signing secrets are incomplete or absent — building UNSIGNED Release AAB & Release APK (no random keystore generated, never signed with Debug keystore)."
+            echo "signed_release=false" >> "$GITHUB_OUTPUT"
+            echo "SIGNING_MODE_LABEL=Unsigned Release (Signing Secrets Not Configured — Not Play-Ready)" >> "$GITHUB_ENV"
           fi
-          chmod 600 "$KEYSTORE_OUT"
-
-          if [ ! -s "$KEYSTORE_OUT" ]; then
-            echo "::error::Decoded release keystore file is empty."
-            exit 1
-          fi
-
-          if ! KEYTOOL_INFO=$(keytool -list -v -keystore "$KEYSTORE_OUT" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" 2>&1); then
-            echo "::error::keytool failed to validate keystore credentials/alias."
-            printf '%s\n' "$KEYTOOL_INFO" | head -n 20
-            exit 1
-          fi
-          if printf '%s' "$KEYTOOL_INFO" | grep -qi "CN=Android Debug"; then
-            echo "::error::Android Debug keystore is forbidden for Release builds."
-            exit 1
-          fi
-
-          echo "KEYSTORE_FILE=$KEYSTORE_OUT" >> "$GITHUB_ENV"
-          echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-          echo "KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
-          echo "SIGNING_MODE_LABEL=Official Keystore" >> "$GITHUB_ENV"
 
       - name: Print Build Diagnostics, Lint & Build Release AAB + APK (with HTTP 429 Retry)
         working-directory: android
         run: |
-          GRADLE_TASKS=":printBuildEnvironment :app:printSigningEnv :app:lintRelease :app:bundleRelease :app:assembleRelease"
+          GRADLE_TASKS=":printBuildEnvironment :app:printSigningEnv :app:printBundleReleaseConfig :app:lintRelease :app:bundleRelease :app:assembleRelease"
 
           MAX_ATTEMPTS=4
           BACKOFF_SEC=15
@@ -485,13 +497,20 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Signed Play Release AAB, Manifest, Assets & Certificate
+      - name: Verify Release AAB, Manifest, Assets & Certificate
         id: verify-release-aab
         run: |
-          python3 android/scripts/locate_and_verify_aab.py release \
-            --stage-dir android/build/verified-aab/release \
-            --verify-signature \
-            --github-output "$GITHUB_OUTPUT"
+          if [ "${{ steps.prepare-keystore.outputs.signed_release }}" = "true" ]; then
+            python3 android/scripts/locate_and_verify_aab.py release \
+              --stage-dir android/build/verified-aab/release \
+              --verify-signature \
+              --github-output "$GITHUB_OUTPUT"
+          else
+            python3 android/scripts/locate_and_verify_aab.py release \
+              --stage-dir android/build/verified-aab/release \
+              --unsigned \
+              --github-output "$GITHUB_OUTPUT"
+          fi
 
           APP_RELEASE_AAB=$(python3 -c '
           import pathlib, sys
@@ -505,27 +524,38 @@ jobs:
           fi
 
           ls -lh "$APP_RELEASE_AAB"
-          JARSIGNER_OUT=$(jarsigner -verify -verbose -certs "$APP_RELEASE_AAB" 2>&1) || {
-            printf '%s\n' "$JARSIGNER_OUT" | tail -n 30
-            exit 1
-          }
-          printf '%s\n' "$JARSIGNER_OUT" | grep -q "jar verified." || {
-            echo "::error::jarsigner did not report 'jar verified.' for $APP_RELEASE_AAB"
-            exit 1
-          }
-          if printf '%s' "$JARSIGNER_OUT" | grep -qi "CN=Android Debug"; then
-            echo "::error::Release AAB ($APP_RELEASE_AAB) must NEVER be signed with Android Debug certificate."
-            exit 1
+          if [ "${{ steps.prepare-keystore.outputs.signed_release }}" = "true" ]; then
+            JARSIGNER_OUT=$(jarsigner -verify -verbose -certs "$APP_RELEASE_AAB" 2>&1) || {
+              printf '%s\n' "$JARSIGNER_OUT" | tail -n 30
+              exit 1
+            }
+            printf '%s\n' "$JARSIGNER_OUT" | grep -q "jar verified." || {
+              echo "::error::jarsigner did not report 'jar verified.' for $APP_RELEASE_AAB"
+              exit 1
+            }
+            if printf '%s' "$JARSIGNER_OUT" | grep -qi "CN=Android Debug"; then
+              echo "::error::Release AAB ($APP_RELEASE_AAB) must NEVER be signed with Android Debug certificate."
+              exit 1
+            fi
+            printf '%s\n' "$JARSIGNER_OUT" | tail -n 10
+          else
+            echo "::notice::Release AAB is UNSIGNED and NOT ready for Google Play Console until signed with your Release Keystore."
           fi
-          printf '%s\n' "$JARSIGNER_OUT" | tail -n 10
           echo "APP_RELEASE_AAB_PATH=$APP_RELEASE_AAB" >> "$GITHUB_ENV"
 
-      - name: Verify Signed Release APK, Required Images & MP3 Assets
+      - name: Verify Release APK, Required Images & MP3 Assets
         id: verify-release-apk
         run: |
-          python3 android/scripts/locate_and_verify_apk.py release \
-            --stage-dir android/build/verified-apk/release \
-            --github-output "$GITHUB_OUTPUT"
+          if [ "${{ steps.prepare-keystore.outputs.signed_release }}" = "true" ]; then
+            python3 android/scripts/locate_and_verify_apk.py release \
+              --stage-dir android/build/verified-apk/release \
+              --github-output "$GITHUB_OUTPUT"
+          else
+            python3 android/scripts/locate_and_verify_apk.py release \
+              --stage-dir android/build/verified-apk/release \
+              --unsigned \
+              --github-output "$GITHUB_OUTPUT"
+          fi
 
           APP_RELEASE_APK=$(python3 -c '
           import pathlib, sys
@@ -544,40 +574,56 @@ jobs:
           }
           head -n 5 /tmp/badging-rel.log
 
-          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$APP_RELEASE_APK" >/tmp/zipalign-rel.log || {
-            tail -n 25 /tmp/zipalign-rel.log
-            exit 1
-          }
-          tail -n 5 /tmp/zipalign-rel.log
+          if [ "${{ steps.prepare-keystore.outputs.signed_release }}" = "true" ]; then
+            "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$APP_RELEASE_APK" >/tmp/zipalign-rel.log || {
+              tail -n 25 /tmp/zipalign-rel.log
+              exit 1
+            }
+            tail -n 5 /tmp/zipalign-rel.log
 
-          APKSIGNER_OUT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APP_RELEASE_APK")
-          printf '%s\n' "$APKSIGNER_OUT"
+            APKSIGNER_OUT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APP_RELEASE_APK")
+            printf '%s\n' "$APKSIGNER_OUT"
 
-          printf '%s\n' "$APKSIGNER_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || {
-            echo "::error::Release APK ($APP_RELEASE_APK) missing V2 scheme."
-            exit 1
-          }
-          printf '%s\n' "$APKSIGNER_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" || {
-            echo "::error::Release APK ($APP_RELEASE_APK) missing V3 scheme."
-            exit 1
-          }
-          if printf '%s' "$APKSIGNER_OUT" | grep -qi "CN=Android Debug"; then
-            echo "::error::Release APK ($APP_RELEASE_APK) must NEVER be signed with Android Debug certificate."
-            exit 1
+            printf '%s\n' "$APKSIGNER_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || {
+              echo "::error::Release APK ($APP_RELEASE_APK) missing V2 scheme."
+              exit 1
+            }
+            printf '%s\n' "$APKSIGNER_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" || {
+              echo "::error::Release APK ($APP_RELEASE_APK) missing V3 scheme."
+              exit 1
+            }
+            if printf '%s' "$APKSIGNER_OUT" | grep -qi "CN=Android Debug"; then
+              echo "::error::Release APK ($APP_RELEASE_APK) must NEVER be signed with Android Debug certificate."
+              exit 1
+            fi
+          else
+            if ! "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$APP_RELEASE_APK" >/tmp/zipalign-rel.log 2>&1; then
+              STAGED_UNSIGNED=$(grep '^staged_apk_path=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)
+              "$ANDROID_HOME/build-tools/36.0.0/zipalign" -f -p 4 "$STAGED_UNSIGNED" "${STAGED_UNSIGNED}.aligned"
+              mv "${STAGED_UNSIGNED}.aligned" "$STAGED_UNSIGNED"
+              "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -v 4 "$STAGED_UNSIGNED" >/tmp/zipalign-rel.log
+            fi
+            tail -n 5 /tmp/zipalign-rel.log
+            echo "::notice::Release APK is UNSIGNED (apksigner skipped — unsigned APKs require signing before Android installation)."
           fi
 
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump resources "$APP_RELEASE_APK" >/tmp/app-resources.log
           python3 android/scripts/verify_release_apk.py "$APP_RELEASE_APK" /tmp/app-resources.log
 
+          STAGED_APK_NAME=$(grep '^apk_name=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)
           echo "APP_RELEASE_APK_PATH=$APP_RELEASE_APK" >> "$GITHUB_ENV"
           {
             echo "### Release Build Summary (${SIGNING_MODE_LABEL})"
-            echo "- Play Release AAB: \`${{ steps.verify-release-aab.outputs.aab_name }}\` ($(du -h "$APP_RELEASE_AAB_PATH" | cut -f1))"
-            echo "- Mobile Release APK: \`$(basename "$APP_RELEASE_APK")\` ($(du -h "$APP_RELEASE_APK" | cut -f1))"
-            echo "- Verified R8/resource shrinking, \`lintRelease\`, \`jarsigner\` AAB signature, \`zipalign -c -v 4\`, \`apksigner\` V2+V3, all drawable images, webapp bundles, and all MP3 audio assets."
+            echo "- Release AAB: \`${{ steps.verify-release-aab.outputs.aab_name }}\` ($(du -h "$APP_RELEASE_AAB_PATH" | cut -f1)) — Signed: \`${{ steps.prepare-keystore.outputs.signed_release }}\`"
+            echo "- Release APK: \`${STAGED_APK_NAME:-$(basename "$APP_RELEASE_APK")}\` ($(du -h "$APP_RELEASE_APK" | cut -f1)) — Signed: \`${{ steps.prepare-keystore.outputs.signed_release }}\`"
+            if [ "${{ steps.prepare-keystore.outputs.signed_release }}" = "true" ]; then
+              echo "- Verified R8/resource shrinking, \`lintRelease\`, \`jarsigner\` AAB signature, \`zipalign -c -v 4\`, \`apksigner\` V2+V3, all drawable images, webapp bundles, and all MP3 audio assets."
+            else
+              echo "- Verified R8/resource shrinking, \`lintRelease\`, AAB & APK bundle contents, webapp bundles, and all MP3 audio assets (**UNSIGNED — requires official Release Keystore before Play Store upload or installation**)."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Play Release AAB Artifact
+      - name: Upload Release AAB Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Rafiq-Almuslim-Release-AAB
@@ -586,7 +632,7 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-      - name: Upload Mobile Release APK Artifact
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: MuslimPlus-Release-APK
@@ -596,7 +642,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release with Verified Official Play AAB & Release APK
-        if: startsWith(github.ref, 'refs/tags/') || inputs.create_release == 'true'
+        if: (startsWith(github.ref, 'refs/tags/') || inputs.create_release == 'true') && steps.prepare-keystore.outputs.signed_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -607,11 +653,12 @@ jobs:
           fi
 
           STAGED_AAB="${{ steps.verify-release-aab.outputs.staged_aab_path }}"
+          STAGED_APK="${{ steps.verify-release-apk.outputs.staged_apk_path }}"
           NOTES="تم بناء حزمة Google Play Release AAB وRelease APK الرسميتين لتطبيق رفيق المسلم والتحقق من التوقيع الرسمي والمحاذاة وضغط R8."
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "$STAGED_AAB" "$APP_RELEASE_APK_PATH" --clobber
+            gh release upload "$TAG_NAME" "$STAGED_AAB" "$STAGED_APK" --clobber
           else
-            gh release create "$TAG_NAME" "$STAGED_AAB" "$APP_RELEASE_APK_PATH" \
+            gh release create "$TAG_NAME" "$STAGED_AAB" "$STAGED_APK" \
               --title "Muslim Plus Release AAB & APK ($TAG_NAME)" \
               --notes "$NOTES"
           fi
@@ -622,12 +669,20 @@ jobs:
           {
             echo "### Final Release AAB & APK Job Outcome"
             if [ "${{ steps.verify-release-aab.outputs.release_aab_ready }}" = "true" ]; then
-              echo "- **Release AAB Status**: BUILT & VERIFIED (\`${{ steps.verify-release-aab.outputs.aab_name }}\`, artifact: \`Rafiq-Almuslim-Release-AAB\`)."
+              if [ "${{ steps.prepare-keystore.outputs.signed_release }}" = "true" ]; then
+                echo "- **Release AAB Status**: BUILT, SIGNED & VERIFIED (\`${{ steps.verify-release-aab.outputs.aab_name }}\`, artifact: \`Rafiq-Almuslim-Release-AAB\` — Play-ready)."
+              else
+                echo "- **Release AAB Status**: BUILT & VERIFIED UNSIGNED (\`${{ steps.verify-release-aab.outputs.aab_name }}\`, artifact: \`Rafiq-Almuslim-Release-AAB\` — **requires official Release Keystore signing before Google Play upload**)."
+              fi
             else
               echo "- **Release AAB Status**: FAILED (Release AAB was not produced or failed verification)."
             fi
             if [ -n "${APP_RELEASE_APK_PATH:-}" ] && [ -s "${APP_RELEASE_APK_PATH:-}" ]; then
-              echo "- **Release APK Status**: BUILT & VERIFIED (\`$(basename "$APP_RELEASE_APK_PATH")\`, artifact: \`MuslimPlus-Release-APK\`)."
+              if [ "${{ steps.prepare-keystore.outputs.signed_release }}" = "true" ]; then
+                echo "- **Release APK Status**: BUILT, SIGNED & VERIFIED (\`${{ steps.verify-release-apk.outputs.apk_name }}\`, artifact: \`MuslimPlus-Release-APK\`)."
+              else
+                echo "- **Release APK Status**: BUILT & VERIFIED UNSIGNED (\`${{ steps.verify-release-apk.outputs.apk_name }}\`, artifact: \`MuslimPlus-Release-APK\` — requires signing before installation)."
+              fi
             else
               echo "- **Release APK Status**: FAILED (Release APK was not produced or failed verification)."
             fi
