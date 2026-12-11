@@ -371,13 +371,19 @@ function runIntegrationTests() {
       assert.match(workflowBuild, /checks_ready:\s*\$\{\{\s*steps\.signing-check\.outputs\.checks_ready\s*\}\}/, 'verify-and-debug must expose checks_ready output');
       assert.match(workflowBuild, /debug_apk_ready:\s*\$\{\{\s*steps\.verify-debug-apk\.outputs\.debug_apk_ready\s*\}\}/, 'verify-and-debug must expose debug_apk_ready output');
       assert.match(workflowBuild, /build-release:/, 'build.yml must separate Release job');
-      assert.match(workflowBuild, /if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.verify-and-debug\.outputs\.checks_ready == 'true'\s*\}\}/, 'build-release must gate only on checks_ready so unsigned Release AAB builds even when signing secrets are absent');
+      assert.match(workflowBuild, /if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.verify-and-debug\.outputs\.checks_ready == 'true'\s*&&\s*needs\.verify-and-debug\.outputs\.signing_ready == 'true'\s*\}\}/, 'build-release must stop cleanly when signing secrets are missing without failing Debug APK');
+      assert.match(workflowBuild, /ANDROID_KEYSTORE_BASE64/, 'build.yml must support ANDROID_KEYSTORE_BASE64 secret');
+      assert.match(workflowBuild, /ANDROID_KEYSTORE_PATH/, 'build.yml must pass ANDROID_KEYSTORE_PATH env');
+      assert.match(workflowBuild, /upload-keystore\.jks/, 'build.yml must decode keystore into RUNNER_TEMP/android-signing/upload-keystore.jks');
+      assert.match(workflowBuild, /\.\/gradlew clean/, 'build.yml Release job must run ./gradlew clean before Release bundle/assemble');
       assert.match(workflowBuild, /:app:printBundleReleaseConfig/, 'build.yml must verify :app:bundleRelease task configuration');
-      assert.match(workflowBuild, /locate_and_verify_aab\.py\s+release[\s\S]*--unsigned/, 'build.yml must support --unsigned Release AAB verification when secrets are missing');
+      assert.match(workflowBuild, /locate_and_verify_aab\.py\s+release[\s\S]*--verify-signature/, 'build.yml must verify Release AAB signature');
+      assert.match(workflowBuild, /jarsigner -verify -verbose -certs/, 'build.yml must verify AAB signature with jarsigner');
       assert.match(appGradle, /tasks\.register\('printBundleReleaseConfig'\)/, 'app/build.gradle must register printBundleReleaseConfig');
       assert.equal(/^\s*if:.*secrets\./m.test(workflowBuild), false, 'build.yml must NOT reference secrets directly in job-level if condition');
-      assert.match(workflowBuild, /secrets\.KEYSTORE_FILE/, 'build.yml must support KEYSTORE_FILE secret');
-      assert.match(workflowBuild, /secrets\.KEYSTORE_BASE64/, 'build.yml must support KEYSTORE_BASE64 secret');
+      assert.match(workflowBuild, /secrets\.KEYSTORE_FILE/, 'build.yml must maintain backwards-compatible KEYSTORE_FILE support');
+      assert.match(workflowBuild, /secrets\.KEYSTORE_BASE64/, 'build.yml must maintain backwards-compatible KEYSTORE_BASE64 support');
+      assert.match(workflowBuild, /name:\s*Rafiq-Almuslim-Release-APK/, 'build.yml must upload Rafiq-Almuslim-Release-APK artifact');
       assert.match(workflowBuild, /:app:testDebugUnitTest\s+:app:lintDebug\s+:app:assembleDebug/, 'build.yml Debug job must test, lint, and assemble :app');
       assert.match(workflowBuild, /:app:assembleRelease/, 'build.yml Release job must build Release APK for :app');
       assert.match(workflowBuild, /keytool -list/, 'build.yml must validate release keystore when provided');
@@ -739,7 +745,7 @@ function runIntegrationTests() {
 
       // Independent Debug APK build & artifact upload even without release signing secrets
       assert.match(workflowBuild, /:app:assembleDebug\s+--stacktrace/, 'build.yml must run independent :app:assembleDebug');
-      assert.match(workflowBuild, /name:\s*MuslimPlus-Debug-APK/, 'build.yml must upload MuslimPlus-Debug-APK artifact');
+      assert.match(workflowBuild, /name:\s*Rafiq-Almuslim-Debug-APK/, 'build.yml must upload Rafiq-Almuslim-Debug-APK artifact');
       assert.match(workflowBuild, /if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*steps\.verify-debug-apk\.outputs\.debug_apk_ready\s*==\s*'true'\s*\}\}/);
 
       // Egyptian General Authority of Survey (EGAS) default parameters across React & Android Native

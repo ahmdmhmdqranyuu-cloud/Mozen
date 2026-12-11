@@ -23,4 +23,4 @@
   ./gradlew :app:assembleDebug
   ./gradlew :app:bundleRelease :app:assembleRelease
   ```
-  *(يتم تشغيل اختبارات TypeScript واختبارات Android و`:app:lintDebug` و`:app:assembleDebug` و`:app:bundleRelease` و`:app:assembleRelease` تلقائيًا عبر ملف CI الموحد `build.yml` لرفع `MuslimPlus-Debug-APK` و`Rafiq-Almuslim-Release-AAB` و`MuslimPlus-Release-APK`. عند عدم توفير أسرار التوقيع `KEYSTORE_FILE`/`KEYSTORE_BASE64` و`KEYSTORE_PASSWORD` و`KEY_ALIAS` و`KEY_PASSWORD` تُبنى حزمة Release بدون توقيع (`-unsigned` — غير جاهزة للنشر على Google Play حتى يتم التوقيع بالمفتاح الرسمي)، وعند توفيرها يتم توقيعها رسميًا والتحقق منها عبر `jarsigner` و`apksigner`.)*
+  *(يتم تشغيل اختبارات TypeScript واختبارات Android و`:app:lintDebug` و`:app:assembleDebug` تلقائيًا عبر ملف CI الموحد `build.yml` لرفع `Rafiq-Almuslim-Debug-APK` دون الحاجة إلى أي أسرار؛ أما بناء ورفع `Rafiq-Almuslim-Release-AAB` و`Rafiq-Almuslim-Release-APK` الموقّعين رسميًا فيتطلب توفير أسرار المستودع `ANDROID_KEYSTORE_BASE64` و`ANDROID_KEYSTORE_PASSWORD` و`ANDROID_KEY_ALIAS` و`ANDROID_KEY_PASSWORD`.)*

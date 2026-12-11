@@ -181,7 +181,7 @@ def main() -> int:
     print("\nNext steps:")
     print("1) Back up the .jks file and password safely outside Git (e.g., encrypted Drive / Password Manager).")
     print("2) Local signed AAB build : cd android && ./gradlew :app:bundleRelease")
-    print("3) GitHub Actions CI      : Add KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD to Repository Secrets.")
+    print("3) GitHub Actions CI      : Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD to Repository Secrets.")
     return 0
 
 

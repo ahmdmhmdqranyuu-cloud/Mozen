@@ -1,10 +1,11 @@
-// Centralized, non-blocking Release & Debug APK/AAB signing configuration for Muslim Plus (:app).
-// Official GitHub Secrets / local environment variables OR git-ignored android/keystore.properties
+// Centralized, non-blocking Release & Debug APK/AAB signing configuration for Rafiq Al-Muslim (:app).
+// Official GitHub Secrets / environment variables OR git-ignored android/keystore.properties
 // are required for signed Google Play Release builds:
-//   Env vars : KEYSTORE_FILE, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
-//   Local cfg: android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword)
-// Debug builds always succeed with Android debug signing; Release builds stay unsigned if
-// official credentials are absent rather than silently falling back to a debug or ephemeral keystore.
+//   Primary env : ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+//   Legacy env  : KEYSTORE_FILE, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+//   Local cfg   : android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword)
+// Debug builds always succeed with Android debug signing; Release builds never silently fall
+// back to a debug or ephemeral keystore.
 
 ext.resolveKeystoreFile = { String rawPath ->
     if (rawPath == null || rawPath.trim().isEmpty()) {
@@ -29,41 +30,58 @@ ext.maskSecret = { String val ->
     return "*** [SET, length=${val.length()}]"
 }
 
-def localKeystoreProps = new Properties()
-def localKeystorePropsFile = rootProject.file("keystore.properties")
-if (localKeystorePropsFile.exists() && localKeystorePropsFile.isFile()) {
-    localKeystorePropsFile.withInputStream { stream ->
-        localKeystoreProps.load(stream)
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.exists() && keystorePropertiesFile.isFile()) {
+    keystorePropertiesFile.withInputStream { stream ->
+        keystoreProperties.load(stream)
     }
 }
 
-def rawKeystorePath = System.getenv("KEYSTORE_FILE")
+def signingStoreFile =
+        System.getenv("ANDROID_KEYSTORE_PATH")
+        ?: System.getenv("KEYSTORE_FILE")
+        ?: (project.findProperty("ANDROID_KEYSTORE_PATH")?.toString())
         ?: (project.findProperty("KEYSTORE_FILE")?.toString())
-        ?: localKeystoreProps.getProperty("storeFile")
-def rawKeystorePassword = System.getenv("KEYSTORE_PASSWORD")
+        ?: keystoreProperties.getProperty("storeFile")
+
+def signingStorePassword =
+        System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        ?: System.getenv("KEYSTORE_PASSWORD")
+        ?: (project.findProperty("ANDROID_KEYSTORE_PASSWORD")?.toString())
         ?: (project.findProperty("KEYSTORE_PASSWORD")?.toString())
-        ?: localKeystoreProps.getProperty("storePassword")
-def rawKeyAlias = System.getenv("KEY_ALIAS")
+        ?: keystoreProperties.getProperty("storePassword")
+
+def signingKeyAlias =
+        System.getenv("ANDROID_KEY_ALIAS")
+        ?: System.getenv("KEY_ALIAS")
+        ?: (project.findProperty("ANDROID_KEY_ALIAS")?.toString())
         ?: (project.findProperty("KEY_ALIAS")?.toString())
-        ?: localKeystoreProps.getProperty("keyAlias")
-def rawKeyPassword = System.getenv("KEY_PASSWORD")
+        ?: keystoreProperties.getProperty("keyAlias")
+
+def signingKeyPassword =
+        System.getenv("ANDROID_KEY_PASSWORD")
+        ?: System.getenv("KEY_PASSWORD")
+        ?: (project.findProperty("ANDROID_KEY_PASSWORD")?.toString())
         ?: (project.findProperty("KEY_PASSWORD")?.toString())
-        ?: localKeystoreProps.getProperty("keyPassword")
+        ?: keystoreProperties.getProperty("keyPassword")
 
-def credentialSource = System.getenv("KEYSTORE_FILE") ? "ENVIRONMENT_VARIABLES"
-        : (project.findProperty("KEYSTORE_FILE") ? "GRADLE_PROPERTIES"
-        : (localKeystorePropsFile.exists() ? "LOCAL_KEYSTORE_PROPERTIES" : "NONE"))
+def credentialSource = (System.getenv("ANDROID_KEYSTORE_PATH") || System.getenv("KEYSTORE_FILE"))
+        ? "ENVIRONMENT_VARIABLES"
+        : ((project.findProperty("ANDROID_KEYSTORE_PATH") || project.findProperty("KEYSTORE_FILE"))
+                ? "GRADLE_PROPERTIES"
+                : (keystorePropertiesFile.exists() ? "LOCAL_KEYSTORE_PROPERTIES" : "NONE"))
 
-def resolvedKeystoreFile = ext.resolveKeystoreFile(rawKeystorePath)
-def hasOfficialKeystore = resolvedKeystoreFile != null &&
+def resolvedKeystoreFile = ext.resolveKeystoreFile(signingStoreFile)
+def signingReady = resolvedKeystoreFile != null &&
         resolvedKeystoreFile.exists() &&
         resolvedKeystoreFile.isFile() &&
         resolvedKeystoreFile.length() > 0 &&
-        rawKeystorePassword != null && !rawKeystorePassword.isEmpty() &&
-        rawKeyAlias != null && !rawKeyAlias.isEmpty() &&
-        rawKeyPassword != null && !rawKeyPassword.isEmpty()
+        signingStorePassword != null && !signingStorePassword.isEmpty() &&
+        signingKeyAlias != null && !signingKeyAlias.isEmpty() &&
+        signingKeyPassword != null && !signingKeyPassword.isEmpty()
 
-def resolvedSigningMode = hasOfficialKeystore
+def resolvedSigningMode = signingReady
         ? "OFFICIAL_RELEASE_KEYSTORE"
         : "UNSIGNED_RELEASE_REQUIRES_KEYSTORE_SECRETS"
 
@@ -74,12 +92,12 @@ android {
             enableV2Signing = true
             enableV3Signing = true
         }
-        if (hasOfficialKeystore) {
-            release {
+        release {
+            if (signingReady) {
                 storeFile resolvedKeystoreFile
-                storePassword rawKeystorePassword
-                keyAlias rawKeyAlias
-                keyPassword rawKeyPassword
+                storePassword signingStorePassword
+                keyAlias signingKeyAlias
+                keyPassword signingKeyPassword
                 enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
@@ -89,7 +107,7 @@ android {
 
     buildTypes {
         release {
-            if (hasOfficialKeystore) {
+            if (signingReady) {
                 signingConfig signingConfigs.release
             }
         }
@@ -102,11 +120,11 @@ tasks.register("printSigningEnv") {
     doLast {
         println "================ [SigningEnv ${project.path}] ================"
         println "Credential Source  : ${credentialSource}"
-        println "KEYSTORE_FILE      : ${rawKeystorePath ?: '[NOT SET]'}"
+        println "Keystore Path      : ${signingStoreFile ?: '[NOT SET]'}"
         println "Resolved Keystore  : ${resolvedKeystoreFile != null ? resolvedKeystoreFile.absolutePath : '[NONE]'} (exists=${resolvedKeystoreFile != null && resolvedKeystoreFile.exists()}, size=${resolvedKeystoreFile != null && resolvedKeystoreFile.exists() ? resolvedKeystoreFile.length() : 0} bytes)"
-        println "KEYSTORE_PASSWORD  : ${maskSecret(rawKeystorePassword)}"
-        println "KEY_ALIAS          : ${rawKeyAlias != null && !rawKeyAlias.isEmpty() ? rawKeyAlias : '[NOT SET]'}"
-        println "KEY_PASSWORD       : ${maskSecret(rawKeyPassword)}"
+        println "Store Password     : ${maskSecret(signingStorePassword)}"
+        println "Key Alias          : ${signingKeyAlias != null && !signingKeyAlias.isEmpty() ? signingKeyAlias : '[NOT SET]'}"
+        println "Key Password       : ${maskSecret(signingKeyPassword)}"
         println "Active Release Mode: ${resolvedSigningMode}"
         println "=============================================================="
     }
