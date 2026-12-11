@@ -469,6 +469,20 @@ jobs:
             exit 1
           fi
 
+          python3 -c 'import zipfile; z = zipfile.ZipFile("/tmp/sigcheck.jar", "w"); z.writestr("META-INF/check.txt", "ok"); z.close()'
+          if ! jarsigner -keystore "$KEYSTORE_OUT" -storepass "$RESOLVED_PASS" -keypass "$RESOLVED_KEY_PASS" /tmp/sigcheck.jar "$RESOLVED_ALIAS" >/dev/null 2>&1; then
+            rm -f /tmp/sigcheck.jar
+            echo "::error::Pre-build jarsigner check failed. Verify ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD match the keystore."
+            exit 1
+          fi
+          if ! jarsigner -verify /tmp/sigcheck.jar >/dev/null 2>&1; then
+            rm -f /tmp/sigcheck.jar
+            echo "::error::Pre-build jarsigner verification failed."
+            exit 1
+          fi
+          rm -f /tmp/sigcheck.jar
+          echo "Pre-build keystore & private key signing verification succeeded."
+
           echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_OUT" >> "$GITHUB_ENV"
           echo "ANDROID_KEYSTORE_PASSWORD=$RESOLVED_PASS" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_ALIAS=$RESOLVED_ALIAS" >> "$GITHUB_ENV"

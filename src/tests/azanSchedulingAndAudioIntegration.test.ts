@@ -387,6 +387,7 @@ function runIntegrationTests() {
       assert.match(workflowBuild, /:app:testDebugUnitTest\s+:app:lintDebug\s+:app:assembleDebug/, 'build.yml Debug job must test, lint, and assemble :app');
       assert.match(workflowBuild, /:app:assembleRelease/, 'build.yml Release job must build Release APK for :app');
       assert.match(workflowBuild, /keytool -list/, 'build.yml must validate release keystore when provided');
+      assert.match(workflowBuild, /Pre-build keystore & private key signing verification succeeded/, 'build.yml must validate private key password with jarsigner before Gradle starts');
       assert.match(workflowBuild, /zipalign"\s+-c\s+-v\s+4/, 'build.yml must verify 4-byte APK alignment');
       assert.match(workflowBuild, /apksigner"\s+verify\s+--verbose\s+--print-certs/, 'build.yml must verify APK certificates');
       assert.match(workflowBuild, /Verified using v2 scheme/, 'build.yml must assert V2 scheme on Release APK');

@@ -72,6 +72,11 @@ def main() -> int:
         action="store_true",
         help="Overwrite existing keystore/properties if present (DANGEROUS for published apps)",
     )
+    parser.add_argument(
+        "--print-secrets",
+        action="store_true",
+        help="Print GitHub Secrets values to stdout (use ONLY in a private terminal/shell)",
+    )
     args = parser.parse_args()
 
     keytool = shutil.which("keytool")
@@ -130,6 +135,24 @@ def main() -> int:
 
     chmod_owner_only(ks_path)
 
+    # Verify keystore integrity immediately with keytool -list
+    subprocess.run(
+        [
+            keytool,
+            "-list",
+            "-v",
+            "-keystore",
+            str(ks_path),
+            "-alias",
+            args.alias,
+            "-storepass",
+            password,
+        ],
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+
     # Export public PEM certificate for Google Play App Signing enrollment
     cert_path = ks_path.parent / "upload_certificate.pem"
     subprocess.run(
@@ -171,13 +194,20 @@ def main() -> int:
     b64_path.write_text(b64_payload, encoding="utf-8")
     chmod_owner_only(b64_path)
 
-    print("Upload Keystore created successfully!")
+    print("Upload Keystore created and verified with keytool successfully!")
     print(f"- Keystore (.jks)     : {ks_path}")
     print(f"- Gradle config       : {props_path}")
     print(f"- GitHub Base64 file  : {b64_path}")
     print(f"- Play Public Cert    : {cert_path}")
     print(f"- Key Alias           : {args.alias}")
     print("- Passwords           : saved inside git-ignored android/keystore.properties (store in your password manager + cloud backup).")
+    if args.print_secrets:
+        print("\n=== COPY INTO GITHUB REPOSITORY SECRETS (KEEP PRIVATE) ===")
+        print(f"ANDROID_KEY_ALIAS={args.alias}")
+        print(f"ANDROID_KEYSTORE_PASSWORD={password}")
+        print(f"ANDROID_KEY_PASSWORD={password}")
+        print(f"ANDROID_KEYSTORE_BASE64={b64_payload}")
+        print("==========================================================")
     print("\nNext steps:")
     print("1) Back up the .jks file and password safely outside Git (e.g., encrypted Drive / Password Manager).")
     print("2) Local signed AAB build : cd android && ./gradlew :app:bundleRelease")
