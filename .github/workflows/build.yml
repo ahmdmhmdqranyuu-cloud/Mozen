@@ -260,25 +260,49 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          HAS_KEYSTORE=false
+          if [ -n "${SECRET_KEYSTORE_FILE:-}" ] || [ -n "${SECRET_KEYSTORE_BASE64:-}" ]; then
+            HAS_KEYSTORE=true
+          fi
+          HAS_KEYSTORE_PASS=false
+          [ -n "${KEYSTORE_PASSWORD:-}" ] && HAS_KEYSTORE_PASS=true
+          HAS_KEY_ALIAS=false
+          [ -n "${KEY_ALIAS:-}" ] && HAS_KEY_ALIAS=true
+          HAS_KEY_PASS=false
+          [ -n "${KEY_PASSWORD:-}" ] && HAS_KEY_PASS=true
+
+          MISSING_LIST=""
+          [ "$HAS_KEYSTORE" != "true" ] && MISSING_LIST="${MISSING_LIST}KEYSTORE_FILE/KEYSTORE_BASE64 "
+          [ "$HAS_KEYSTORE_PASS" != "true" ] && MISSING_LIST="${MISSING_LIST}KEYSTORE_PASSWORD "
+          [ "$HAS_KEY_ALIAS" != "true" ] && MISSING_LIST="${MISSING_LIST}KEY_ALIAS "
+          [ "$HAS_KEY_PASS" != "true" ] && MISSING_LIST="${MISSING_LIST}KEY_PASSWORD "
+          MISSING_LIST=$(echo "$MISSING_LIST" | xargs)
+
+          echo "=== Release Signing Secrets Checklist (values never logged) ==="
+          echo "- KEYSTORE_FILE / KEYSTORE_BASE64 : $([ "$HAS_KEYSTORE" = "true" ] && echo '[SET]' || echo '[MISSING]')"
+          echo "- KEYSTORE_PASSWORD               : $([ "$HAS_KEYSTORE_PASS" = "true" ] && echo '[SET]' || echo '[MISSING]')"
+          echo "- KEY_ALIAS                       : $([ "$HAS_KEY_ALIAS" = "true" ] && echo '[SET]' || echo '[MISSING]')"
+          echo "- KEY_PASSWORD                    : $([ "$HAS_KEY_PASS" = "true" ] && echo '[SET]' || echo '[MISSING]')"
+          echo "missing_secrets=${MISSING_LIST}" >> "$GITHUB_OUTPUT"
+
           if [ "${{ steps.ts-tests.outputs.tests_passed }}" != "true" ] || [ "${{ steps.gradle-debug.outputs.checks_passed }}" != "true" ]; then
             echo "signing_ready=false" >> "$GITHUB_OUTPUT"
             echo "release_signing_ready=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Release job gated because TS or Gradle checks failed."
-          elif { [ -n "${SECRET_KEYSTORE_FILE:-}" ] || [ -n "${SECRET_KEYSTORE_BASE64:-}" ]; } \
-            && [ -n "${KEYSTORE_PASSWORD:-}" ] \
-            && [ -n "${KEY_ALIAS:-}" ] \
-            && [ -n "${KEY_PASSWORD:-}" ]; then
+          elif [ -z "$MISSING_LIST" ]; then
             echo "signing_ready=true" >> "$GITHUB_OUTPUT"
             echo "release_signing_ready=true" >> "$GITHUB_OUTPUT"
-            echo "Release signing credentials detected. Official Release AAB & APK job will run."
+            echo "All Release signing credentials detected. Official Release AAB & APK job will run."
           else
             echo "signing_ready=false" >> "$GITHUB_OUTPUT"
             echo "release_signing_ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Release signing credentials are not configured; Debug APK succeeded and Release AAB/APK job will be skipped cleanly."
+            echo "::notice::Release AAB & APK skipped cleanly — missing GitHub Secrets: ${MISSING_LIST}. Debug APK succeeded independently."
             {
-              echo "### Release Build Status"
-              echo "- Official Release AAB & APK build skipped because release signing credentials (\`KEYSTORE_FILE\`/\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) are not configured."
-              echo "- Debug APK was built independently with \`:app:assembleDebug\` and uploaded."
+              echo "### Release Build Status (Signing Secrets Incomplete)"
+              echo "- **Debug APK**: Built & uploaded independently via \`:app:assembleDebug\`."
+              echo "- **Release AAB (\`Rafiq-Almuslim-Release-AAB\`)**: Skipped cleanly (never signed with Debug keystore)."
+              echo "- **Missing GitHub Repository Secrets**: \`${MISSING_LIST}\`"
+              echo "- Add the missing secrets under **Settings > Secrets and variables > Actions** and re-run to produce the signed Play \`.aab\`."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -480,11 +504,19 @@ jobs:
           fi
 
           ls -lh "$APP_RELEASE_AAB"
-          jarsigner -verify -verbose -certs "$APP_RELEASE_AAB" >/tmp/jarsigner-aab.log || {
-            tail -n 30 /tmp/jarsigner-aab.log
+          JARSIGNER_OUT=$(jarsigner -verify -verbose -certs "$APP_RELEASE_AAB" 2>&1) || {
+            printf '%s\n' "$JARSIGNER_OUT" | tail -n 30
             exit 1
           }
-          tail -n 10 /tmp/jarsigner-aab.log
+          printf '%s\n' "$JARSIGNER_OUT" | grep -q "jar verified." || {
+            echo "::error::jarsigner did not report 'jar verified.' for $APP_RELEASE_AAB"
+            exit 1
+          }
+          if printf '%s' "$JARSIGNER_OUT" | grep -qi "CN=Android Debug"; then
+            echo "::error::Release AAB ($APP_RELEASE_AAB) must NEVER be signed with Android Debug certificate."
+            exit 1
+          fi
+          printf '%s\n' "$JARSIGNER_OUT" | tail -n 10
           echo "APP_RELEASE_AAB_PATH=$APP_RELEASE_AAB" >> "$GITHUB_ENV"
 
       - name: Verify Signed Release APK, Required Images & MP3 Assets
@@ -539,7 +571,7 @@ jobs:
           echo "APP_RELEASE_APK_PATH=$APP_RELEASE_APK" >> "$GITHUB_ENV"
           {
             echo "### Release Build Summary (${SIGNING_MODE_LABEL})"
-            echo "- Play Release AAB: \`${{ steps.verify-release-aab.outputs.aab_name }}\` ($(du -h "$APP_RELEASE_AAB" | cut -f1))"
+            echo "- Play Release AAB: \`${{ steps.verify-release-aab.outputs.aab_name }}\` ($(du -h "$APP_RELEASE_AAB_PATH" | cut -f1))"
             echo "- Mobile Release APK: \`$(basename "$APP_RELEASE_APK")\` ($(du -h "$APP_RELEASE_APK" | cut -f1))"
             echo "- Verified R8/resource shrinking, \`lintRelease\`, \`jarsigner\` AAB signature, \`zipalign -c -v 4\`, \`apksigner\` V2+V3, all drawable images, webapp bundles, and all MP3 audio assets."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -547,7 +579,7 @@ jobs:
       - name: Upload Play Release AAB Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MuslimPlus-Release-AAB
+          name: Rafiq-Almuslim-Release-AAB
           path: ${{ steps.verify-release-aab.outputs.staged_aab_path }}
           retention-days: 30
           overwrite: true
@@ -589,7 +621,7 @@ jobs:
           {
             echo "### Final Release AAB & APK Job Outcome"
             if [ "${{ steps.verify-release-aab.outputs.release_aab_ready }}" = "true" ]; then
-              echo "- **Release AAB Status**: BUILT & VERIFIED (\`${{ steps.verify-release-aab.outputs.aab_name }}\`, artifact: \`MuslimPlus-Release-AAB\`)."
+              echo "- **Release AAB Status**: BUILT & VERIFIED (\`${{ steps.verify-release-aab.outputs.aab_name }}\`, artifact: \`Rafiq-Almuslim-Release-AAB\`)."
             else
               echo "- **Release AAB Status**: FAILED (Release AAB was not produced or failed verification)."
             fi

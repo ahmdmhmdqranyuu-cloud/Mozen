@@ -17,10 +17,10 @@
   cd android
   ./gradlew :printBuildEnvironment :app:printSigningEnv
   ```
-- لبناء حزمة Debug APK (تعمل محليًا وعلى GitHub Actions بدون أي أسرار) أو حزمة Release APK للهاتف (APK فقط بدون AAB):
+- لبناء حزمة Debug APK (تعمل محليًا وعلى GitHub Actions بدون أي أسرار) أو حزمة Google Play Release AAB الرسمية:
   ```bash
   cd android
   ./gradlew :app:assembleDebug
-  ./gradlew :app:assembleRelease
+  ./gradlew :app:bundleRelease :app:assembleRelease
   ```
-  *(يتم تشغيل اختبارات TypeScript واختبارات Android و`:app:lintDebug` و`:app:assembleDebug` تلقائيًا عبر ملف CI الموحد `build.yml` دون الحاجة إلى أي أسرار؛ بينما يتطلب توقيع Release APK الرسمي توفير أسرار المستودع `KEYSTORE_FILE`/`KEYSTORE_BASE64` و`KEYSTORE_PASSWORD` و`KEY_ALIAS` و`KEY_PASSWORD`).*
+  *(يتم تشغيل اختبارات TypeScript واختبارات Android و`:app:lintDebug` و`:app:assembleDebug` تلقائيًا عبر ملف CI الموحد `build.yml` دون الحاجة إلى أي أسرار لرفع `MuslimPlus-Debug-APK`؛ بينما يتطلب توقيع وبناء `Rafiq-Almuslim-Release-AAB` وRelease APK الرسمي توفير أسرار المستودع `KEYSTORE_FILE`/`KEYSTORE_BASE64` و`KEYSTORE_PASSWORD` و`KEY_ALIAS` و`KEY_PASSWORD`.)*

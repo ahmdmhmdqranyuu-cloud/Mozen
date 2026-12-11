@@ -22,7 +22,7 @@
 3. **الحفاظ على الموارد وتجهيز حزمة Google Play `.aab` الموقّعة:**
    - رفع الإصدار إلى `versionCode 13` (`versionName "2.3.0"`) وتفعيل `shrinkResources true` بالتكامل مع `res/raw/keep.xml` (`tools:keep="@drawable/*,@raw/*"`) لحفظ جميع صور `drawable-nodpi` والملفات الصوتية.
    - ضبط `bundle { language { enableSplit = false } density { enableSplit = true } abi { enableSplit = true } }` في `android/app/build.gradle` لضمان بقاء الترجمة العربية والإنجليزية معًا داخل كل جهاز.
-   - توحيد توقيع الإصدار في `android/signing.gradle`، وإضافة `android/scripts/locate_and_verify_aab.py`، وترقية `.github/workflows/build.yml` لتشغيل `:app:lintRelease :app:bundleRelease :app:assembleRelease` والتحقق عبر `jarsigner -verify` ورفع `MuslimPlus-Release-AAB` و`MuslimPlus-Release-APK`.
+   - توحيد توقيع الإصدار في `android/signing.gradle`، وإضافة `android/scripts/locate_and_verify_aab.py`، وترقية `.github/workflows/build.yml` لتشغيل `:app:lintRelease :app:bundleRelease :app:assembleRelease` والتحقق عبر `jarsigner -verify` ورفع `Rafiq-Almuslim-Release-AAB` و`MuslimPlus-Release-APK`.
 
 ### 1.2 إصلاح Google Play المؤكد: صلاحية تحسين البطارية (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`)
 - **المشكلة (`مخالفة مؤكدة` سابقًا):** وجود `<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />` في `AndroidManifest.xml` يسبب رفضًا تلقائيًا من Google Play لتطبيقات الأذان والمواقيت لأنها لا تندرج ضمن الفئات المستثناة لهذه الصلاحية المباشرة.
@@ -160,7 +160,7 @@
    - **Alarms & Reminders (`SCHEDULE_EXACT_ALARM`):** اختيار فئة منبهات أوقات الصلاة والشعائر الدينية الحرجة بالوقت.
    - **Foreground Service (`mediaPlayback`):** فيديو توضيحي قصير إن طُلب يوضح استمرار تشغيل الأذان وتلاوة القرآن عند قفل الشاشة مع إشعار التحكم الظاهر.
 4. **مراجعة تراخيص الصوتيات التجارية:** استبدال أو توثيق ترخيص `asmaa_allah_al_husna.mp3` و`musaharati_2.mp3` وأي تلاوات أو صور Wikimedia (`CC BY-SA`) عند مراجعة الملكية الفكرية.
-5. **إعداد مفاتيح التوقيع في GitHub Secrets وتفعيل Play App Signing:** تأكد من ضبط `KEYSTORE_BASE64` (أو `KEYSTORE_FILE`) و`KEYSTORE_PASSWORD` و`KEY_ALIAS` و`KEY_PASSWORD` في مستودع GitHub ثم رفع ملف `MuslimPlus-Release-AAB` إلى Google Play Console.
+5. **إعداد مفاتيح التوقيع في GitHub Secrets وتفعيل Play App Signing:** تأكد من ضبط `KEYSTORE_BASE64` (أو `KEYSTORE_FILE`) و`KEYSTORE_PASSWORD` و`KEY_ALIAS` و`KEY_PASSWORD` في مستودع GitHub ثم رفع ملف `Rafiq-Almuslim-Release-AAB` إلى Google Play Console.
 
 ---
 
@@ -174,4 +174,4 @@
 | فحص Python للسكربتات (`py_compile`) على `locate_and_verify_aab.py` و`locate_and_verify_apk.py` و`verify_release_apk.py` | ينفّذ محليًا | بيئة العمل المحلية |
 | اختبارات TypeScript وJest واختبارات التكامل الـ 5 (`npx tsc --noEmit` و`npm test` و`src/tests/*.test.ts`) | تُنفّذ محليًا | بيئة Node محلية |
 | بناء واجهة الويب ومزامنة أصول Android (`npm run build && npm run android:sync-web`) | يُنفّذ محليًا | تحديث `android/app/src/main/assets/webapp/` بدون الصور المكررة المحذوفة |
-| `:app:lintRelease :app:bundleRelease :app:assembleRelease` + `locate_and_verify_aab.py` + `jarsigner` + `zipalign` + `apksigner` | **يتطلب GitHub Actions CI** (عدم توفر Android SDK / JDK / Gradle داخل الحاوية) | يعمل تلقائيًا في `.github/workflows/build.yml` لإنتاج ورفع `MuslimPlus-Release-AAB` و`MuslimPlus-Release-APK` |
+| `:app:lintRelease :app:bundleRelease :app:assembleRelease` + `locate_and_verify_aab.py` + `jarsigner` + `zipalign` + `apksigner` | **يتطلب GitHub Actions CI** (عدم توفر Android SDK / JDK / Gradle داخل الحاوية) | يعمل تلقائيًا في `.github/workflows/build.yml` لإنتاج ورفع `Rafiq-Almuslim-Release-AAB` و`MuslimPlus-Release-APK` |

@@ -255,7 +255,9 @@ function runIntegrationTests() {
       assert.match(workflowBuild, /:app:assembleRelease/, 'build.yml must also assemble :app Release APK');
       assert.equal(workflowBuild.includes(':wear'), false, 'build.yml must not reference removed :wear module');
       assert.match(workflowBuild, /locate_and_verify_aab\.py/, 'build.yml must verify signed Play Release AAB');
-      assert.match(workflowBuild, /MuslimPlus-Release-AAB/, 'build.yml must upload MuslimPlus-Release-AAB artifact');
+      assert.match(workflowBuild, /Rafiq-Almuslim-Release-AAB/, 'build.yml must upload Rafiq-Almuslim-Release-AAB artifact');
+      assert.match(workflowBuild, /missing_secrets=/, 'build.yml must report exact missing release signing secrets');
+      assert.match(workflowBuild, /"\$APP_RELEASE_AAB_PATH"/, 'build.yml summary must reference exported APP_RELEASE_AAB_PATH');
       assert.match(workflowBuild, /verify_release_apk\.py/, 'build.yml must verify images and MP3 assets in Release APK');
       assert.equal(workflowBuild.includes('keytool -genkeypair'), false, 'build.yml must NOT generate ephemeral keystores for Release');
       assert.match(signingGradle, /UNSIGNED_RELEASE_REQUIRES_KEYSTORE_SECRETS/, 'signing.gradle must not silently fall back to debug signing on Release');
