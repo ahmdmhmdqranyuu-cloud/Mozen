@@ -416,7 +416,7 @@ jobs:
           KEYSTORE_OUT="$HOME/.android/release.keystore"
 
           if [ -z "${SECRET_KEYSTORE_FILE:-}" -a -z "${SECRET_KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
-            echo "::error::Official Release APK requires KEYSTORE_FILE/KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD secrets."
+            echo "::error::Official Release AAB & APK require KEYSTORE_FILE/KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD secrets."
             exit 1
           fi
 
@@ -424,10 +424,11 @@ jobs:
           if [ -n "${SECRET_KEYSTORE_FILE:-}" ] && [ -f "$SECRET_KEYSTORE_FILE" ]; then
             cp "$SECRET_KEYSTORE_FILE" "$KEYSTORE_OUT"
           else
-            export RAW_KS_PAYLOAD="${SECRET_KEYSTORE_FILE:-${SECRET_KEYSTORE_BASE64:-}}"
+            export RAW_KS_PAYLOAD="${SECRET_KEYSTORE_BASE64:-${SECRET_KEYSTORE_FILE:-}}"
             export KEYSTORE_OUT
             python3 -c 'import base64, os, re; raw = os.environ["RAW_KS_PAYLOAD"].strip(); raw = raw.split(";base64,", 1)[1] if raw.startswith("data:") and ";base64," in raw else raw; cleaned = re.sub(r"\s+", "", raw); cleaned += "=" * ((-len(cleaned)) % 4); open(os.environ["KEYSTORE_OUT"], "wb").write(base64.urlsafe_b64decode(cleaned) if ("-" in cleaned or "_" in cleaned) else base64.b64decode(cleaned, validate=False))'
           fi
+          chmod 600 "$KEYSTORE_OUT"
 
           if [ ! -s "$KEYSTORE_OUT" ]; then
             echo "::error::Decoded release keystore file is empty."
