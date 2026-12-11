@@ -18,10 +18,19 @@ android/.gradle/
 android/app/build/
 android/build/
 android/local.properties
+android/keystore.properties
+keystore.properties
+android/keystores/
+keystores/
 android/app/*.jks
 android/app/*.keystore
+android/app/*.p12
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.keystore.b64
+upload_certificate.pem
 *.apk
 *.aab
 

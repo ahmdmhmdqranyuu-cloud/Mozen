@@ -261,6 +261,14 @@ function runIntegrationTests() {
       assert.match(workflowBuild, /verify_release_apk\.py/, 'build.yml must verify images and MP3 assets in Release APK');
       assert.equal(workflowBuild.includes('keytool -genkeypair'), false, 'build.yml must NOT generate ephemeral keystores for Release');
       assert.match(signingGradle, /UNSIGNED_RELEASE_REQUIRES_KEYSTORE_SECRETS/, 'signing.gradle must not silently fall back to debug signing on Release');
+      assert.match(signingGradle, /rootProject\.file\("keystore\.properties"\)/, 'signing.gradle must support git-ignored android/keystore.properties');
+      const gitignoreTxt = fs.readFileSync(path.join(rootDir, '.gitignore'), 'utf8');
+      assert.match(gitignoreTxt, /android\/keystore\.properties/, '.gitignore must exclude android/keystore.properties');
+      assert.match(gitignoreTxt, /android\/keystores\//, '.gitignore must exclude android/keystores/');
+      assert.match(gitignoreTxt, /\*\.jks/, '.gitignore must exclude *.jks');
+      assert.match(gitignoreTxt, /\*\.keystore/, '.gitignore must exclude *.keystore');
+      assert.ok(fs.existsSync(path.join(rootDir, 'android/scripts/create_upload_keystore.py')), 'create_upload_keystore.py must exist');
+      assert.ok(fs.existsSync(path.join(rootDir, 'android/keystore.properties.example')), 'keystore.properties.example template must exist');
 
       const readmeMd = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
       assert.match(readmeMd, /actions\/workflows\/build\.yml\/badge\.svg/, 'README.md must include build.yml workflow status badge');

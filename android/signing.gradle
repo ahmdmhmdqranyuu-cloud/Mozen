@@ -1,8 +1,10 @@
-// Centralized, non-blocking Release & Debug APK signing configuration for Muslim Plus (:app).
-// Official GitHub Secrets / local environment variables are required for signed Release APKs:
-//   KEYSTORE_FILE, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+// Centralized, non-blocking Release & Debug APK/AAB signing configuration for Muslim Plus (:app).
+// Official GitHub Secrets / local environment variables OR git-ignored android/keystore.properties
+// are required for signed Google Play Release builds:
+//   Env vars : KEYSTORE_FILE, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+//   Local cfg: android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword)
 // Debug builds always succeed with Android debug signing; Release builds stay unsigned if
-// official secrets are absent rather than silently falling back to a debug or ephemeral keystore.
+// official credentials are absent rather than silently falling back to a debug or ephemeral keystore.
 
 ext.resolveKeystoreFile = { String rawPath ->
     if (rawPath == null || rawPath.trim().isEmpty()) {
@@ -27,10 +29,30 @@ ext.maskSecret = { String val ->
     return "*** [SET, length=${val.length()}]"
 }
 
-def rawKeystorePath = System.getenv("KEYSTORE_FILE") ?: (project.findProperty("KEYSTORE_FILE")?.toString())
-def rawKeystorePassword = System.getenv("KEYSTORE_PASSWORD") ?: (project.findProperty("KEYSTORE_PASSWORD")?.toString())
-def rawKeyAlias = System.getenv("KEY_ALIAS") ?: (project.findProperty("KEY_ALIAS")?.toString())
-def rawKeyPassword = System.getenv("KEY_PASSWORD") ?: (project.findProperty("KEY_PASSWORD")?.toString())
+def localKeystoreProps = new Properties()
+def localKeystorePropsFile = rootProject.file("keystore.properties")
+if (localKeystorePropsFile.exists() && localKeystorePropsFile.isFile()) {
+    localKeystorePropsFile.withInputStream { stream ->
+        localKeystoreProps.load(stream)
+    }
+}
+
+def rawKeystorePath = System.getenv("KEYSTORE_FILE")
+        ?: (project.findProperty("KEYSTORE_FILE")?.toString())
+        ?: localKeystoreProps.getProperty("storeFile")
+def rawKeystorePassword = System.getenv("KEYSTORE_PASSWORD")
+        ?: (project.findProperty("KEYSTORE_PASSWORD")?.toString())
+        ?: localKeystoreProps.getProperty("storePassword")
+def rawKeyAlias = System.getenv("KEY_ALIAS")
+        ?: (project.findProperty("KEY_ALIAS")?.toString())
+        ?: localKeystoreProps.getProperty("keyAlias")
+def rawKeyPassword = System.getenv("KEY_PASSWORD")
+        ?: (project.findProperty("KEY_PASSWORD")?.toString())
+        ?: localKeystoreProps.getProperty("keyPassword")
+
+def credentialSource = System.getenv("KEYSTORE_FILE") ? "ENVIRONMENT_VARIABLES"
+        : (project.findProperty("KEYSTORE_FILE") ? "GRADLE_PROPERTIES"
+        : (localKeystorePropsFile.exists() ? "LOCAL_KEYSTORE_PROPERTIES" : "NONE"))
 
 def resolvedKeystoreFile = ext.resolveKeystoreFile(rawKeystorePath)
 def hasOfficialKeystore = resolvedKeystoreFile != null &&
@@ -79,6 +101,7 @@ tasks.register("printSigningEnv") {
     description = "Prints signing environment variable status for ${project.path} without exposing secrets."
     doLast {
         println "================ [SigningEnv ${project.path}] ================"
+        println "Credential Source  : ${credentialSource}"
         println "KEYSTORE_FILE      : ${rawKeystorePath ?: '[NOT SET]'}"
         println "Resolved Keystore  : ${resolvedKeystoreFile != null ? resolvedKeystoreFile.absolutePath : '[NONE]'} (exists=${resolvedKeystoreFile != null && resolvedKeystoreFile.exists()}, size=${resolvedKeystoreFile != null && resolvedKeystoreFile.exists() ? resolvedKeystoreFile.length() : 0} bytes)"
         println "KEYSTORE_PASSWORD  : ${maskSecret(rawKeystorePassword)}"
