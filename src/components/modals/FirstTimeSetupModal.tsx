@@ -1352,18 +1352,18 @@ export const FirstTimeSetupModal: React.FC<FirstTimeSetupModalProps> = ({
                   <div className="moazen-widget p-3 rounded-xl border border-gray-200 text-[11px] text-gray-700 leading-relaxed space-y-1">
                     <p>
                       {selectedLanguage === 'ar'
-                        ? '• يعمل التطبيق بنظام Offline-First وجميع الحسابات الفلكية تتم داخل هاتفك.'
-                        : '• Offline-First design: all astronomical calculations run locally on device.'}
+                        ? '• يعمل التطبيق بنظام Offline-First وجميع الحسابات الفلكية والأذكار والمفضلات تُحفظ داخل هاتفك بدون حسابات أو إعلانات.'
+                        : '• Offline-First design: astronomical prayer calculations, Azkar, and preferences stay local with zero accounts or ads.'}
                     </p>
                     <p>
                       {selectedLanguage === 'ar'
-                        ? '• يُستخدم إذن الموقع الجغرافي حصرياً لحساب مواقيت الصلاة واتجاه القبلة.'
-                        : '• Geographic location is strictly used for prayer times and Qibla angle.'}
+                        ? '• يُستخدم إذن الموقع الجغرافي لحساب مواقيت الصلاة والقبلة، ولا يُرسل عبر HTTPS (Nominatim / الطقس) إلا عند طلبك التحديث أو البحث.'
+                        : '• Geographic location is used for prayer times and Qibla, and only sent over HTTPS when you explicitly run city lookup or weather.'}
                     </p>
                     <p>
                       {selectedLanguage === 'ar'
-                        ? '• لا يتم بيع أو إرسال بياناتك الشخصية أو إحداثيات موقعك إلى أي خوادم إعلانية.'
-                        : '• Zero tracking: your personal data and coordinates are never shared.'}
+                        ? '• الميكروفون وميزة «شيخي» ومكتبة التلاوات والخلفيات اختيارية وتعمل عبر HTTPS عند تشغيلك لها فقط دون أي تتبع أو بيع للبيانات.'
+                        : '• Microphone (Smart Sheikh) and online audio/wallpaper streaming are optional and user-initiated with zero tracking or data sale.'}
                     </p>
                   </div>
                 )}

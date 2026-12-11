@@ -73,3 +73,9 @@
 -dontwarn java.lang.instrument.**
 -dontwarn sun.misc.**
 -dontwarn java.lang.invoke.StringConcatFactory
+
+# Strip debug/verbose logs in production release while retaining Log.w/Log.e diagnostics
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}

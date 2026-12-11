@@ -250,10 +250,12 @@ function runIntegrationTests() {
       assert.match(workflowBuild, /actions\/cache@v4/);
       assert.match(workflowBuild, /sleep "\$BACKOFF_SEC"/, 'build.yml must retry on HTTP 429/transient Maven failures');
       assert.match(workflowBuild, /org\.gradle\.internal\.repository\.max\.retries=6/);
-      assert.match(workflowBuild, /:app:assembleRelease/, 'build.yml must assemble :app Release APK');
+      assert.match(workflowBuild, /:app:lintRelease/, 'build.yml must run :app:lintRelease before releasing');
+      assert.match(workflowBuild, /:app:bundleRelease/, 'build.yml must build Play Release AAB (:app:bundleRelease)');
+      assert.match(workflowBuild, /:app:assembleRelease/, 'build.yml must also assemble :app Release APK');
       assert.equal(workflowBuild.includes(':wear'), false, 'build.yml must not reference removed :wear module');
-      assert.equal(workflowBuild.includes(':app:bundleRelease'), false, 'build.yml must build Release APKs ONLY (no AAB)');
-      assert.equal(workflowBuild.includes('MuslimPlus-Release-AAB'), false, 'build.yml must not upload AAB artifacts');
+      assert.match(workflowBuild, /locate_and_verify_aab\.py/, 'build.yml must verify signed Play Release AAB');
+      assert.match(workflowBuild, /MuslimPlus-Release-AAB/, 'build.yml must upload MuslimPlus-Release-AAB artifact');
       assert.match(workflowBuild, /verify_release_apk\.py/, 'build.yml must verify images and MP3 assets in Release APK');
       assert.equal(workflowBuild.includes('keytool -genkeypair'), false, 'build.yml must NOT generate ephemeral keystores for Release');
       assert.match(signingGradle, /UNSIGNED_RELEASE_REQUIRES_KEYSTORE_SECRETS/, 'signing.gradle must not silently fall back to debug signing on Release');
@@ -325,11 +327,11 @@ function runIntegrationTests() {
       const appGradle = fs.readFileSync(path.join(rootDir, 'android/app/build.gradle'), 'utf8');
       assert.match(appGradle, /apply from:\s*rootProject\.file\('signing\.gradle'\)/, 'app/build.gradle must apply signing.gradle');
       assert.match(appGradle, /androidx\.activity:activity-ktx:/, 'app/build.gradle must include androidx.activity:activity-ktx for MainActivity edge-to-edge APIs');
-      assert.equal(appGradle.includes('bundle {'), false, 'app/build.gradle must not configure AAB bundle splits (APK only)');
-      assert.match(appGradle, /shrinkResources\s+false/, 'app/build.gradle must set shrinkResources false temporarily in Release');
+      assert.match(appGradle, /bundle\s*\{[\s\S]*language\s*\{[\s\S]*enableSplit\s*=\s*false/, 'app/build.gradle must disable language splits for Arabic/English retention in AAB');
+      assert.match(appGradle, /shrinkResources\s+true/, 'app/build.gradle must enable shrinkResources true in Release');
       assert.equal(appGradle.includes('compose true'), false, 'app/build.gradle must not enable Jetpack Compose');
       const keepXml = fs.readFileSync(path.join(rootDir, 'android/app/src/main/res/raw/keep.xml'), 'utf8');
-      assert.match(keepXml, /tools:keep="@drawable\/\*"/, 'res/raw/keep.xml must keep all @drawable/* resources');
+      assert.match(keepXml, /tools:keep="@drawable\/\*,\s*@raw\/\*"/, 'res/raw/keep.xml must keep all @drawable/* and @raw/* resources');
       assert.equal(
         appGradle.includes('CI_SIGN_RELEASE_WITH_DEBUG'),
         false,
@@ -795,7 +797,30 @@ function runIntegrationTests() {
       assert.match(azanServiceJava, /currentDuaAfterVoice/, 'AzkarAudioService must track currentDuaAfterVoice for post-Azan dua chaining');
       assert.match(workflowBuild, /id:\s*upload-debug-apk/, 'build.yml must identify upload-debug-apk step');
       assert.match(workflowBuild, /Consolidated Verification & Debug APK Summary/, 'build.yml must emit consolidated Debug & verification summary');
-      assert.match(workflowBuild, /Final Release APK Job Outcome/, 'build.yml must emit consolidated Release APK summary');
+      assert.match(workflowBuild, /Final Release AAB & APK Job Outcome/, 'build.yml must emit consolidated Release AAB & APK summary');
+
+      // Security hardening & duplicate cleanup assertions
+      const shareContentTs = fs.readFileSync(path.join(rootDir, 'src/utils/shareContent.ts'), 'utf8');
+      assert.equal(shareContentTs.includes('.innerHTML'), false, 'shareContent.ts must not assign raw HTML via innerHTML');
+      assert.match(mainActivityKt, /safeBrowsingEnabled\s*=\s*true/, 'MainActivity must enable WebView Safe Browsing');
+      assert.match(mainActivityKt, /allowFileAccessFromFileURLs\s*=\s*false/, 'MainActivity must disable file URL file access');
+      assert.match(mainActivityKt, /addCategory\(Intent\.CATEGORY_BROWSABLE\)/, 'MainActivity must restrict external URL intents to BROWSABLE HTTPS');
+      const quranServiceKt = fs.readFileSync(
+        path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/service/QuranPlaybackService.kt'),
+        'utf8'
+      );
+      assert.match(quranServiceKt, /catch\s*\(e:\s*Exception\)/, 'QuranPlaybackService must handle Android 14+ foreground service restriction safely');
+      const mediaManagerKt = fs.readFileSync(
+        path.join(rootDir, 'android/app/src/main/java/com/muslim/azan/data/MediaFileManager.kt'),
+        'utf8'
+      );
+      assert.match(mediaManagerKt, /parsed\.userInfo\.isNullOrBlank\(\)/, 'MediaFileManager must reject URLs containing userinfo');
+      assert.match(mediaManagerKt, /AlMoazen-Android\/2\.3/, 'MediaFileManager must advertise version 2.3 User-Agent');
+      const serverTs = fs.readFileSync(path.join(rootDir, 'server.ts'), 'utf8');
+      assert.match(serverTs, /isAllowedApiOrigin\(/, 'server.ts must validate CORS origins against an allowlist');
+      assert.equal(serverTs.includes('details: error?.message'), false, 'server.ts must not expose raw internal exception messages to API clients');
+      assert.equal(fs.existsSync(path.join(rootDir, 'public/assets/notifications')), false, 'Duplicate public/assets/notifications directory must remain removed');
+      assert.equal(fs.existsSync(path.join(rootDir, 'src/assets/images')), false, 'Duplicate src/assets/images directory must remain removed');
     }
   );
 

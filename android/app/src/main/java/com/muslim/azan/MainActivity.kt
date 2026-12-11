@@ -225,11 +225,17 @@ class MainActivity : ComponentActivity() {
                     ) {
                         return false
                     }
+                    if (!"https".equals(uri.scheme, ignoreCase = true) || uri.host.isNullOrBlank()) {
+                        return true
+                    }
                     return try {
-                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                            addCategory(Intent.CATEGORY_BROWSABLE)
+                        }
+                        startActivity(viewIntent)
                         true
                     } catch (_: Exception) {
-                        false
+                        true
                     }
                 }
 
@@ -399,6 +405,13 @@ class MainActivity : ComponentActivity() {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.allowFileAccess = false
         settings.allowContentAccess = true
+        @Suppress("DEPRECATION")
+        settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        settings.allowUniversalAccessFromFileURLs = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            settings.safeBrowsingEnabled = true
+        }
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.textZoom = 100
         settings.useWideViewPort = true

@@ -29,14 +29,37 @@ function resolveServerPort(): number {
 
 const PORT = resolveServerPort();
 
-// Support Android WebView origin (https://appassets.androidplatform.net) for external APK API calls
+// Allowlist official Android WebView origin, local dev origins, and configured APP_URL
+function isAllowedApiOrigin(origin: string): boolean {
+  if (origin === 'https://appassets.androidplatform.net' || origin === 'capacitor://localhost') {
+    return true;
+  }
+  const appUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (appUrl && origin === appUrl) {
+    return true;
+  }
+  try {
+    const parsed = new URL(origin);
+    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    }
+    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.run.app')) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 app.use('/api', (req, res, next) => {
   const origin = req.headers.origin;
-  if (origin) {
+  if (origin && isAllowedApiOrigin(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
   } else {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Origin', 'https://appassets.androidplatform.net');
+    res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-sheikh-meta, Authorization');
@@ -381,7 +404,7 @@ function extractAddressParts(addr: Record<string, string | undefined> = {}) {
 
 app.get('/api/locations/search', async (req: Request, res: Response): Promise<void> => {
   try {
-    const q = String(req.query.q || '').trim();
+    const q = String(req.query.q || '').trim().slice(0, 160);
     const countryCode = String(req.query.countryCode || '').trim().toLowerCase();
     const limit = Math.min(25, Math.max(1, Number(req.query.limit) || 15));
 
@@ -420,7 +443,8 @@ app.get('/api/locations/search', async (req: Request, res: Response): Promise<vo
     clearTimeout(timer);
 
     if (!upstream.ok) {
-      res.status(502).json({ success: false, results: [], error: `Upstream status ${upstream.status}` });
+      console.warn('Locations search upstream HTTP:', upstream.status);
+      res.status(502).json({ success: false, results: [], error: 'Online search unavailable' });
       return;
     }
 
@@ -472,10 +496,11 @@ app.get('/api/locations/search', async (req: Request, res: Response): Promise<vo
     setGeoCached(cacheKey, results);
     res.json({ success: true, cached: false, results });
   } catch (error: any) {
+    console.error('Locations search error:', error);
     res.status(502).json({
       success: false,
       results: [],
-      error: error?.message || 'Online search unavailable',
+      error: 'Online search unavailable',
     });
   }
 });
@@ -581,7 +606,8 @@ app.get('/api/locations/reverse', async (req: Request, res: Response): Promise<v
     setGeoCached(cacheKey, payload);
     res.json({ success: true, cached: false, ...payload });
   } catch (error: any) {
-    res.status(500).json({ success: false, error: error?.message || 'Reverse geocode error' });
+    console.error('Locations reverse error:', error);
+    res.status(500).json({ success: false, error: 'Reverse geocode error' });
   }
 });
 
@@ -872,7 +898,6 @@ app.post('/api/sheikh/evaluate', async (req: Request, res: Response): Promise<vo
     res.status(statusCode).json({
       success: false,
       error: 'تعذر تحليل التلاوة صوتياً عبر الخادم، تحقق من صيغة الصوت والاتصال وأعد المحاولة.',
-      details: error?.message || String(error),
     });
   }
 });
@@ -919,7 +944,6 @@ app.post('/api/sheikh/evaluate-raw', async (req: Request, res: Response): Promis
     res.status(statusCode).json({
       success: false,
       error: 'تعذر رفع وتحليل الملف الصوتي الخام، يرجى المحاولة مرة أخرى.',
-      details: error?.message || String(error),
     });
   }
 });
@@ -1061,13 +1085,19 @@ app.post('/api/sheikh/evaluate-document', async (req: Request, res: Response): P
       return;
     }
 
+    const safeFileName =
+      String(fileName || 'document')
+        .replace(/[\r\n<>"]/g, ' ')
+        .trim()
+        .slice(0, 120) || 'document';
+
     const isFullPage = unitType === 'page' || Boolean(pageNumber);
     const targetLabel = isFullPage
       ? `صفحة مصحف كاملة رقم ${pageNumber || ayahNumber} (سورة ${surahName})`
       : `سورة ${surahName} رقم ${surahNumber}، الآية ${ayahNumber}`;
 
     const systemInstruction = `أنت «الشيخ الذكي» — معلم قرآن وتفسير وتجويد متقن.
-المستخدم رفع ملفاً (${fileName} • ${resolvedMime}) قد يحتوي على كتابة قرآنية (تسميع كتابي في ملف نصي أو صورة صفحة/ورقة أو PDF) أو ملاحظات دراسية متعلقة بالموضع القرآني المحدد (${targetLabel}).
+المستخدم رفع ملفاً (${safeFileName} • ${resolvedMime}) قد يحتوي على كتابة قرآنية (تسميع كتابي في ملف نصي أو صورة صفحة/ورقة أو PDF) أو ملاحظات دراسية متعلقة بالموضع القرآني المحدد (${targetLabel}).
 قواعد صارمة:
 1. إذا احتوى الملف على نص قرآني أو صورة لآيات قرآنية، استخرجه في transcribedText وقارنه كلمةً بكلمة بالنص القرآني المعتمد: "${expectedText}" وحدد الأخطاء الإملائية أو الكلمات الناقصة أو المبدّلة بدقة في wordResults.
 2. إذا احتوى الملف على أسئلة، شرح، أو ملاحظات دراسية دينية، لخّص إجابتك العلمية وتوجيهاتك الواضحة في mistakeSummary وcorrectionHint وsheikhScript وtajweedTips بلهجة (${dialect === 'egyptian' ? 'مصرية وقورة ومشجعة' : 'عربية فصحى واضحة'}).
@@ -1076,7 +1106,7 @@ app.post('/api/sheikh/evaluate-document', async (req: Request, res: Response): P
     const promptParts: Array<Record<string, unknown>> = [];
     if (resolvedMime === 'text/plain') {
       promptParts.push({
-        text: `محتوى الملف النصي (${fileName}):\n"""\n${plainTextBody}\n"""\n\nقارن/حلّل هذا المحتوى مقابل ${targetLabel}: "${expectedText}" في وضع (${mode}) وأرجع JSON بالصيغة المعتمدة.`,
+        text: `محتوى الملف النصي (${safeFileName}):\n"""\n${plainTextBody}\n"""\n\nقارن/حلّل هذا المحتوى مقابل ${targetLabel}: "${expectedText}" في وضع (${mode}) وأرجع JSON بالصيغة المعتمدة.`,
       });
     } else {
       const cleanBase64 = docBuffer.toString('base64');
@@ -1087,7 +1117,7 @@ app.post('/api/sheikh/evaluate-document', async (req: Request, res: Response): P
         },
       });
       promptParts.push({
-        text: `اقرأ الملف المرفق (${fileName} • ${resolvedMime}) وحلّل محتواه مقابل ${targetLabel}: "${expectedText}" في وضع (${mode}) وأرجع JSON بالصيغة المعتمدة.`,
+        text: `اقرأ الملف المرفق (${safeFileName} • ${resolvedMime}) وحلّل محتواه مقابل ${targetLabel}: "${expectedText}" في وضع (${mode}) وأرجع JSON بالصيغة المعتمدة.`,
       });
     }
 
@@ -1180,7 +1210,6 @@ app.post('/api/sheikh/evaluate-document', async (req: Request, res: Response): P
     res.status(statusCode).json({
       success: false,
       error: 'تعذر تحليل الملف المرفق عبر الشيخ الذكي، تأكد من صلاحية الملف والاتصال وأعد المحاولة.',
-      details: error?.message || String(error),
     });
   }
 });
@@ -1189,16 +1218,18 @@ app.post('/api/sheikh/evaluate-document', async (req: Request, res: Response): P
  * Sheikh Voice API: Generate realistic natural male voice explanations
  * using gemini-3.8-flash-lite-tts
  */
+const ALLOWED_SHEIKH_TTS_VOICES = new Set(['Charon', 'Fenrir', 'Puck', 'Orus', 'Aoede']);
+
 app.post('/api/sheikh/speak', async (req: Request, res: Response): Promise<void> => {
   try {
     const {
       text,
       dialect = 'fusha', // 'egyptian' | 'fusha'
       voice = 'Charon', // 'Charon' | 'Fenrir' | 'Puck' (natural male voices)
-    } = req.body;
+    } = req.body || {};
 
-    if (!text) {
-      res.status(400).json({ error: 'Text is required' });
+    if (typeof text !== 'string' || !text.trim() || text.length > 2500) {
+      res.status(400).json({ error: 'Valid text (1-2500 chars) is required' });
       return;
     }
 
@@ -1207,8 +1238,11 @@ app.post('/api/sheikh/speak', async (req: Request, res: Response): Promise<void>
       return;
     }
 
+    const safeDialect = dialect === 'egyptian' ? 'egyptian' : 'fusha';
+    const safeVoice = typeof voice === 'string' && ALLOWED_SHEIKH_TTS_VOICES.has(voice) ? voice : 'Charon';
+
     const stylePrompt =
-      dialect === 'egyptian'
+      safeDialect === 'egyptian'
         ? 'شيخ معلم قرآن وقور ودافئ يتحدث بلهجة مصرية طيبة ومشجعة'
         : 'شيخ ومعلم قرآن وقور يتحدث بلغة عربية فصحى واضحة هادئة ودافئة';
 
@@ -1220,7 +1254,7 @@ app.post('/api/sheikh/speak', async (req: Request, res: Response): Promise<void>
             role: 'user',
             parts: [
               {
-                text: String(text).trim(),
+                text: text.trim(),
                 speechMetadata: {
                   style: stylePrompt,
                 },
@@ -1233,7 +1267,7 @@ app.post('/api/sheikh/speak', async (req: Request, res: Response): Promise<void>
           speechConfig: {
             voiceConfig: {
               prebuiltVoiceConfig: {
-                voiceName: voice,
+                voiceName: safeVoice,
               },
             },
           },
@@ -1256,7 +1290,6 @@ app.post('/api/sheikh/speak', async (req: Request, res: Response): Promise<void>
     console.error('Sheikh speak error:', error);
     res.status(500).json({
       error: 'تعذر توليد صوت الشيخ',
-      details: error?.message || String(error),
     });
   }
 });
@@ -1354,7 +1387,8 @@ app.get('/api/weather', async (req: Request, res: Response): Promise<void> => {
     clearTimeout(timer);
 
     if (!upstream.ok) {
-      res.status(502).json({ success: false, error: `Weather upstream HTTP ${upstream.status}` });
+      console.warn('Weather upstream HTTP:', upstream.status);
+      res.status(502).json({ success: false, error: 'Weather service unavailable' });
       return;
     }
 
@@ -1394,9 +1428,10 @@ app.get('/api/weather', async (req: Request, res: Response): Promise<void> => {
     setGeoCached(cacheKey, payload);
     res.json({ success: true, cached: false, ...payload });
   } catch (error: any) {
+    console.error('Weather service error:', error);
     res.status(502).json({
       success: false,
-      error: error?.message || 'Weather service unavailable',
+      error: 'Weather service unavailable',
     });
   }
 });
@@ -1541,9 +1576,10 @@ app.get('/api/azan-library/audio/:id', async (req: Request, res: Response): Prom
     clearTimeout(timer);
 
     if (!upstream.ok && upstream.status !== 206) {
+      console.warn('Azan upstream audio HTTP:', upstream.status, rawId);
       res.status(502).json({
         success: false,
-        error: `Upstream audio HTTP ${upstream.status}`,
+        error: 'Unable to fetch catalog audio',
       });
       return;
     }
@@ -1576,10 +1612,11 @@ app.get('/api/azan-library/audio/:id', async (req: Request, res: Response): Prom
     });
     nodeStream.pipe(res);
   } catch (error: any) {
+    console.error('Azan library stream error:', error);
     if (!res.headersSent) {
       res.status(502).json({
         success: false,
-        error: error?.message || 'Unable to stream catalog audio',
+        error: 'Unable to stream catalog audio',
       });
     }
   }

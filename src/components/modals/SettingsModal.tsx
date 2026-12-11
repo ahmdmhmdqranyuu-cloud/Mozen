@@ -6086,7 +6086,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className="w-full p-3.5 flex items-center justify-between text-right cursor-pointer hover:bg-gray-50/70"
                       >
                         <span className="text-xs font-black text-gray-900">
-                          سياسة الخصوصية وحماية بياناتك (100% Offline)
+                          سياسة الخصوصية وحماية بياناتك (العمل المحلي أولاً — Offline-First)
                         </span>
                         <ChevronDown
                           className={`w-4 h-4 text-gray-500 transition-transform ${
@@ -6098,17 +6098,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="p-3.5 bg-[#FAF4E4]/75 border-t border-[#D6C18D]/50 space-y-2">
                           <p className="text-xs text-gray-700 leading-relaxed font-semibold">
                             يعمل تطبيق رفيق المسلم بمنهجية العمل المحلي أولاً (Offline-First) بدون حسابات
-                            تسجيل أو إعلانات أو شبكات تتبع أو بيع للبيانات:
+                            تسجيل أو إعلانات أو شبكات تتبع أو بيع للبيانات، مع استخدام اتصال HTTPS آمن
+                            فقط في الميزات الاختيارية التي يطلبها المستخدم:
                           </p>
                           <p className="text-[11px] text-gray-600 leading-relaxed">
-                            • تُحسب مواقيت الصلاة واتجاه القبلة والأذكار والتسبيحات وتُحفظ محلياً داخل جهازك.
-                            <br />• الموقع الجغرافي (GPS أو البحث عن مدينة): يُرسل فقط عند طلبك عبر HTTPS إلى OpenStreetMap Nominatim لتحويل الإحداثيات إلى اسم مدينة.
-                            <br />• معلم القرآن «شيخي» والميكروفون: لا يُسجّل ولا يُرفع الصوت إلا عند ضغطك على زر التسميع للمراجعة القرآنية.
-                            <br />• البث والخلفيات: التلاوات (mp3quran.net / everyayah.com) والخلفيات (Wikimedia / Pexels) تُحمّل عبر HTTPS عند استخدامها أونلاين فقط.
+                            • تُحسب مواقيت الصلاة واتجاه القبلة والأذكار والتسبيحات وتُحفظ إعداداتك محلياً داخل جهازك دون رفعها تلقائياً.
+                            <br />• الموقع الجغرافي (GPS أو البحث عن مدينة): يُرسل فقط عند طلبك عبر HTTPS إلى OpenStreetMap Nominatim لتحديد اسم المدينة وإلى Open-Meteo عند تفعيل الطقس المحلي.
+                            <br />• معلم القرآن «شيخي» والميكروفون والملفات: لا يُسجّل الصوت ولا تُرسل التلاوة أو ملف الدراسة للخادم إلا عند ضغطك على زر التسميع أو التحليل.
+                            <br />• البث والتحميل عبر HTTPS: مكتبة الأذان السحابية (Archive.org) والتلاوات (mp3quran.net / everyayah.com) والخلفيات (Wikimedia / Pexels) تُحمّل فقط عند اختيارك تشغيلها أو تنزيلها.
                           </p>
                           <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-xs font-bold text-[#104B40] flex items-center gap-2">
                             <CheckCircle2 className="w-4 h-4 text-[#104B40]" />
-                            <span>خالٍ تماماً من الإعلانات وأدوات التتبع</span>
+                            <span>خالٍ تماماً من الإعلانات وأدوات التتبع والحسابات الإلزامية</span>
                           </div>
                         </div>
                       )}
@@ -6150,7 +6151,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }}
                             className="text-xs font-bold text-[#9A7732] mt-0.5 select-none cursor-default"
                           >
-                            الإصدار 2.2.0 • مؤذنك الإسلامي .. رفيقك في طريق الإيمان
+                            الإصدار 2.3.0 • مؤذنك الإسلامي .. رفيقك في طريق الإيمان
                           </p>
                         </div>
                       </div>

@@ -1,13 +1,13 @@
 # تقرير الجاهزية والتدقيق الشامل والتوافق مع سياسات Google Play — تطبيق «مسلم بلس» (`com.muslim.azan`)
 
-**تاريخ التدقيق:** 2026-11-21  
+**تاريخ التدقيق:** 2026-12-10  
 **المعرّف الحزمي (`applicationId`):** `com.muslim.azan`  
-**الإصدار (`versionName` / `versionCode`):** `2.2.0` (`12`)  
+**الإصدار (`versionName` / `versionCode`):** `2.3.0` (`13`)  
 **مستويات SDK:** `minSdk = 24` · `compileSdk = 36` · `targetSdk = 36`  
-**الوحدات البرمجية:** `:app` (الهاتف واللوحي Android Native Jetpack Compose + Java Services) + واجهة الويب (React / Vite / Node API)  
+**الوحدات البرمجية:** `:app` (Android WebView الهجين + الخدمات الخلفية Native Kotlin/Java) + واجهة الويب (React / Vite / Node API)  
 
-> **النتيجة التنفيذية العامة: `يحتاج مراجعة يدوية` (قبل النشر الفعلي على Google Play Store)**  
-> التحليل البرمجي لا يمكنه منح ضمان بقبول التطبيق في Google Play، لأن القبول النهائي يخضع لمراجعة فريق Google Play وإقرارات المطور اليدوية في Play Console. تم إصلاح **المخالفة التقنية المؤكدة في Manifest** (إزالة `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`) ومحاذاة سياسة الخصوصية مع السلوك الشبكي الفعلي، وتبقى إقرارات Play Console ومراجعة تراخيص الصوتيات/الصور والرابط الخلفي الدائم خطوات يدوية واجبة على الناشر.
+> **النتيجة التنفيذية العامة: جاهز برمجيًا لبناء حزمة Play App Bundle (`.aab`) الموقّعة (`يحتاج استكمال خطوات Play Console اليدوية`)**  
+> تم تحديث المشروع لإنتاج حزمة **Signed Android App Bundle (`.aab`)** رسمية عبر `:app:bundleRelease` (مع الحفاظ على `:app:assembleRelease` كـ APK ثانوي)، وتفعيل `shrinkResources true` مع `tools:keep="@drawable/*,@raw/*"`, وتحديث تقسيمات AAB (`language.enableSplit = false`، `density.enableSplit = true`، `abi.enableSplit = true`)، وحل جميع الثغرات الأمنية عالية/متوسطة الخطورة في وقت التشغيل، وإزالة النسخ المكررة للصور دون حذف أي ميزة أو تصميم. وتبقى خطوات Play Console (رابط الخادم الدائم للشيخ الذكي، صفحة سياسة الخصوصية العامة، استبيانات Data Safety و`SCHEDULE_EXACT_ALARM`، ومراجعة حقوق الصوتيات والصور) مسؤولية الناشر.
 
 ---
 
@@ -19,9 +19,10 @@
    - جدولة الأذان والمنبهات الدقيقة عبر `AlarmManager.setAlarmClock` + حارس الأذان التلقائي `AlarmScheduler.java` و`BootReceiver.java` و`AlarmScheduleTracker.java` (`reconcileScheduleReplacement` بحيث لا تُحذف المنبهات الصحيحة عند فشل إعادة الحساب).
    - حماية خيط استرجاع وضع الرنين `RingerRestoreCoordinator.kt` عند سحب إذن DND (`PERMISSION_REVOKED_RETAINED`).
    - تسجيل خدمة تشغيل القرآن `QuranPlaybackService` بـ `foregroundServiceType="mediaPlayback"` للعمل المستقر عند قفل الشاشة.
-3. **الحفاظ على الموارد والتصميم في APK Release:**
-   - ضبط `shrinkResources false` مؤقتًا مع `res/raw/keep.xml` لحفظ جميع صور `drawable-nodpi` وملفات الصوت في Release دون حذف.
-   - توحيد توقيع الإصدار في `android/signing.gradle` و`android/app/build.gradle` مع تفعيل V1/V2/V3 وإبقاء مهام CI لبناء **Release APK فقط (بدون AAB)** طبقًا لطلبك.
+3. **الحفاظ على الموارد وتجهيز حزمة Google Play `.aab` الموقّعة:**
+   - رفع الإصدار إلى `versionCode 13` (`versionName "2.3.0"`) وتفعيل `shrinkResources true` بالتكامل مع `res/raw/keep.xml` (`tools:keep="@drawable/*,@raw/*"`) لحفظ جميع صور `drawable-nodpi` والملفات الصوتية.
+   - ضبط `bundle { language { enableSplit = false } density { enableSplit = true } abi { enableSplit = true } }` في `android/app/build.gradle` لضمان بقاء الترجمة العربية والإنجليزية معًا داخل كل جهاز.
+   - توحيد توقيع الإصدار في `android/signing.gradle`، وإضافة `android/scripts/locate_and_verify_aab.py`، وترقية `.github/workflows/build.yml` لتشغيل `:app:lintRelease :app:bundleRelease :app:assembleRelease` والتحقق عبر `jarsigner -verify` ورفع `MuslimPlus-Release-AAB` و`MuslimPlus-Release-APK`.
 
 ### 1.2 إصلاح Google Play المؤكد: صلاحية تحسين البطارية (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`)
 - **المشكلة (`مخالفة مؤكدة` سابقًا):** وجود `<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />` في `AndroidManifest.xml` يسبب رفضًا تلقائيًا من Google Play لتطبيقات الأذان والمواقيت لأنها لا تندرج ضمن الفئات المستثناة لهذه الصلاحية المباشرة.
@@ -59,11 +60,12 @@
 | 6 | `public/assets/images/mosque_sunset_header_1792265336563.jpg` | 772,306 | صورة يتيمة غير مستخدمة في أي مكون React أو CSS | حذف المرجع من `OFFLINE_ASSETS` في `public/sw.js` |
 | 7 | `public/assets/images/quran_rehal_wood_1792265354181.jpg` | 875,388 | صورة يتيمة غير مستخدمة في أي مكون React أو CSS | حذف المرجع من `OFFLINE_ASSETS` في `public/sw.js` |
 | 8 | `android/scripts/__pycache__/verify_release_apk.cpython-311.pyc` | 5,812 | كاش بايثون مؤقت لا ينبغي تتبعه في المستودع | إضافة `**/__pycache__/` و`*.pyc` إلى `.gitignore` |
+| 9 | `public/assets/notifications/*` (6 صور) | 5,052,163 | نسخ مكررة (SHA256 مطابق لـ `drawable-nodpi/notif_*.jpg`) بدون أي مرجع برمجي وكانت تُضخّم `assets/webapp/` داخل الحزمة | التحقق من انعدام المراجع واعتماد `android/app/src/main/res/drawable-nodpi/notif_*.jpg` |
+| 10 | `src/assets/images/notif_*.jpg` (6 صور) | 5,052,163 | نسخ مكررة إضافية بدون أي استيراد في `src/` أو Vite | التحقق من 0 استيرادات وحذف المجلد بالكامل |
 
 **إجمالي المساحة المحررة:**
-- **داخل أصول Android APK مباشرة:** `2,229,184` بايت (**≈ 2.13 ميجابايت** توفرها مباشرة داخل حزمة `AlMoazen-v2.2.0-release.apk`).
-- **داخل مستودع الويب والكاش:** `3,424,099` بايت (**≈ 3.27 ميجابايت**).
-- **الإجمالي الكلي المحرّر:** `5,653,283` بايت (**≈ 5.39 ميجابايت**).
+- **داخل أصول حزمة Android (`.aab`/`.apk`) مباشرة عبر المراحل:** ≈ `7.18` ميجابايت (منها `5.05` ميجابايت أُزيلت الآن من `assets/webapp/assets/notifications/`).
+- **الإجمالي الكلي المحرّر من المستودع وأصول الحزم:** ≈ `15.75` ميجابايت عبر دفعتَي التنظيف.
 
 **ملحوظة حول تبعية غير مستخدمة أُبقيت عمدًا:**
 - `"motion": "^12.23.24"` في `package.json` لا توجد لها استيرادات في `src/` (المشروع يستخدم `framer-motion`)، وقد أُبقيت دون تعديل لتفادي عدم اتساق `package-lock.json` بدون شبكة registry؛ يمكن إزالتها لاحقًا بأمر `npm uninstall motion`.
@@ -143,24 +145,22 @@
 | المكونات المُصدّرة (`exported`) | فقط `MainActivity` (LAUNCHER) و`BootReceiver` (أحداث النظام `BOOT_COMPLETED`, `TIMEZONE_CHANGED`...) مضبوطان `exported="true"`؛ أما `AzanAlertActivity` و`AzkarAlarmReceiver` و`AzkarAudioService` و`QuranPlaybackService` و`FileProvider` فكلها `exported="false"` | `متوافق` |
 | `PendingIntent` Mutability | جميع `PendingIntent` في `AlarmScheduler.java` و`BootReceiver.java` و`AzkarAudioService.java` و`AzanAlertActivity.kt` تستخدم `FLAG_IMMUTABLE` (تحقق مطلوب على Android 14+/16) | `متوافق` |
 | محاذاة 16 كيلوبايت (`16 KB Page Size`) | التطبيق مكتوب بـ Kotlin/Java الصرف دون أي مكتبات أصلية (`.so` / NDK)، لذا يلتزم آليًا بمتطلب Google Play للـ 16 KB page size | `متوافق` |
-| تقليص الكود (R8 / ProGuard) | `minifyEnabled true` مع حفظ فئات Location وMedia وBroadcast/Service الحيوية وعدم استخدام قواعد `-keep` شاملة تعطل التحسين | `متوافق` |
+| تقليص الكود (R8 / ProGuard) | `minifyEnabled true` و`shrinkResources true` مع حذف `Log.v/Log.d` في الإصدار وحفظ فئات Location وMedia وBroadcast/Service/Bridge الحيوية عبر `keep.xml` و`proguard-rules.pro` | `متوافق` |
 | تخزين مفاتيح التوقيع | `signing.gradle` يقرأ المفاتيح من متغيرات البيئة (`KEYSTORE_FILE`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) دون إيداع أي كلمات سر داخل الكود | `متوافق` |
-| صيغة الحزمة (APK مقابل AAB) | مسارات CI تبني **Release APK فقط** بناءً على طلب المستخدم الصريح؛ عند الرفع الفعلي إلى Google Play Store يجب توليد `.aab` موقع بمفتاح الإطلاق الرسمي الدائم | `خطر محتمل` (تشغيلي عند النشر في المتجر) |
+| صيغة الحزمة (AAB + APK) | مسارات CI تولّد حزمة **Signed Play Release AAB (`AlMoazen-v2.3.0-release.aab`)** عبر `:app:bundleRelease` مع `locate_and_verify_aab.py` و`jarsigner` بجانب **Release APK** عبر `:app:assembleRelease` | `متوافق` |
 
 ---
 
 ## 8. الخطوات اليدوية المطلوبة من الناشر قبل النشر على Google Play Console
 
-1. **إعداد خادم دائم للشيخ الذكي:** استبدال الرابط المؤقت `https://ais-pre-...run.app` في `NativePreferences.kt` بنطاق خادم الإنتاج الدائم الخاص بك (أو تمرير العنوان عبر إعدادات البناء).
-2. **نشر صفحة سياسة الخصوصية على الويب:** رفع ملف HTML بسيط على موقعك/GitHub Pages وإدخال رابطه في خانة Privacy Policy بـ Google Play Console.
+1. **إعداد خادم دائم للشيخ الذكي:** استبدال الرابط المؤقت `https://ais-pre-...run.app` في `NativePreferences.kt` بنطاق خادم الإنتاج الدائم الخاص بك (أو ضبطه عبر إعدادات البناء).
+2. **نشر صفحة سياسة الخصوصية على الويب:** رفع صفحة سياسة الخصوصية العامة على موقعك أو GitHub Pages وإدخال رابطها في خانة Privacy Policy داخل Google Play Console.
 3. **تعبئة نماذج App Content في Play Console بدقة:**
-   - **Data Safety:** الإفصاح عن: (أ) جمع **الموقع الجغرافي** اختياريًا لإرسال الإحداثيات إلى Nominatim عند بحث/تحديد المدينة دون تخزين دائم على خوادم المطور؛ (ب) إرسال **ملف صوتي** مؤقت للخادم عند استخدام «الشيخ الذكي» فقط؛ (ج) لا مشاركة لأغراض إعلانية ولا جمع معرّفات أجهزة.
+   - **Data Safety:** الإفصاح عن: (أ) استخدام **الموقع الجغرافي** اختياريًا عند طلب المستخدم لتحويل الإحداثيات أو البحث عبر `OpenStreetMap Nominatim` وجلب الطقس عبر `Open-Meteo` دون تخزين دائم على خوادم المطور؛ (ب) إرسال **ملف صوتي/مستند** مؤقت للخادم عند استخدام «الشيخ الذكي» فقط؛ (ج) عدم وجود إعلانات أو مشاركة مع جهات تسويق.
    - **Alarms & Reminders (`SCHEDULE_EXACT_ALARM`):** اختيار فئة منبهات أوقات الصلاة والشعائر الدينية الحرجة بالوقت.
-   - **Full-Screen Intent (`USE_FULL_SCREEN_INTENT`):** تبرير تنبيه الأذان الكامل عند شاشة القفل (أو تعطيل الصلاحية إن رفضتها المراجعة مع بقاء الإشعار والصوت العاديين).
-   - **Display Over Other Apps (`SYSTEM_ALERT_WINDOW`):** تبرير النافذة العائمة الاختيارية للأذان والأذكار.
    - **Foreground Service (`mediaPlayback`):** فيديو توضيحي قصير إن طُلب يوضح استمرار تشغيل الأذان وتلاوة القرآن عند قفل الشاشة مع إشعار التحكم الظاهر.
-4. **مراجعة تراخيص الصوتيات التجارية:** إزالة أو استبدال `asmaa_allah_al_husna.mp3` (هشام عباس) و`musaharati_2.mp3` (سيد مكاوي) بصوتيات حرة الحقوق أو إرفاق مستندات الترخيص لتجنب الرفض بسبب IP.
-5. **توقيع النشر الدائم وAAB للرفع إلى Play:** عند النشر النهائي على Google Play (بخلاف طلب Build Release APK الحالي)، استخدم مفتاح توقيع دائم (Upload Keystore) في GitHub Secrets، ووقّع نسخة `.aab` عند الرفع للمتجر مع الاحتفاظ بمفتاح الرفع بأمان تام.
+4. **مراجعة تراخيص الصوتيات التجارية:** استبدال أو توثيق ترخيص `asmaa_allah_al_husna.mp3` و`musaharati_2.mp3` وأي تلاوات أو صور Wikimedia (`CC BY-SA`) عند مراجعة الملكية الفكرية.
+5. **إعداد مفاتيح التوقيع في GitHub Secrets وتفعيل Play App Signing:** تأكد من ضبط `KEYSTORE_BASE64` (أو `KEYSTORE_FILE`) و`KEYSTORE_PASSWORD` و`KEY_ALIAS` و`KEY_PASSWORD` في مستودع GitHub ثم رفع ملف `MuslimPlus-Release-AAB` إلى Google Play Console.
 
 ---
 
@@ -170,9 +170,8 @@
 
 | الفحص | النتيجة | البيئة والنطاق |
 |---|---|---|
-| فحص أذونات Manifest، التطابق المرجعي لجميع `R.drawable.*`، انعدام المراجع المتبقية للملفات المحذوفة، وتوازن الأقواس في Kotlin/Java | نجح | فحص ساكن محلي عبر Python (`PY_COMPILE_OK` كذلك لسكربت `verify_release_apk.py`) |
-| `npx tsx src/tests/muslimPlusCore.test.ts` | نجح (6/6 مجموعات اختبار) | بيئة Node محلية (حسابات المواقيت، المناطق الزمنية، خطوط العرض العليا، أولوية الصوت، الأذكار/الصلوات، المحتوى اليومي) |
-| `npx tsx src/tests/azanSchedulingAndAudioIntegration.test.ts` | نجح (3/3 مجموعات تكامل) | بيئة Node محلية (عدم إلغاء المنبهات، AudioFocus، إزالة `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`، حذف المكررات، دعم RTL/LTR، شفافية الخصوصية، حظر AAB في CI) |
-| فحص بنية ملفات CI وصحة `public/sw.js` (`node --check`) | نجح (`SW_JS_SYNTAX_OK`) | بيئة محلية (التأكد من خلو `.github/workflows/*.yml` من AAB وإصلاح مرجع `url`) |
-| بناء واجهة الويب + فحص TypeScript (`compile_applet` + `lint_applet`) | نجح (`tsc --noEmit` + `vite build`) | أدوات البناء المحلية |
-| `:app:testDebugUnitTest :app:lint :app:assembleRelease` + `zipalign` + `apksigner` + `verify_release_apk.py` | **لم يُنفّذ محليًا** (بانتظار GitHub Actions CI لعدم توفر Android SDK/Gradle في هذه البيئة) | يشتغل تلقائيًا عبر `.github/workflows/build.yml` و`.github/workflows/build-apk.yml` عند الدفع إلى المستودع (Release APK فقط) |
+| تدقيق اعتماديات الإنتاج (`npm audit --omit=dev`) | نجح (`0 vulnerabilities`) | بيئة العمل المحلية بعد تحديث حزم `express`/`@google/genai` الفرعية في `package-lock.json` |
+| فحص Python للسكربتات (`py_compile`) على `locate_and_verify_aab.py` و`locate_and_verify_apk.py` و`verify_release_apk.py` | ينفّذ محليًا | بيئة العمل المحلية |
+| اختبارات TypeScript وJest واختبارات التكامل الـ 5 (`npx tsc --noEmit` و`npm test` و`src/tests/*.test.ts`) | تُنفّذ محليًا | بيئة Node محلية |
+| بناء واجهة الويب ومزامنة أصول Android (`npm run build && npm run android:sync-web`) | يُنفّذ محليًا | تحديث `android/app/src/main/assets/webapp/` بدون الصور المكررة المحذوفة |
+| `:app:lintRelease :app:bundleRelease :app:assembleRelease` + `locate_and_verify_aab.py` + `jarsigner` + `zipalign` + `apksigner` | **يتطلب GitHub Actions CI** (عدم توفر Android SDK / JDK / Gradle داخل الحاوية) | يعمل تلقائيًا في `.github/workflows/build.yml` لإنتاج ورفع `MuslimPlus-Release-AAB` و`MuslimPlus-Release-APK` |

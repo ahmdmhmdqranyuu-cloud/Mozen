@@ -97,10 +97,16 @@ class QuranPlaybackService : Service() {
 
     private fun updateForegroundNotification(title: String, subtitle: String, isPlaying: Boolean) {
         val notification = buildNotification(title, subtitle, isPlaying)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to promote QuranPlaybackService to foreground: ${e.message}")
+            releaseWakeLock()
+            stopSelf()
         }
     }
 

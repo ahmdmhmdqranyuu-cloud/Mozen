@@ -68,7 +68,7 @@ object MediaFileManager {
                 connectTimeout = 12000
                 readTimeout = 20000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "AlMoazen-Android/2.2")
+                setRequestProperty("User-Agent", "AlMoazen-Android/2.3")
             }
             connection.connect()
             val code = connection.responseCode
@@ -264,7 +264,7 @@ object MediaFileManager {
                     connectTimeout = 15000
                     readTimeout = 25000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "AlMoazen-Android/2.2")
+                    setRequestProperty("User-Agent", "AlMoazen-Android/2.3")
                 }
                 retryConn.connect()
                 val retryCode = retryConn.responseCode
@@ -372,8 +372,13 @@ object MediaFileManager {
         return try {
             val parsed = URL(rawUrl.trim())
             if (!"https".equals(parsed.protocol, ignoreCase = true)) return false
+            if (!parsed.userInfo.isNullOrBlank()) return false
+            if (parsed.port != -1 && parsed.port != 443) return false
             val host = parsed.host.lowercase(java.util.Locale.US)
-            host == "archive.org" || host.endsWith(".archive.org")
+            host == "archive.org" || host.endsWith(".archive.org") ||
+                host == "islamcan.com" || host == "www.islamcan.com" ||
+                host == "cdn.islamic.network" ||
+                host == "server8.mp3quran.net"
         } catch (_: Exception) {
             false
         }
@@ -483,7 +488,7 @@ object MediaFileManager {
                         connectTimeout = 15000
                         readTimeout = 25000
                         instanceFollowRedirects = false
-                        setRequestProperty("User-Agent", "AlMoazen-Android/2.2")
+                        setRequestProperty("User-Agent", "AlMoazen-Android/2.3")
                         if (existingBytes > 0L) {
                             setRequestProperty("Range", "bytes=$existingBytes-")
                         }

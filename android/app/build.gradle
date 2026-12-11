@@ -13,8 +13,8 @@ android {
         applicationId "com.muslim.azan"
         minSdk 24
         targetSdk 36
-        versionCode 12
-        versionName "2.2.0"
+        versionCode 13
+        versionName "2.3.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary true
@@ -43,8 +43,20 @@ android {
         }
         release {
             minifyEnabled true
-            shrinkResources false
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
+        density {
+            enableSplit = true
+        }
+        abi {
+            enableSplit = true
         }
     }
 
@@ -146,7 +158,7 @@ afterEvaluate {
             if (debugUnitTestTask != null) {
                 task.dependsOn(debugUnitTestTask)
             }
-        } else if (task.name == 'assembleRelease') {
+        } else if (task.name == 'assembleRelease' || task.name == 'bundleRelease') {
             def releaseUnitTestTask = tasks.findByName('testReleaseUnitTest')
             if (releaseUnitTestTask != null) {
                 task.dependsOn(releaseUnitTestTask)

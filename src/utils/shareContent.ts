@@ -74,34 +74,76 @@ function showLongPressSaveModal(dataUrl: string, title: string): void {
   const existing = document.getElementById('moazen-longpress-save-modal');
   if (existing) existing.remove();
 
+  const safeDataUrl = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(dataUrl)
+    ? dataUrl
+    : '';
+  if (!safeDataUrl) return;
+
   const overlay = document.createElement('div');
   overlay.id = 'moazen-longpress-save-modal';
   overlay.dir = 'rtl';
   overlay.className =
     'fixed inset-0 z-[150] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn select-none';
-  overlay.innerHTML = `
-    <div class="bg-white rounded-3xl max-w-sm w-full p-4.5 text-center shadow-2xl border border-gray-100 space-y-3.5">
-      <div class="flex items-center justify-between pb-2 border-b border-gray-100">
-        <h4 class="text-xs font-black text-[#104B40] font-cairo">حفظ الصورة في المعرض</h4>
-        <button id="moazen-close-save-modal" class="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs cursor-pointer">✕</button>
-      </div>
-      <p class="text-[11px] text-gray-600 font-bold">
-        اضغط مطولاً على الصورة ثم اختر <strong>«حفظ الصورة»</strong> أو اضغط زر التنزيل أدناه:
-      </p>
-      <div class="p-1 bg-gray-50 rounded-2xl border border-gray-200 flex justify-center">
-        <img src="${dataUrl}" alt="${title}" class="max-h-64 rounded-xl shadow object-contain" />
-      </div>
-      <div class="flex items-center gap-2 pt-1">
-        <a href="${dataUrl}" download="moazen_image.png" class="flex-1 py-2.5 px-3 bg-[#104B40] hover:bg-[#0B3D35] text-white rounded-xl text-xs font-bold transition-colors shadow-xs text-center">
-          تنزيل وحفظ الآن 📥
-        </a>
-      </div>
-    </div>
-  `;
-  document.body.appendChild(overlay);
-  overlay.querySelector('#moazen-close-save-modal')?.addEventListener('click', () => {
+
+  const card = document.createElement('div');
+  card.className =
+    'bg-white rounded-3xl max-w-sm w-full p-4.5 text-center shadow-2xl border border-gray-100 space-y-3.5';
+
+  const header = document.createElement('div');
+  header.className = 'flex items-center justify-between pb-2 border-b border-gray-100';
+
+  const heading = document.createElement('h4');
+  heading.className = 'text-xs font-black text-[#104B40] font-cairo';
+  heading.textContent = 'حفظ الصورة في المعرض';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.id = 'moazen-close-save-modal';
+  closeBtn.type = 'button';
+  closeBtn.className =
+    'w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs cursor-pointer';
+  closeBtn.textContent = '✕';
+  closeBtn.addEventListener('click', () => {
     overlay.remove();
   });
+
+  header.appendChild(heading);
+  header.appendChild(closeBtn);
+
+  const hint = document.createElement('p');
+  hint.className = 'text-[11px] text-gray-600 font-bold';
+  hint.appendChild(document.createTextNode('اضغط مطولاً على الصورة ثم اختر '));
+  const strongHint = document.createElement('strong');
+  strongHint.textContent = '«حفظ الصورة»';
+  hint.appendChild(strongHint);
+  hint.appendChild(document.createTextNode(' أو اضغط زر التنزيل أدناه:'));
+
+  const imgBox = document.createElement('div');
+  imgBox.className = 'p-1 bg-gray-50 rounded-2xl border border-gray-200 flex justify-center';
+
+  const img = document.createElement('img');
+  img.src = safeDataUrl;
+  img.alt = title || 'البطاقة الإسلامية';
+  img.className = 'max-h-64 rounded-xl shadow object-contain';
+  imgBox.appendChild(img);
+
+  const actions = document.createElement('div');
+  actions.className = 'flex items-center gap-2 pt-1';
+
+  const downloadLink = document.createElement('a');
+  downloadLink.href = safeDataUrl;
+  downloadLink.download = 'moazen_image.png';
+  downloadLink.className =
+    'flex-1 py-2.5 px-3 bg-[#104B40] hover:bg-[#0B3D35] text-white rounded-xl text-xs font-bold transition-colors shadow-xs text-center';
+  downloadLink.textContent = 'تنزيل وحفظ الآن 📥';
+  actions.appendChild(downloadLink);
+
+  card.appendChild(header);
+  card.appendChild(hint);
+  card.appendChild(imgBox);
+  card.appendChild(actions);
+  overlay.appendChild(card);
+
+  document.body.appendChild(overlay);
 }
 
 export async function saveBlobToGallery(
@@ -531,83 +573,135 @@ function openCardThemePickerModal(payload: IslamicSharePayload): Promise<boolean
 
     const renderModal = () => {
       const canvas = renderIslamicCardCanvas(payload, selectedThemeId);
-      const previewUrl = canvas ? canvas.toDataURL('image/png', 0.85) : '';
-      overlay.innerHTML = `
-        <div class="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-gray-100 flex flex-col max-h-[92dvh]">
-          <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-white shrink-0">
-            <div>
-              <h3 class="text-sm font-black text-[#172A28] font-cairo">مشاركة كبطاقة إسلامية (5 خلفيات بدون إنترنت)</h3>
-              <p class="text-[10.5px] text-gray-500">اختر إحدى الخلفيات الخمس الجاهزة ثم شاركها أو احفظها في المعرض</p>
-            </div>
-            <button id="moazen-share-close" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 font-bold cursor-pointer">✕</button>
-          </div>
-          <div class="p-3 bg-[#F7F6F2] flex-1 overflow-y-auto flex flex-col items-center justify-center">
-            <img src="${previewUrl}" alt="معاينة البطاقة" class="max-h-[44dvh] w-auto rounded-2xl shadow-lg border border-gray-200 object-contain" />
-          </div>
-          <div class="p-3.5 bg-white border-t border-gray-100 space-y-3 shrink-0">
-            <div>
-              <span class="text-[11px] font-bold text-[#172A28] block mb-1.5">اختر الخلفية الإسلامية (تعمل 100% دون إنترنت):</span>
-              <div class="grid grid-cols-5 gap-1.5">
-                ${CANVAS_SHARE_THEMES.map(
-                  (t, idx) => `
-                  <button
-                    data-theme-id="${t.id}"
-                    class="theme-pick-btn p-1.5 rounded-xl border-2 text-center transition-all cursor-pointer flex flex-col items-center gap-1 ${
-                      t.id === selectedThemeId
-                        ? 'border-[#C5A059] bg-amber-50/70 scale-[1.02]'
-                        : 'border-gray-200 bg-white hover:bg-gray-50'
-                    }"
-                  >
-                    <span class="w-6 h-6 rounded-full border border-black/15 block shadow-2xs" style="background: linear-gradient(135deg, ${t.bgStart}, ${t.bgMid});"></span>
-                    <span class="text-[9px] font-bold text-[#172A28] leading-tight line-clamp-1">${idx + 1}. ${t.name.split(' ')[0]}</span>
-                  </button>
-                `
-                ).join('')}
-              </div>
-            </div>
-            <div class="grid grid-cols-3 gap-2 pt-1">
-              <button id="moazen-share-img-btn" class="py-2.5 px-2 rounded-xl bg-[#104B40] hover:bg-[#0B3D35] text-white font-bold text-xs flex items-center justify-center gap-1 shadow-xs cursor-pointer">
-                <span>📤 مشاركة البطاقة</span>
-              </button>
-              <button id="moazen-save-gallery-btn" class="py-2.5 px-2 rounded-xl bg-[#C5A059] hover:bg-[#B08D46] text-white font-bold text-xs flex items-center justify-center gap-1 shadow-xs cursor-pointer">
-                <span>📥 حفظ بالمعرض</span>
-              </button>
-              <button id="moazen-share-txt-btn" class="py-2.5 px-2 rounded-xl bg-[#F7F6F2] hover:bg-gray-200 text-[#172A28] font-bold text-xs flex items-center justify-center gap-1 border border-gray-200 cursor-pointer">
-                <span>📝 مشاركة كنص</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      `;
+      const rawPreviewUrl = canvas ? canvas.toDataURL('image/png', 0.85) : '';
+      const safePreviewUrl = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(rawPreviewUrl)
+        ? rawPreviewUrl
+        : '';
 
-      overlay.querySelector('#moazen-share-close')?.addEventListener('click', () => {
-        document.body.removeChild(overlay);
+      const dialog = document.createElement('div');
+      dialog.className =
+        'bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-gray-100 flex flex-col max-h-[92dvh]';
+
+      const header = document.createElement('div');
+      header.className = 'px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-white shrink-0';
+
+      const titleGroup = document.createElement('div');
+      const heading = document.createElement('h3');
+      heading.className = 'text-sm font-black text-[#172A28] font-cairo';
+      heading.textContent = 'مشاركة كبطاقة إسلامية (5 خلفيات بدون إنترنت)';
+      const subtitle = document.createElement('p');
+      subtitle.className = 'text-[10.5px] text-gray-500';
+      subtitle.textContent = 'اختر إحدى الخلفيات الخمس الجاهزة ثم شاركها أو احفظها في المعرض';
+      titleGroup.append(heading, subtitle);
+
+      const closeBtn = document.createElement('button');
+      closeBtn.id = 'moazen-share-close';
+      closeBtn.type = 'button';
+      closeBtn.className =
+        'w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 font-bold cursor-pointer';
+      closeBtn.textContent = '✕';
+      closeBtn.addEventListener('click', () => {
+        if (document.body.contains(overlay)) document.body.removeChild(overlay);
         resolve(false);
       });
-      overlay.querySelectorAll('.theme-pick-btn').forEach((btn) => {
+      header.append(titleGroup, closeBtn);
+
+      const previewPane = document.createElement('div');
+      previewPane.className = 'p-3 bg-[#F7F6F2] flex-1 overflow-y-auto flex flex-col items-center justify-center';
+      if (safePreviewUrl) {
+        const previewImg = document.createElement('img');
+        previewImg.src = safePreviewUrl;
+        previewImg.alt = 'معاينة البطاقة';
+        previewImg.className = 'max-h-[44dvh] w-auto rounded-2xl shadow-lg border border-gray-200 object-contain';
+        previewPane.appendChild(previewImg);
+      }
+
+      const controlsPane = document.createElement('div');
+      controlsPane.className = 'p-3.5 bg-white border-t border-gray-100 space-y-3 shrink-0';
+
+      const themesSection = document.createElement('div');
+      const themesLabel = document.createElement('span');
+      themesLabel.className = 'text-[11px] font-bold text-[#172A28] block mb-1.5';
+      themesLabel.textContent = 'اختر الخلفية الإسلامية (تعمل 100% دون إنترنت):';
+
+      const themesGrid = document.createElement('div');
+      themesGrid.className = 'grid grid-cols-5 gap-1.5';
+      CANVAS_SHARE_THEMES.forEach((t, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('data-theme-id', t.id);
+        btn.className = `theme-pick-btn p-1.5 rounded-xl border-2 text-center transition-all cursor-pointer flex flex-col items-center gap-1 ${
+          t.id === selectedThemeId
+            ? 'border-[#C5A059] bg-amber-50/70 scale-[1.02]'
+            : 'border-gray-200 bg-white hover:bg-gray-50'
+        }`;
+
+        const swatch = document.createElement('span');
+        swatch.className = 'w-6 h-6 rounded-full border border-black/15 block shadow-2xs';
+        swatch.style.background = `linear-gradient(135deg, ${t.bgStart}, ${t.bgMid})`;
+
+        const label = document.createElement('span');
+        label.className = 'text-[9px] font-bold text-[#172A28] leading-tight line-clamp-1';
+        label.textContent = `${idx + 1}. ${t.name.split(' ')[0]}`;
+
+        btn.append(swatch, label);
         btn.addEventListener('click', () => {
-          const nextId = btn.getAttribute('data-theme-id');
-          if (nextId) {
-            selectedThemeId = nextId;
-            renderModal();
-          }
+          selectedThemeId = t.id;
+          renderModal();
         });
+        themesGrid.appendChild(btn);
       });
-      overlay.querySelector('#moazen-share-img-btn')?.addEventListener('click', async () => {
+      themesSection.append(themesLabel, themesGrid);
+
+      const actionRow = document.createElement('div');
+      actionRow.className = 'grid grid-cols-3 gap-2 pt-1';
+
+      const shareImgBtn = document.createElement('button');
+      shareImgBtn.id = 'moazen-share-img-btn';
+      shareImgBtn.type = 'button';
+      shareImgBtn.className =
+        'py-2.5 px-2 rounded-xl bg-[#104B40] hover:bg-[#0B3D35] text-white font-bold text-xs flex items-center justify-center gap-1 shadow-xs cursor-pointer';
+      const shareImgLabel = document.createElement('span');
+      shareImgLabel.textContent = '📤 مشاركة البطاقة';
+      shareImgBtn.appendChild(shareImgLabel);
+      shareImgBtn.addEventListener('click', async () => {
         await exportCanvasCardWithTheme(payload, 'share', selectedThemeId);
         if (document.body.contains(overlay)) document.body.removeChild(overlay);
         resolve(true);
       });
-      overlay.querySelector('#moazen-save-gallery-btn')?.addEventListener('click', async () => {
+
+      const saveGalleryBtn = document.createElement('button');
+      saveGalleryBtn.id = 'moazen-save-gallery-btn';
+      saveGalleryBtn.type = 'button';
+      saveGalleryBtn.className =
+        'py-2.5 px-2 rounded-xl bg-[#C5A059] hover:bg-[#B08D46] text-white font-bold text-xs flex items-center justify-center gap-1 shadow-xs cursor-pointer';
+      const saveGalleryLabel = document.createElement('span');
+      saveGalleryLabel.textContent = '📥 حفظ بالمعرض';
+      saveGalleryBtn.appendChild(saveGalleryLabel);
+      saveGalleryBtn.addEventListener('click', async () => {
         await exportCanvasCardWithTheme(payload, 'download', selectedThemeId);
         if (document.body.contains(overlay)) document.body.removeChild(overlay);
         resolve(true);
       });
-      overlay.querySelector('#moazen-share-txt-btn')?.addEventListener('click', async () => {
+
+      const shareTxtBtn = document.createElement('button');
+      shareTxtBtn.id = 'moazen-share-txt-btn';
+      shareTxtBtn.type = 'button';
+      shareTxtBtn.className =
+        'py-2.5 px-2 rounded-xl bg-[#F7F6F2] hover:bg-gray-200 text-[#172A28] font-bold text-xs flex items-center justify-center gap-1 border border-gray-200 cursor-pointer';
+      const shareTxtLabel = document.createElement('span');
+      shareTxtLabel.textContent = '📝 مشاركة كنص';
+      shareTxtBtn.appendChild(shareTxtLabel);
+      shareTxtBtn.addEventListener('click', async () => {
         await shareIslamicText(payload);
         if (document.body.contains(overlay)) document.body.removeChild(overlay);
         resolve(true);
       });
+
+      actionRow.append(shareImgBtn, saveGalleryBtn, shareTxtBtn);
+      controlsPane.append(themesSection, actionRow);
+      dialog.append(header, previewPane, controlsPane);
+      overlay.replaceChildren(dialog);
     };
 
     renderModal();
